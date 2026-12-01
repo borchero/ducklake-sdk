@@ -104,7 +104,7 @@ fn column_from_arrow_field(field: &Field) -> DucklakeResult<ducklake::Column> {
         let metadata = ArrowFieldMetadata {
             source: SOURCE_KEY.to_string(),
             dictionary,
-            metadata: field.metadata().clone(),
+            metadata: field.metadata().into(),
         };
         column = column.tags(
             [ducklake::Tag {
