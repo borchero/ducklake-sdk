@@ -1,6 +1,4 @@
 import re
-import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -8,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 import ducklake as dl
-from ducklake.cli import app
+from ducklake.migrations.cli import app
 
 
 @pytest.fixture()
@@ -126,7 +124,8 @@ def test_migrate_up_failing_migration(
 
     # Assert
     assert result.exit_code == 1
-    assert "migration '2026_01_01_000000_fail' failed: boom" in result.stderr
+    assert isinstance(result.exception, ValueError)
+    assert str(result.exception) == "boom"
 
 
 @pytest.mark.parametrize("command", ["up", "status"])
@@ -136,14 +135,3 @@ def test_migrate_requires_catalog_url(runner: CliRunner, command: str) -> None:
 
     # Assert
     assert result.exit_code == 2
-
-
-def test_module_entry_point() -> None:
-    # Act
-    result = subprocess.run(
-        [sys.executable, "-m", "ducklake", "--help"], capture_output=True, text=True
-    )
-
-    # Assert
-    assert result.returncode == 0
-    assert "migrate" in result.stdout

@@ -5,8 +5,8 @@ This guide explains how to evolve a DuckLake over time with versioned, user-defi
 ## What Are Migrations?
 
 Migrations are Python files that describe changes to a DuckLake, e.g. creating a schema, creating a table, or adding a
-column. They are stored in a directory alongside your code and applied in order. The DuckLake remembers which migrations
-have already been applied such that every migration is applied exactly once.
+column. They are stored in a directory alongside your code and applied in order. Applied migrations are recorded in the
+`_ducklake_sdk_migrations` management table of the catalog database such that every migration is applied exactly once.
 
 Migrations are not to be confused with _catalog upgrades_. A catalog upgrade migrates the catalog database to a newer
 version of the DuckLake specification and is performed by passing `upgrade=True` to {func}`ducklake.connect`.
@@ -48,8 +48,7 @@ other Python file in the directory must follow the naming scheme above.
 
 ## Using the Command Line
 
-The `ducklake` command is part of the `cli` extra, i.e., install it via `pip install 'ducklake-sdk[cli]'`. It can also
-be run via `python -m ducklake`.
+The `ducklake` command is part of the `cli` extra, i.e., install it via `pip install 'ducklake-sdk[cli]'`.
 
 To create a new migration, run:
 
@@ -96,21 +95,22 @@ applied as well as migrations which were applied but whose file no longer exists
 - All migrations applied by one run share the same _batch_ number.
 - All pending migration files are loaded and validated before the first one is applied. A file which cannot be loaded,
   e.g., due to a syntax error or a missing `up` function, prevents any migration from being applied.
-- If a migration fails, the run stops and raises a {class}`~ducklake.exceptions.MigrationError` which names the
-  migration. Migrations applied before in the same run stay applied.
+- If a migration fails, the run stops and the exception is propagated. Migrations applied before in the same run stay
+  applied.
 - Concurrent runs cannot apply the same migration twice. The run that loses the race fails with a
-  {class}`~ducklake.exceptions.MigrationError`. Its cause is a {class}`~ducklake.exceptions.TransactionConflictError`
-  if the changes of both runs conflict (e.g., both create the same table) and a
-  {class}`~ducklake.exceptions.MigrationConflictError` otherwise. Running the migrations again is safe.
+  {class}`~ducklake.exceptions.TransactionConflictError` if the changes of both runs conflict (e.g., both create the
+  same table) and a {class}`~ducklake.exceptions.MigrationConflictError` otherwise. Running the migrations again is
+  safe.
 - Read-only and time-traveled DuckLakes are rejected with a {class}`~ducklake.exceptions.ReadonlyDucklakeError`.
   Inspecting pending migrations and their status works nonetheless.
 
-## Limitations
+## Considerations
 
 - Only "up" migrations are supported. To undo a migration, write a new migration.
+- `up` must be a regular function, i.e., not a coroutine or generator function.
 - Migrations can only make changes that {class}`~ducklake.Transaction` supports. For example, rows cannot be updated
   or deleted.
 - Anything a migration does outside of the provided transaction, e.g., calling
   {meth}`~ducklake.Ducklake.execute_sql`, is not part of the atomic commit.
-- Applied migrations are recorded in the `_ducklake_sdk_migrations` table of the catalog database. This table is not
-  part of the DuckLake specification and is unknown to other DuckLake clients.
+- The `_ducklake_sdk_migrations` table is not part of the DuckLake specification and is unknown to other DuckLake
+  clients.

@@ -27,7 +27,7 @@ polars = ["polars>=2.1"]
 sqlalchemy = ["sqlalchemy"]
 
 [project.scripts]
-ducklake = "ducklake.cli:app"
+ducklake = "ducklake.migrations.cli:app"
 
 [project.urls]
 Documentation = "https://ducklake-sdk.readthedocs.io/"

@@ -65,6 +65,11 @@ def test_run_uses_one_batch_per_run(
         pytest.param("2026_01_02_000000_broken", "def up(tx)\n", id="syntax"),
         pytest.param("2026_01_02_000000_broken", "def down(tx): ...\n", id="missing-up"),
         pytest.param("2026_01_02_000000_broken", "raise RuntimeError()\n", id="import"),
+        pytest.param("2026_01_02_000000_broken", "async def up(tx): ...\n", id="async"),
+        pytest.param("2026_01_02_000000_broken", "def up(tx):\n    yield\n", id="generator"),
+        pytest.param(
+            "2026_01_02_000000_broken", "async def up(tx):\n    yield\n", id="async-generator"
+        ),
     ],
 )
 def test_run_invalid_migration_applies_nothing(
@@ -83,6 +88,12 @@ def test_run_invalid_migration_applies_nothing(
         Migrator(ducklake, migrations_dir).run()
     assert not ducklake.has_table("events")
     assert ducklake._pyducklake.applied_migrations() == []
+
+
+def test_missing_directory_raises(ducklake: dl.Ducklake, tmp_path: Path) -> None:
+    # Act & Assert
+    with pytest.raises(FileNotFoundError):
+        Migrator(ducklake, tmp_path / "missing")
 
 
 def test_run_failing_migration_stops_run(
@@ -104,11 +115,10 @@ def test_run_failing_migration_stops_run(
     write_migration("2026_01_03_000000_noop", "def up(tx: dl.Transaction) -> None: ...\n")
 
     # Act
-    with pytest.raises(dlexc.MigrationError, match="2026_01_02_000000_fail") as exc_info:
+    with pytest.raises(ValueError, match="boom"):
         migrator.run()
 
     # Assert
-    assert isinstance(exc_info.value.__cause__, ValueError)
     assert ducklake.has_table("events")
     assert not ducklake.has_table("other")
     assert migrator.pending() == ["2026_01_02_000000_fail", "2026_01_03_000000_noop"]
@@ -130,7 +140,7 @@ def test_status(
     status = migrator.status()
 
     # Assert
-    assert [(s.name, s.batch, s.file_exists, s.pending) for s in status] == [
+    assert [(s.name, s.batch, s.file_exists, s.is_pending) for s in status] == [
         ("2026_01_01_000000_create_events", 1, False, False),
         ("2026_01_02_000000_noop", None, True, True),
     ]

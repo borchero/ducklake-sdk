@@ -7,9 +7,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, NoReturn
 
-from .connect import connect
-from .exceptions import MigrationError
-from .migrations import Migrator, _validate_name
+from ..connect import connect
+from ..exceptions import MigrationError
+from .migrator import Migrator, _validate_name
 
 try:
     import typer
@@ -72,7 +72,7 @@ def status(catalog_url: CatalogUrlOption, path: PathOption = Path("migrations"))
         migrations = migrator.status()
     width = max((len(migration.name) for migration in migrations), default=0)
     for migration in migrations:
-        state = "pending" if migration.pending else f"batch {migration.batch}"
+        state = "pending" if migration.is_pending else f"batch {migration.batch}"
         missing = "" if migration.file_exists else " (file missing)"
         typer.echo(f"{migration.name.ljust(width)}  {state}{missing}")
     if not migrations:
@@ -99,7 +99,7 @@ def _fail(error: Exception | str) -> NoReturn:
 
 
 def _to_snake_case(name: str) -> str:
-    # Insert underscores at camel case boundaries, e.g. "CreateHTTPTable" -> "Create_HTTP_Table"
+    # Insert underscores at camel case boundaries, e.g. "CreateHTTPTable" -> "create_http_table"
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
     name = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
