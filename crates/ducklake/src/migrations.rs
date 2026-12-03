@@ -96,7 +96,13 @@ impl Ducklake {
     /// already exists.
     ///
     /// This is idempotent and safe to call concurrently.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`DucklakeError::ReadonlyDucklake`] if the connection is read-only or time
+    /// traveled.
     pub async fn ensure_migrations_table(&self) -> DucklakeResult<()> {
+        self.conn.check_writable()?;
         let pool = self.conn.pool();
         let mut tx = pool.begin().await?;
         tx.execute(
