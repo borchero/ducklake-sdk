@@ -60,6 +60,17 @@ This creates a file such as `migrations/2026_01_01_120000_create_events_table.py
 name is converted to snake case, i.e., `CreateEventsTable` and `create-events-table` result in the same file name.
 Use `--path` to place migrations in a different directory.
 
+To avoid passing `--path` to every command, configure the directory in your `pyproject.toml`:
+
+```toml
+[tool.ducklake.migrations]
+path = "db/migrations"
+```
+
+The `pyproject.toml` is looked up in the current directory and its parents up to the root of the project (the directory
+containing `.git`), and a relative path is resolved relative to the directory containing it. An explicit `--path` takes
+precedence over the configuration.
+
 To apply all pending migrations and to show which migrations have been applied, run:
 
 ```bash

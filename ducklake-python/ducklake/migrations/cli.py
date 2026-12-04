@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, NoReturn
 
+import tomllib
 import typer
 
 from ..connect import connect
@@ -15,7 +16,15 @@ from .migrator import Migrator, _validate_name
 
 migrate_app = typer.Typer(help="Manage migrations.", no_args_is_help=True)
 
-PathOption = Annotated[Path, typer.Option(help="The directory containing the migration files.")]
+DEFAULT_PATH = Path("migrations")
+
+PathOption = Annotated[
+    Path | None,
+    typer.Option(
+        help="The directory containing the migration files. Defaults to "
+        "`tool.ducklake.migrations.path` in pyproject.toml or to 'migrations'."
+    ),
+]
 CatalogUrlOption = Annotated[
     str, typer.Option(envvar="DUCKLAKE_CATALOG_URL", help="The URL of the catalog database.")
 ]
@@ -24,9 +33,10 @@ CatalogUrlOption = Annotated[
 @migrate_app.command()
 def new(
     name: Annotated[str, typer.Argument(help="The name of the migration, e.g. create_events.")],
-    path: PathOption = Path("migrations"),
+    path: PathOption = None,
 ) -> None:
     """Create a new migration file."""
+    path = _resolve_path(path)
     name = _to_snake_case(name)
     if not name:
         _fail("the migration name must contain at least one letter or digit")
@@ -45,17 +55,17 @@ def new(
 
 
 @migrate_app.command()
-def up(catalog_url: CatalogUrlOption, path: PathOption = Path("migrations")) -> None:
+def up(catalog_url: CatalogUrlOption, path: PathOption = None) -> None:
     """Apply all pending migrations."""
-    with _migrator(catalog_url, path) as migrator:
+    with _migrator(catalog_url, _resolve_path(path)) as migrator:
         applied = migrator.run()
     typer.echo("\n".join(f"Applied {name}" for name in applied) or "Nothing to migrate.")
 
 
 @migrate_app.command()
-def status(catalog_url: CatalogUrlOption, path: PathOption = Path("migrations")) -> None:
+def status(catalog_url: CatalogUrlOption, path: PathOption = None) -> None:
     """Show the status of all migrations."""
-    with _migrator(catalog_url, path) as migrator:
+    with _migrator(catalog_url, _resolve_path(path)) as migrator:
         migrations = migrator.status()
     width = max((len(migration.name) for migration in migrations), default=0)
     for migration in migrations:
@@ -67,6 +77,33 @@ def status(catalog_url: CatalogUrlOption, path: PathOption = Path("migrations"))
 
 
 # ------------------------------------------- UTILS --------------------------------------------- #
+
+
+def _resolve_path(path: Path | None) -> Path:
+    if path is not None:
+        return path
+    cwd = Path.cwd()
+    for directory in (cwd, *cwd.parents):
+        pyproject = directory / "pyproject.toml"
+        if pyproject.is_file():
+            try:
+                config = tomllib.loads(pyproject.read_text())
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+                _fail(f"failed to parse '{pyproject}': {e}")
+            migrations = config.get("tool", {}).get("ducklake", {}).get("migrations", {})
+            if "path" in migrations:
+                configured = migrations["path"]
+                if not isinstance(configured, str) or not configured:
+                    _fail(
+                        f"'tool.ducklake.migrations.path' in '{pyproject}' "
+                        "must be a non-empty string"
+                    )
+                # Relative paths are relative to the directory containing the pyproject.toml
+                return directory / configured
+        # Do not search beyond the root of the project
+        if (directory / ".git").exists():
+            break
+    return DEFAULT_PATH
 
 
 @contextmanager
