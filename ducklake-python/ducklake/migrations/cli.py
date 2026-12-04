@@ -7,26 +7,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, NoReturn
 
+import typer
+
 from ..connect import connect
 from ..exceptions import MigrationError
 from .migrator import Migrator, _validate_name
 
-try:
-    import typer
-except ImportError as e:  # pragma: no cover
-    raise ImportError(
-        "the `ducklake` command requires typer, install it via `pip install 'ducklake-sdk[cli]'`"
-    ) from e
-
-app = typer.Typer(
-    name="ducklake",
-    help="Interact with a DuckLake.",
-    no_args_is_help=True,
-    add_completion=False,
-    pretty_exceptions_enable=False,
-)
 migrate_app = typer.Typer(help="Manage migrations.", no_args_is_help=True)
-app.add_typer(migrate_app, name="migrate")
 
 PathOption = Annotated[Path, typer.Option(help="The directory containing the migration files.")]
 CatalogUrlOption = Annotated[

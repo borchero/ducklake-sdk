@@ -6,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 import ducklake as dl
-from ducklake.migrations.cli import app
+from ducklake.cli import app
 
 
 @pytest.fixture()
