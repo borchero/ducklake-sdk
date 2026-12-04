@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from threading import Barrier
 from typing import TYPE_CHECKING
 
@@ -51,6 +52,19 @@ def test_scan_source_sizes(
     # Assert
     assert scan_parquet.call_args.kwargs["_source_sizes"] == (None if missing_size else sizes)
     assert_frame_equal(actual, pl.concat([first, second]), check_row_order=False)
+
+
+def test_scan_uuid(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Uuid()})
+    lf = pl.LazyFrame({"x": [uuid.UUID(int=1).bytes, None]}, schema={"x": pl.Binary})
+    table.sink_polars(lf)
+
+    # Act
+    scanned = table.scan_polars()
+
+    # Assert
+    assert_frame_equal(lf, scanned)
 
 
 def test_read_polars(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:

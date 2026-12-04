@@ -302,22 +302,10 @@ mod tests {
     use std::sync::Arc;
 
     use super::SnapshotCache;
-    use crate::db;
 
     #[rstest::fixture]
     async fn cache() -> SnapshotCache {
-        let pool = db::Pool::new("sqlite://:memory:", &Default::default())
-            .await
-            .unwrap();
-        crate::spec::init_catalog(
-            &pool,
-            crate::spec::InitConfig {
-                data_path: "file:///tmp/ducklake-cache-test/".to_string(),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+        let pool = crate::caches::test_pool().await;
         let mut conn = pool.acquire().await.unwrap();
         SnapshotCache::new(pool, &mut conn, None).await.unwrap()
     }

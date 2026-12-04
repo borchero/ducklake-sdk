@@ -1,7 +1,10 @@
 import os
+from collections import Counter
 from pathlib import Path
 
 import polars as pl
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from polars.testing import assert_frame_equal
 
@@ -148,18 +151,26 @@ def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bo
         first.write_data_files(paths[4])
 
     # Assert
-    conn = ducklake._duckdb_connection
-    ids = [
-        row[0]
-        for row in conn.execute("""
-        SELECT f.mapping_id FROM __ducklake_metadata_my_ducklake.ducklake_data_file f
-        JOIN __ducklake_metadata_my_ducklake.ducklake_table t USING (table_id)
-        WHERE t.table_name = 'first' ORDER BY f.data_file_id
-    """).fetchall()
-    ]
-    assert ids[0] == ids[1] == ids[2]
-    assert ids[3] != ids[0]
-    assert conn.execute(
-        "SELECT count(*) FROM __ducklake_metadata_my_ducklake.ducklake_column_mapping"
-    ).fetchone() == (3,)
+    first_ids = Counter(file.mapping_id for file in table.scan().data_files)
+    second_ids = {file.mapping_id for file in ducklake.table("second").scan().data_files}
+    assert sorted(first_ids.values()) == [1, 3]
+    assert len(second_ids) == 1
+    assert second_ids.isdisjoint(first_ids)
     assert_frame_equal(table.read_polars(), pl.concat([original] * 4))
+
+
+def test_write_data_files_rejects_partial_field_ids(ducklake: dl.Ducklake, tmp_path: Path) -> None:
+    # Arrange
+    table = ducklake.create_table("test", {"a": dl.Int64(), "b": dl.Int64()})
+    schema = pa.schema(
+        [
+            pa.field("a", pa.int64()),
+            pa.field("b", pa.int64(), metadata={b"PARQUET:field_id": b"1"}),
+        ]
+    )
+    path = tmp_path / "data.parquet"
+    pq.write_table(pa.table({"a": [1], "b": [2]}, schema=schema), path)
+
+    # Act & Assert
+    with pytest.raises(ValueError, match="field IDs on either all top-level columns or none"):
+        table.write_data_files(str(path))

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ducklake::{DataFileStatistics, NameMapping, ScanDataFile, ScanDeleteFile, ScanResult};
@@ -65,16 +66,18 @@ impl<'py> IntoPyObject<'py> for Wrap<ScanDataFile> {
             .0
             .name_mapping
             .as_ref()
-            .map(|mapping| {
-                mapping
-                    .iter()
-                    .map(|entry| Wrap(entry).into_pyobject(py))
-                    .collect::<PyResult<Vec<_>>>()
-            })
-            .transpose()?;
+            .map(|mapping| mapping.iter().map(Wrap).collect::<Vec<_>>());
+        let hive_partition_values: HashMap<_, _> = self
+            .0
+            .hive_partition_values
+            .into_iter()
+            .map(|(field_id, value)| (field_id, value.map(Wrap)))
+            .collect();
         let kwargs = PyDict::new(py);
         kwargs.set_item("encryption_key", self.0.encryption_key)?;
+        kwargs.set_item("mapping_id", self.0.mapping_id)?;
         kwargs.set_item("name_mapping", name_mapping)?;
+        kwargs.set_item("hive_partition_values", hive_partition_values)?;
         cls.call(
             (self.0.path, statistics, delete_files, inline_deletes),
             Some(&kwargs),
@@ -92,13 +95,10 @@ impl<'py> IntoPyObject<'py> for Wrap<&NameMapping> {
         let cls = dl.getattr("NameMapping")?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("is_hive_partition", self.0.is_hive_partition)?;
-        let children = self
-            .0
-            .children
-            .iter()
-            .map(|entry| Wrap(entry).into_pyobject(py))
-            .collect::<PyResult<Vec<_>>>()?;
-        kwargs.set_item("children", children)?;
+        kwargs.set_item(
+            "children",
+            self.0.children.iter().map(Wrap).collect::<Vec<_>>(),
+        )?;
         cls.call((&self.0.source_name, self.0.target_field_id), Some(&kwargs))
     }
 }

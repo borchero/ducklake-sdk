@@ -2,7 +2,13 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::caches::{NameMappingCache, SnapshotInfo, TableStats, sort_name_mapping};
+use crate::caches::{
+    NameMappingCache,
+    NameMappingKey,
+    SnapshotInfo,
+    TableStats,
+    sort_name_mapping,
+};
 use crate::catalog::{Catalog, ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
 use crate::spec::DucklakeSnapshot;
 use crate::{DucklakeResult, NameMapping, db};
@@ -16,7 +22,7 @@ pub(crate) struct CommitState<'a> {
     next_file_id: i64,
     catalog: Cow<'a, Catalog>,
     // New mappings, kept private until the commit succeeds.
-    name_mappings: HashMap<(i64, Vec<NameMapping>), i64>,
+    name_mappings: HashMap<NameMappingKey, i64>,
     // Map from table ID to table stats. Populated only if provided in input.
     table_stats: Option<HashMap<i64, TableStats>>,
     original_table_stats: Option<Arc<HashMap<i64, TableStats>>>,
@@ -129,7 +135,7 @@ impl<'a> CommitState<'a> {
     ) -> DucklakeResult<(i64, bool)> {
         let mut mapping = mapping.to_vec();
         sort_name_mapping(&mut mapping);
-        let key = (table_id, mapping);
+        let key = (table_id, Arc::new(mapping));
         if let Some(id) = self.name_mappings.get(&key) {
             return Ok((*id, false));
         }
@@ -146,12 +152,12 @@ impl<'a> CommitState<'a> {
         Ok((id, true))
     }
 
-    pub(crate) async fn cache_name_mappings(&mut self) {
+    pub(crate) async fn cache_name_mappings(self) {
         self.mapping_cache
             .insert_committed(
                 self.original_next_file_id,
                 self.next_file_id,
-                std::mem::take(&mut self.name_mappings),
+                self.name_mappings,
             )
             .await;
     }

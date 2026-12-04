@@ -7,7 +7,6 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from urllib.parse import unquote
 from uuid import UUID
 
 import polars as pl
@@ -118,28 +117,17 @@ def _scan_ducklake(
     time_zone: str,
 ) -> pl.LazyFrame:
     frames: list[pl.LazyFrame] = []
-    non_encrypted_files_with_field_id = []
+    # Unencrypted files that share a name mapping can be scanned together; encrypted files
+    # have individual keys.
+    unencrypted_files: defaultdict[int | None, list[ScanDataFile]] = defaultdict(list)
     for file in scan_result.data_files:
-        # Encrypted files have individual keys; mapped files have individual physical schemas.
         if file.encryption_key is not None:
             lf = _scan_encrypted_file(table, file, schema, include_file_paths=include_file_paths)
             frames.append(lf)
-        elif file.name_mapping is not None:
-            lf = _scan_unencrypted_files(
-                table, [file], schema, include_file_paths=include_file_paths
-            )
-            frames.append(lf)
         else:
-            non_encrypted_files_with_field_id.append(file)
-
-    # We can scan all files without encryption or name mapping together
-    if non_encrypted_files_with_field_id:
-        lf = _scan_unencrypted_files(
-            table,
-            non_encrypted_files_with_field_id,
-            schema,
-            include_file_paths=include_file_paths,
-        )
+            unencrypted_files[file.mapping_id].append(file)
+    for files in unencrypted_files.values():
+        lf = _scan_unencrypted_files(table, files, schema, include_file_paths=include_file_paths)
         frames.append(lf)
 
     for inline_data in scan_result.inline_data:
@@ -206,7 +194,8 @@ def _scan_data_files(
     position_deletes: dict[int, list[str]] | None = None,
     deleted_rows: int = 0,
 ) -> pl.LazyFrame:
-    name_mapping, partition_values = _name_mapping(data_files[0], schema)
+    target_schema = pl.Schema(schema)
+    name_mapping, partition_values = _name_mapping(data_files, schema, target_schema)
     source_sizes = [
         size for file in data_files if (size := file.statistics.file_size_bytes) is not None
     ]
@@ -220,7 +209,7 @@ def _scan_data_files(
         decryption=_decryption_properties(data_files[0].encryption_key),
         row_index_name=row_index,
         # --- Schema ---
-        schema=pl.Schema(schema),
+        schema=target_schema,
         missing_columns="insert",
         extra_columns="ignore",
         cast_options=pl.ScanCastOptions(
@@ -233,32 +222,43 @@ def _scan_data_files(
         # --- Optimization ---
         _column_mapping=("iceberg-column-mapping", schema, name_mapping),
         _deletion_files=("iceberg", (position_deletes or {}, {})),
-        _default_values=("iceberg", (partition_values, _initial_defaults(schema))),
-        _table_statistics=_table_statistics(data_files, schema),
+        _default_values=(
+            "iceberg",
+            (partition_values, _initial_defaults(schema, target_schema)),
+        ),
+        _table_statistics=_table_statistics(data_files, schema, target_schema),
         _row_count=(sum(file.statistics.num_rows for file in data_files), deleted_rows),
         _source_sizes=source_sizes if len(source_sizes) == len(data_files) else None,
     )
 
 
 def _name_mapping(
-    file: ScanDataFile, schema: Schema
+    data_files: list[ScanDataFile], schema: Schema, target_schema: pl.Schema
 ) -> tuple[dict[int, list[str]] | None, dict[int, pl.Series | str]]:
-    if file.name_mapping is None:
+    # Files share their name mapping; Hive partition values become one constant per file.
+    mapping = data_files[0].name_mapping
+    if mapping is None:
         return None, {}
 
-    names = _name_mapping_by_field_id(file.name_mapping)
+    column_names = {column.field_id: column.name for column in schema.columns}
+    values: dict[int, pl.Series | str] = {
+        field_id: _value_series(
+            [file.hive_partition_values[field_id] for file in data_files],
+            target_schema[column_names[field_id]],
+        )
+        for field_id in data_files[0].hive_partition_values
+        if field_id in column_names
+    }
+    return _name_mapping_by_field_id(mapping), values
 
-    # Hive keys are constants from the physical file path, independent of table partitioning.
-    partitions = _parse_hive_partitions(file.path)
-    columns = {column.field_id: column for column in schema.columns}
-    target_schema = pl.Schema(schema)
-    values: dict[int, pl.Series | str] = {}
-    for entry in file.name_mapping:
-        if entry.is_hive_partition and (column := columns.get(entry.target_field_id)) is not None:
-            values[entry.target_field_id] = pl.select(
-                _hive_value(partitions[entry.source_name], column, target_schema[column.name])
-            ).to_series()
-    return names, values
+
+def _value_series(
+    values: list[typedefs.Value | None], dtype: pl.DataType | pld.DataTypeClass
+) -> pl.Series:
+    # Polars represents UUIDs as binary.
+    return pl.Series(
+        [value.bytes if isinstance(value, UUID) else value for value in values], dtype=dtype
+    )
 
 
 def _name_mapping_by_field_id(mapping: list[NameMapping]) -> dict[int, list[str]]:
@@ -320,18 +320,18 @@ def _prepare_position_deletes(data_files: list[ScanDataFile]) -> tuple[dict[int,
     return dict(position_deletes), deleted_rows
 
 
-def _initial_defaults(schema: Schema) -> dict[int, pl.Series]:
+def _initial_defaults(schema: Schema, target_schema: pl.Schema) -> dict[int, pl.Series]:
     # DuckLake defaults map to Iceberg's initial-default for missing Parquet columns.
-    target_schema = pl.Schema(schema)
     return {
-        col.field_id: pl.Series([col.initial_default], dtype=target_schema[col.name])
+        col.field_id: _value_series([col.initial_default], target_schema[col.name])
         for col in schema.columns
         if col.initial_default is not None and col.field_id is not None
     }
 
 
-def _table_statistics(data_files: list[ScanDataFile], schema: Schema) -> pl.DataFrame:
-    target_schema = pl.Schema(schema)
+def _table_statistics(
+    data_files: list[ScanDataFile], schema: Schema, target_schema: pl.Schema
+) -> pl.DataFrame:
     statistics = {
         "len": pl.Series(
             [file.statistics.num_rows for file in data_files], dtype=pl.get_index_type()
@@ -427,8 +427,8 @@ def _column_statistics(
         for file in files
     ]
     bounds_dtype = pl.String if isinstance(dtype, pl.Enum) else dtype
-    minimum = pl.Series([stat.min_value if stat else None for stat in stats], dtype=bounds_dtype)
-    maximum = pl.Series([stat.max_value if stat else None for stat in stats], dtype=bounds_dtype)
+    minimum = _value_series([stat.min_value if stat else None for stat in stats], bounds_dtype)
+    maximum = _value_series([stat.max_value if stat else None for stat in stats], bounds_dtype)
     if isinstance(dtype, pl.Enum):
         minimum, maximum = _enum_statistics(minimum, maximum, dtype)
     null_count = pl.Series(
@@ -489,44 +489,3 @@ def _convert_datetime_time_zone(
             return pl.List(_convert_datetime_time_zone(inner, time_zone))
         case _:
             return dtype
-
-
-def _parse_hive_partitions(path: str) -> dict[str, str]:
-    path = unquote(path) if path.startswith("file:") else path
-    partitions = {}
-    for component in path.replace("\\", "/").split("/")[:-1]:
-        if component.count("=") == 1:
-            key, value = component.split("=", 1)
-            partitions.setdefault(key, value)
-    return partitions
-
-
-def _hive_value(value: str, column: Column, dtype: pl.DataType | pld.DataTypeClass) -> pl.Expr:
-    # If we encounter a "NULL" value, we return it directly
-    if (
-        value == "__HIVE_DEFAULT_PARTITION__"
-        or value.lower() == "null"
-        or (not value and not isinstance(column.data_type, (typedefs.Varchar, typedefs.Json)))
-    ):
-        return pl.lit(None, dtype=dtype)
-
-    # Otherwise, we parse the value and match on the type
-    value = unquote(value)
-    if isinstance(column.data_type, typedefs.Uuid):
-        return pl.lit(UUID(value).bytes, dtype=dtype)
-
-    literal = pl.lit(value)
-    match column.data_type:
-        case pl.Boolean():
-            return literal.str.to_lowercase().replace_strict(
-                {"true": True, "t": True, "1": True, "false": False, "f": False, "0": False},
-                return_dtype=pl.Boolean,
-            )
-        case pl.Date():
-            return literal.str.to_date()
-        case pl.Datetime(time_unit=time_unit, time_zone=time_zone):
-            return literal.str.to_datetime(time_unit=time_unit, time_zone=time_zone)
-        case pl.Time():
-            return literal.str.to_time()
-        case _:
-            return literal.cast(dtype)

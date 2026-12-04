@@ -23,7 +23,7 @@ pub(crate) async fn read_file_statistics(
     path: io::Path,
     io_options: Option<Vec<(String, String)>>,
     encryption_key: Option<&str>,
-    columns: &[crate::Column],
+    columns: &[&crate::Column],
 ) -> DucklakeResult<(crate::DataFileStatistics, Option<Vec<crate::NameMapping>>)> {
     let mut options = ArrowReaderOptions::new();
     if let Some(key) = encryption_key {
@@ -45,19 +45,19 @@ pub(crate) async fn read_file_statistics(
 
     // Read column statistics from the metadata
     let file_metadata = metadata.file_metadata();
-    let mut arrow_schema = parquet_to_arrow_schema(
-        file_metadata.schema_descr(),
-        file_metadata.key_value_metadata(),
-    )?;
+    let parquet_schema = file_metadata.schema_descr();
+    let mut arrow_schema =
+        parquet_to_arrow_schema(parquet_schema, file_metadata.key_value_metadata())?;
 
-    let name_mapping = if file_metadata
-        .schema_descr()
-        .root_schema()
-        .get_fields()
-        .iter()
-        .all(|field| field.get_basic_info().has_id())
-    {
+    let fields = parquet_schema.root_schema().get_fields();
+    let name_mapping = if fields.iter().all(|field| field.get_basic_info().has_id()) {
         None
+    } else if fields.iter().any(|field| has_field_id(field)) {
+        // Readers resolve embedded field IDs before a name mapping, so a partial set of IDs
+        // could silently map fields differently than the statistics.
+        return Err(DucklakeError::InvalidChanges(
+            "Parquet file must have field IDs on either all top-level columns or none".into(),
+        ));
     } else {
         let (schema, mapping) = super::name_mapping::map_by_name(&arrow_schema, columns)?;
         arrow_schema = schema;
@@ -65,13 +65,17 @@ pub(crate) async fn read_file_statistics(
     };
 
     let mut column_stats = HashMap::new();
-    let parquet_schema = file_metadata.schema_descr();
+    let leaf_fields = leaf_fields(&arrow_schema);
+    if leaf_fields.len() != parquet_schema.num_columns() {
+        return Err(DucklakeError::Parsing(format!(
+            "Arrow schema has {} leaf fields but Parquet schema has {} columns",
+            leaf_fields.len(),
+            parquet_schema.num_columns()
+        )));
+    }
 
-    for (col_idx, (col_desc, field)) in parquet_schema
-        .columns()
-        .iter()
-        .zip(leaf_fields(&arrow_schema))
-        .enumerate()
+    for (col_idx, (col_desc, field)) in
+        parquet_schema.columns().iter().zip(leaf_fields).enumerate()
     {
         let Some(field_id) = field
             .metadata()
@@ -128,6 +132,11 @@ pub(crate) async fn read_file_statistics(
         },
         name_mapping,
     ))
+}
+
+fn has_field_id(field: &Type) -> bool {
+    field.get_basic_info().has_id()
+        || (field.is_group() && field.get_fields().iter().any(|f| has_field_id(f)))
 }
 
 fn leaf_fields(schema: &Schema) -> Vec<&Field> {

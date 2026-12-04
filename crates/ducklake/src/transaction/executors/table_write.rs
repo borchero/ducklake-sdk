@@ -15,9 +15,11 @@ use crate::{ArrayColumnStats, DucklakeResult, db, io};
 // DuckDB expects native local paths in the catalog, without URL escaping.
 fn catalog_path(path: &io::DucklakePath) -> String {
     match path {
-        io::DucklakePath::Absolute(url) if url.scheme() == "file" => {
-            url.to_file_path().unwrap().to_string_lossy().into_owned()
-        }
+        io::DucklakePath::Absolute(url) if url.scheme() == "file" => url
+            .to_file_path()
+            .map(|path| path.to_string_lossy().into_owned())
+            // Remote hosts have no native local path.
+            .unwrap_or_else(|()| path.to_string()),
         _ => path.to_string(),
     }
 }
@@ -325,4 +327,26 @@ async fn update_table_stats_from_inline_data(
         stats.update_max_value(column_stats.max_value.as_ref());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case("file:///tmp/a%20b/x.parquet", "/tmp/a b/x.parquet")]
+    #[case("file://server/share/x.parquet", "file://server/share/x.parquet")]
+    #[case("s3://bucket/x.parquet", "s3://bucket/x.parquet")]
+    fn test_catalog_path(#[case] input: &str, #[case] expected: &str) {
+        // Arrange
+        let path = input.parse::<io::DucklakePath>().unwrap();
+
+        // Act
+        let result = catalog_path(&path);
+
+        // Assert
+        assert_eq!(result, expected);
+    }
 }

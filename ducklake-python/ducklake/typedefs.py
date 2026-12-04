@@ -722,6 +722,16 @@ class NameMapping:
         self.is_hive_partition = is_hive_partition
         self.children = children if children is not None else []
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, NameMapping):
+            return False
+        return (
+            self.source_name == other.source_name
+            and self.target_field_id == other.target_field_id
+            and self.is_hive_partition == other.is_hive_partition
+            and self.children == other.children
+        )
+
     def __repr__(self) -> str:
         return (
             f"NameMapping(source_name={self.source_name!r}, "
@@ -734,7 +744,9 @@ class ScanDataFile:
     """A data file with its associated delete files from a scan.
 
     When present, `name_mapping` maps physical names to table field IDs, overriding any field
-    IDs in the file. Otherwise, readers use the Parquet field IDs.
+    IDs in the file. Otherwise, readers use the Parquet field IDs. Files with the same
+    `mapping_id` share their name mapping. Fields that the mapping reads from Hive partitions in
+    the file's path have constant values in `hive_partition_values`.
     """
 
     def __init__(
@@ -745,14 +757,18 @@ class ScanDataFile:
         inline_deletes: ArrowArrayExportable | None,
         *,
         encryption_key: str | None = None,
+        mapping_id: int | None = None,
         name_mapping: list[NameMapping] | None = None,
+        hive_partition_values: dict[int, Value | None] | None = None,
     ) -> None:
         self.path = path
         self.encryption_key = encryption_key
         self.statistics = statistics
         self.delete_files = delete_files
         self.inline_deletes = inline_deletes
+        self.mapping_id = mapping_id
         self.name_mapping = name_mapping
+        self.hive_partition_values = hive_partition_values or {}
 
     def __repr__(self) -> str:
         return (

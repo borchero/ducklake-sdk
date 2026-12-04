@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sea_query::{Asterisk, ExprTrait, Query};
+use sea_query::{Asterisk, Expr, ExprTrait, IntoColumnRef, IntoTableRef, Query, SelectStatement};
 use tokio::sync::Mutex;
 
 use crate::spec::*;
 use crate::{DucklakeError, DucklakeResult, NameMapping, db};
+
+/// A table's name mapping, compared by content.
+pub(crate) type NameMappingKey = (i64, Arc<Vec<NameMapping>>);
 
 #[derive(Clone)]
 pub(crate) struct NameMappingCache {
@@ -17,8 +20,9 @@ pub(crate) struct NameMappingCache {
 struct CacheState {
     // All mappings below this file ID have been loaded.
     loaded_until: i64,
-    by_id: HashMap<i64, Arc<Vec<NameMapping>>>,
-    by_mapping: HashMap<(i64, Vec<NameMapping>), i64>,
+    // Mappings that cannot be read only fail scans of files that reference them.
+    by_id: HashMap<i64, Result<Arc<Vec<NameMapping>>, String>>,
+    by_mapping: HashMap<NameMappingKey, i64>,
 }
 
 impl NameMappingCache {
@@ -31,27 +35,32 @@ impl NameMappingCache {
 
     pub(crate) async fn get(
         &self,
-        ids: Vec<i64>,
+        ids: impl IntoIterator<Item = i64>,
         next_file_id: i64,
     ) -> DucklakeResult<HashMap<i64, Arc<Vec<NameMapping>>>> {
         let mut state = self.state.lock().await;
         let mut result = HashMap::new();
         for id in ids {
+            if result.contains_key(&id) {
+                continue;
+            }
             if !state.by_id.contains_key(&id) {
                 state.load(&self.pool, next_file_id).await?;
             }
             let mapping = state
                 .by_id
                 .get(&id)
-                .ok_or(DucklakeError::EntityNotFound { id })?;
-            result.insert(id, mapping.clone());
+                .ok_or(DucklakeError::EntityNotFound { id })?
+                .clone()
+                .map_err(DucklakeError::Parsing)?;
+            result.insert(id, mapping);
         }
         Ok(result)
     }
 
     pub(crate) async fn find(
         &self,
-        key: &(i64, Vec<NameMapping>),
+        key: &NameMappingKey,
         next_file_id: i64,
     ) -> DucklakeResult<Option<i64>> {
         let mut state = self.state.lock().await;
@@ -65,11 +74,11 @@ impl NameMappingCache {
         &self,
         previous_next_file_id: i64,
         next_file_id: i64,
-        mappings: HashMap<(i64, Vec<NameMapping>), i64>,
+        mappings: HashMap<NameMappingKey, i64>,
     ) {
         let mut state = self.state.lock().await;
         for (key, id) in mappings {
-            state.by_id.insert(id, Arc::new(key.1.clone()));
+            state.by_id.insert(id, Ok(key.1.clone()));
             state.by_mapping.insert(key, id);
         }
         // Our commit contains no unknown mappings, but earlier external commits might.
@@ -84,61 +93,68 @@ impl CacheState {
         if next_file_id <= self.loaded_until {
             return Ok(());
         }
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_column_mapping::Table)
-            .and_where(
-                ducklake_column_mapping::Column::MappingId
-                    .col()
-                    .gte(self.loaded_until),
-            )
-            .and_where(
-                ducklake_column_mapping::Column::MappingId
-                    .col()
-                    .lt(next_file_id),
-            )
-            .to_owned();
-        let mappings: Vec<DucklakeColumnMapping> = pool.fetch_all(&query).await?;
+        // Filter by ID range rather than ID list to stay within bind parameter limits.
+        let (from, until) = (self.loaded_until, next_file_id);
+        let mappings_query = mapping_id_range(
+            ducklake_column_mapping::Table,
+            ducklake_column_mapping::Column::MappingId,
+            from,
+            until,
+        );
+        let names_query = mapping_id_range(
+            ducklake_name_mapping::Table,
+            ducklake_name_mapping::Column::MappingId,
+            from,
+            until,
+        );
+        let (mappings, names): (Vec<DucklakeColumnMapping>, Vec<DucklakeNameMapping>) = tokio::try_join!(
+            pool.fetch_all(&mappings_query),
+            pool.fetch_all(&names_query)
+        )?;
         let mut names_by_mapping: HashMap<_, Vec<_>> = HashMap::new();
-        if !mappings.is_empty() {
-            let query = Query::select()
-                .column(Asterisk)
-                .from(ducklake_name_mapping::Table)
-                .and_where(
-                    ducklake_name_mapping::Column::MappingId
-                        .col()
-                        .is_in(mappings.iter().map(|mapping| mapping.mapping_id)),
-                )
-                .to_owned();
-            let names: Vec<DucklakeNameMapping> = pool.fetch_all(&query).await?;
-            for name in names {
-                names_by_mapping
-                    .entry(name.mapping_id)
-                    .or_default()
-                    .push(name);
-            }
+        for name in names {
+            names_by_mapping
+                .entry(name.mapping_id)
+                .or_default()
+                .push(name);
         }
         for mapping in mappings {
-            if mapping.r#type.as_deref() != Some("map_by_name") {
-                return Err(DucklakeError::Parsing(format!(
+            let names = names_by_mapping
+                .remove(&mapping.mapping_id)
+                .unwrap_or_default();
+            let names = if mapping.r#type.as_deref() == Some("map_by_name") {
+                parse(names).map(|mut names| {
+                    sort_name_mapping(&mut names);
+                    Arc::new(names)
+                })
+            } else {
+                Err(format!(
                     "unsupported column mapping type {:?}",
                     mapping.r#type
-                )));
+                ))
+            };
+            if let Ok(names) = &names {
+                self.by_mapping
+                    .insert((mapping.table_id, names.clone()), mapping.mapping_id);
             }
-            let mut names = parse(
-                names_by_mapping
-                    .remove(&mapping.mapping_id)
-                    .unwrap_or_default(),
-            )?;
-            sort_name_mapping(&mut names);
-            self.by_id
-                .insert(mapping.mapping_id, Arc::new(names.clone()));
-            self.by_mapping
-                .insert((mapping.table_id, names), mapping.mapping_id);
+            self.by_id.insert(mapping.mapping_id, names);
         }
         self.loaded_until = next_file_id;
         Ok(())
     }
+}
+
+fn mapping_id_range(
+    table: impl IntoTableRef,
+    column: impl IntoColumnRef,
+    from: i64,
+    until: i64,
+) -> SelectStatement {
+    Query::select()
+        .column(Asterisk)
+        .from(table)
+        .and_where(Expr::col(column).between(from, until - 1))
+        .to_owned()
 }
 
 // DuckLake compares sibling mappings by name, independent of their physical column order.
@@ -149,7 +165,7 @@ pub(crate) fn sort_name_mapping(mapping: &mut [NameMapping]) {
     }
 }
 
-fn parse(names: Vec<DucklakeNameMapping>) -> DucklakeResult<Vec<NameMapping>> {
+fn parse(names: Vec<DucklakeNameMapping>) -> Result<Vec<NameMapping>, String> {
     let mut by_parent: HashMap<_, Vec<_>> = HashMap::new();
     for name in names {
         by_parent.entry(name.parent_column).or_default().push(name);
@@ -160,19 +176,17 @@ fn parse(names: Vec<DucklakeNameMapping>) -> DucklakeResult<Vec<NameMapping>> {
 fn parse_children(
     parent: Option<i64>,
     by_parent: &mut HashMap<Option<i64>, Vec<DucklakeNameMapping>>,
-) -> DucklakeResult<Vec<NameMapping>> {
+) -> Result<Vec<NameMapping>, String> {
     by_parent
         .remove(&parent)
         .unwrap_or_default()
         .into_iter()
         .map(|name| {
             Ok(NameMapping {
-                source_name: name.source_name.ok_or_else(|| {
-                    DucklakeError::Parsing("missing name mapping source name".into())
-                })?,
-                target_field_id: name.target_field_id.ok_or_else(|| {
-                    DucklakeError::Parsing("missing name mapping target field ID".into())
-                })?,
+                source_name: name.source_name.ok_or("missing name mapping source name")?,
+                target_field_id: name
+                    .target_field_id
+                    .ok_or("missing name mapping target field ID")?,
                 is_hive_partition: name.is_partition.unwrap_or(false),
                 children: parse_children(Some(name.column_id), by_parent)?,
             })
@@ -184,21 +198,18 @@ fn parse_children(
 mod tests {
     use super::*;
 
+    #[rstest::fixture]
+    async fn pool() -> db::Pool {
+        crate::caches::test_pool().await
+    }
+
+    #[rstest::rstest]
     #[tokio::test]
-    async fn mappings_are_loaded_incrementally_and_reused_without_queries() {
+    async fn mappings_are_loaded_incrementally_and_reused_without_queries(
+        #[future] pool: db::Pool,
+    ) {
         // Arrange
-        let pool = db::Pool::new("sqlite://:memory:", &Default::default())
-            .await
-            .unwrap();
-        crate::spec::init_catalog(
-            &pool,
-            crate::spec::InitConfig {
-                data_path: "file:///tmp/ducklake-cache-test/".into(),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
+        let pool = pool.await;
         let cache = NameMappingCache::new(pool.clone());
         let mut loaded = Vec::new();
         for id in 0..2 {
@@ -225,12 +236,12 @@ mod tests {
         }
         let committed = (
             0,
-            vec![NameMapping {
+            Arc::new(vec![NameMapping {
                 source_name: "committed".into(),
                 target_field_id: 0,
                 is_hive_partition: false,
                 children: Vec::new(),
-            }],
+            }]),
         );
 
         // Act
@@ -239,19 +250,50 @@ mod tests {
             .await;
         pool.close().await;
         let mappings = cache.get(vec![0, 1, 2], 4).await.unwrap();
-        let existing = cache
-            .find(&(0, loaded[0].as_ref().clone()), 4)
-            .await
-            .unwrap();
+        let existing = cache.find(&(0, loaded[0].clone()), 4).await.unwrap();
         let new = cache.find(&committed, 4).await.unwrap();
         let missing = cache.find(&(1, committed.1.clone()), 3).await.unwrap();
 
         // Assert
         assert!(Arc::ptr_eq(&mappings[&0], &loaded[0]));
         assert!(Arc::ptr_eq(&mappings[&1], &loaded[1]));
-        assert_eq!(*mappings[&2], committed.1);
+        assert_eq!(mappings[&2], committed.1);
         assert_eq!(existing, Some(0));
         assert_eq!(new, Some(2));
         assert_eq!(missing, None);
+    }
+
+    #[rstest::rstest]
+    #[tokio::test]
+    async fn unsupported_mappings_only_fail_files_referencing_them(#[future] pool: db::Pool) {
+        // Arrange
+        let pool = pool.await;
+        let mut tx = pool.begin().await.unwrap();
+        tx.insert_entities([
+            DucklakeColumnMapping {
+                mapping_id: 0,
+                table_id: 0,
+                r#type: Some("unknown".into()),
+            },
+            DucklakeColumnMapping {
+                mapping_id: 1,
+                table_id: 1,
+                r#type: Some("map_by_name".into()),
+            },
+        ])
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let cache = NameMappingCache::new(pool.clone());
+
+        // Act
+        let unsupported = cache.get(vec![0], 2).await;
+        let supported = cache.get(vec![1], 2).await;
+        let found = cache.find(&(1, Arc::new(Vec::new())), 2).await;
+
+        // Assert
+        assert!(unsupported.is_err_and(|e| e.to_string().contains("unsupported")));
+        assert!(supported.unwrap()[&1].is_empty());
+        assert_eq!(found.unwrap(), Some(1));
     }
 }

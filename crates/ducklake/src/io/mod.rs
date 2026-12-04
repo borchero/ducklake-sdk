@@ -1,5 +1,6 @@
 #[macro_use]
 pub(crate) mod arrow;
+pub(crate) mod hive;
 pub(crate) mod parquet;
 mod path;
 

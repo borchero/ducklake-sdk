@@ -8,7 +8,7 @@ pub(super) fn parse_data_file(
     column_stats: Option<&Vec<DucklakeFileColumnStats>>,
     column_dtypes: &HashMap<i64, crate::DataType>,
     base_path: &io::DucklakePath,
-) -> DucklakeResult<(String, crate::DataFileStatistics)> {
+) -> DucklakeResult<(io::DucklakePath, crate::DataFileStatistics)> {
     let path = io::DucklakePath::new(&data_file.path, data_file.path_is_relative);
 
     // Get the column stats
@@ -28,7 +28,7 @@ pub(super) fn parse_data_file(
         .unwrap_or_default();
 
     // Build the data file
-    let path = base_path.join(&path).to_string();
+    let path = base_path.join(&path);
     let statistics = crate::DataFileStatistics {
         num_rows: data_file.record_count as usize,
         file_size_bytes: data_file.file_size_bytes.map(|s| s as usize),
@@ -173,7 +173,7 @@ mod tests {
         let df = make_data_file("file.parquet", true, 100, Some(1024), Some(64));
         let dtypes = HashMap::new();
         let (path, stats) = parse_data_file(df, None, &dtypes, &base).unwrap();
-        assert_eq!(path, "data/file.parquet");
+        assert_eq!(path.to_string(), "data/file.parquet");
         assert_eq!(stats.num_rows, 100);
         assert_eq!(stats.file_size_bytes, Some(1024));
         assert_eq!(stats.footer_size_bytes, Some(64));
@@ -186,7 +186,7 @@ mod tests {
         let df = make_data_file("s3://bucket/x.parquet", false, 5, None, None);
         let dtypes = HashMap::new();
         let (path, stats) = parse_data_file(df, None, &dtypes, &base).unwrap();
-        assert_eq!(path, "s3://bucket/x.parquet");
+        assert_eq!(path.to_string(), "s3://bucket/x.parquet");
         assert_eq!(stats.num_rows, 5);
         assert_eq!(stats.file_size_bytes, None);
         assert_eq!(stats.footer_size_bytes, None);

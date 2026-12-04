@@ -7,9 +7,9 @@ use crate::{Column, DataType, DucklakeError, DucklakeResult, NameMapping};
 /// in a catalog mapping. Arrow already handles the different physical Parquet list/map layouts.
 pub(super) fn map_by_name(
     schema: &Schema,
-    columns: &[Column],
+    columns: &[&Column],
 ) -> DucklakeResult<(Schema, Vec<NameMapping>)> {
-    let (fields, mapping) = map_fields(schema.fields(), &columns.iter().collect::<Vec<_>>())?;
+    let (fields, mapping) = map_fields(schema.fields(), columns)?;
     Ok((
         Schema::new_with_metadata(fields, schema.metadata().clone()),
         mapping,

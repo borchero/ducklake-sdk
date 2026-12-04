@@ -324,15 +324,8 @@ async fn copy_transfer_file(
     name_mapping: &[crate::NameMapping],
 ) -> DucklakeResult<String> {
     let source = source_path.parse::<io::DucklakePath>()?;
-    let base = generator
-        .base_path()
-        .parse::<io::DucklakePath>()?
-        .resolve()?;
-    let base_path = format!(
-        "{}/",
-        base.display_location(&base.path())
-            .trim_end_matches(['/', '\\'])
-    );
+    let base = io::hive::location(&generator.base_path().parse()?)?;
+    let base_path = format!("{}/", base.trim_end_matches(['/', '\\']));
     let hive_path = hive_partition_path(&source, &base_path, name_mapping)?;
     let filename = generator.generate_relative(&Default::default());
     let relative_path = format!("{hive_path}{filename}");
@@ -356,23 +349,15 @@ fn hive_partition_path(
     if !mapping.iter().any(|entry| entry.is_hive_partition) {
         return Ok(String::new());
     }
-    let source = source.resolve()?;
-    let path = source.display_location(&source.path());
-    let source_partitions = hive_partitions(&path);
-    let destination_partitions = hive_partitions(destination);
+    let location = io::hive::location(source)?;
+    let destination_partitions = io::hive::partitions(destination);
     let mut result = String::new();
-    for entry in mapping.iter().filter(|entry| entry.is_hive_partition) {
-        let value = source_partitions
-            .get(entry.source_name.as_str())
-            .ok_or_else(|| {
-                DucklakeError::InvalidTableTransfer(format!(
-                    "Hive partition '{}' is missing from '{path}'",
-                    entry.source_name
-                ))
-            })?;
+    for (entry, value) in io::hive::mapped_partitions(&location, mapping)
+        .map_err(DucklakeError::InvalidTableTransfer)?
+    {
         if destination_partitions
             .get(entry.source_name.as_str())
-            .is_some_and(|target| target != value)
+            .is_some_and(|target| *target != value)
         {
             return Err(DucklakeError::InvalidTableTransfer(format!(
                 "destination path has a conflicting Hive partition '{}'",
@@ -382,24 +367,4 @@ fn hive_partition_path(
         result.push_str(&format!("{}={value}/", entry.source_name));
     }
     Ok(result)
-}
-
-/// Parse the Hive partitions (`key=value` components) of the directories of a file path.
-/// Readers use the first occurrence of a key, so later occurrences are ignored.
-fn hive_partitions(path: &str) -> indexmap::IndexMap<&str, &str> {
-    let mut result = indexmap::IndexMap::new();
-    let Some((directory, _)) = path.rsplit_once(['/', '\\']) else {
-        return result;
-    };
-    for component in directory.split(['/', '\\']) {
-        if component.contains(['?', '\n']) || component.matches('=').count() != 1 {
-            continue;
-        }
-        if let Some((key, value)) = component.split_once('=')
-            && !key.is_empty()
-        {
-            result.entry(key).or_insert(value);
-        }
-    }
-    result
 }

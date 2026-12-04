@@ -91,7 +91,7 @@ def test_transfer_table(
 def test_transfer_preserves_name_mapping(
     ducklake: dl.Ducklake,
     transfer_target: dl.Ducklake,
-    tmp_path: Path,
+    hive_data_path: Path,
     operation: str,
 ) -> None:
     # Arrange
@@ -99,21 +99,19 @@ def test_transfer_preserves_name_mapping(
         "test", {"id": dl.Int64(), "region": dl.Varchar()}, partition_by="region"
     )
     source.set_metadata(data_inlining_row_limit=0)
-    path = tmp_path / "region=a%20b" / "data.parquet"
-    path.parent.mkdir()
-    pl.DataFrame({"id": [1, 2]}).write_parquet(path)
+    pl.DataFrame({"id": [1, 2]}).write_parquet(hive_data_path)
     conn = ducklake._duckdb_connection
-    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{path}')")
+    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{hive_data_path}')")
     source.rename_column("region", "area")
     conn.execute("DELETE FROM test WHERE id = 1")
-    mapping = repr(source.scan().data_files[0].name_mapping)
+    mapping = source.scan().data_files[0].name_mapping
     expected = pl.DataFrame({"id": [2], "area": ["a b"]})
 
     # Act
     transferred = getattr(ducklake, operation)([source], transfer_target)[0]
 
     # Assert
-    assert repr(transferred.scan().data_files[0].name_mapping) == mapping
+    assert transferred.scan().data_files[0].name_mapping == mapping
     assert_frame_equal(transferred.read_polars(), expected)
     assert_frame_equal(transferred.scan_duckdb().pl(), expected)
     assert ducklake.has_table("test") is (operation == "copy_tables")

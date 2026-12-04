@@ -1,14 +1,14 @@
 mod parsing;
 mod queries;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use arrow_array::Int64Array;
 
 use crate::caches::{Snapshot, SnapshotCache};
 use crate::spec::*;
-use crate::{DucklakeResult, db, io};
+use crate::{DucklakeError, DucklakeResult, db, io};
 
 pub(crate) struct TableTransferScan {
     pub result: crate::ScanResult,
@@ -133,50 +133,54 @@ async fn scan_table_inner(
         }
     )?;
 
-    let name_mappings = snapshot_cache
-        .name_mappings
-        .get(
-            fetched_data_files
-                .iter()
-                .filter_map(|file| file.mapping_id)
-                .collect(),
-            snapshot.info().next_file_id,
+    // Fetch all the inlined data tables. For this, we first need to get all relevant schemas
+    // from the catalog. Then, we can read the inlined data for each existing table with the
+    // known schema.
+    let inlined_data = async {
+        let snapshots =
+            futures::future::try_join_all(fetched_inlined_data_tables.iter().map(|table| async {
+                snapshot_cache
+                    .get_for_schema_version(table.schema_version)
+                    .await
+            }))
+            .await?;
+        let batches = futures::future::try_join_all(
+            fetched_inlined_data_tables.into_iter().zip(snapshots).map(
+                |(table, snapshot_with_schema)| async move {
+                    let catalog = snapshot_with_schema.catalog().await?;
+                    let schema = catalog.table(table_id)?.schema();
+                    let query = queries::build_inlined_data_query(
+                        &table.table_name,
+                        schema.columns.keys(),
+                        snapshot_id,
+                    );
+                    let batch = pool.fetch_all_arrow(&query, &schema.to_arrow()).await?;
+                    io::arrow::schema::match_to_schema(
+                        &batch,
+                        target_schema,
+                        io::arrow::schema::Defaults::InitialDefault,
+                    )
+                },
+            ),
         )
         .await?;
-
-    // Fetch all the inlined data tables. For this, we first need to get all relevant schemas
-    // from the catalog.
-    let snapshots =
-        futures::future::try_join_all(fetched_inlined_data_tables.iter().map(|table| async {
-            snapshot_cache
-                .get_for_schema_version(table.schema_version)
-                .await
-        }))
-        .await?;
-
-    // Then, we can read the inlined data for each existing table with the known schema
-    let fetched_inlined_data =
-        futures::future::try_join_all(fetched_inlined_data_tables.into_iter().zip(snapshots).map(
-            |(table, snapshot_with_schema)| async move {
-                let catalog = snapshot_with_schema.catalog().await?;
-                let schema = catalog.table(table_id)?.schema();
-                let query = queries::build_inlined_data_query(
-                    &table.table_name,
-                    schema.columns.keys(),
-                    snapshot_id,
-                );
-                let batch = pool.fetch_all_arrow(&query, &schema.to_arrow()).await?;
-                io::arrow::schema::match_to_schema(
-                    &batch,
-                    target_schema,
-                    io::arrow::schema::Defaults::InitialDefault,
-                )
-            },
-        ))
-        .await?
-        .into_iter()
-        .filter(|arr| arr.num_rows() > 0)
-        .collect();
+        Ok::<Vec<_>, DucklakeError>(
+            batches
+                .into_iter()
+                .filter(|arr| arr.num_rows() > 0)
+                .collect(),
+        )
+    };
+    let mapping_ids = fetched_data_files
+        .iter()
+        .filter_map(|file| file.mapping_id)
+        .collect::<HashSet<_>>();
+    let (name_mappings, fetched_inlined_data) = tokio::try_join!(
+        snapshot_cache
+            .name_mappings
+            .get(mapping_ids, snapshot.info().next_file_id),
+        inlined_data,
+    )?;
 
     // Build the data files along with their delete files. To this end, we first need to hash
     // our fetched data for faster lookup.
@@ -210,9 +214,8 @@ async fn scan_table_inner(
     let mut file_partition_ids = Vec::with_capacity(fetched_data_files.len());
     for fetched_data_file in fetched_data_files {
         let file_id = fetched_data_file.data_file_id;
-        let name_mapping = fetched_data_file
-            .mapping_id
-            .map(|id| name_mappings[&id].clone());
+        let mapping_id = fetched_data_file.mapping_id;
+        let name_mapping = mapping_id.map(|id| name_mappings[&id].clone());
         file_partition_ids.push((file_id, fetched_data_file.partition_id));
 
         let encryption_key = fetched_data_file.encryption_key.clone();
@@ -221,6 +224,11 @@ async fn scan_table_inner(
             column_stats_by_file_id.get(&file_id),
             &column_dtypes,
             data_path,
+        )?;
+        let hive_partition_values = io::hive::partition_values(
+            &data_file,
+            name_mapping.as_deref().map_or(&[], Vec::as_slice),
+            &column_dtypes,
         )?;
 
         let delete_files = delete_files_by_file_id
@@ -234,9 +242,11 @@ async fn scan_table_inner(
             .unwrap_or_default();
 
         result.push(crate::ScanDataFile {
-            path: data_file,
+            path: data_file.to_string(),
             encryption_key,
+            mapping_id,
             name_mapping,
+            hive_partition_values,
             statistics,
             delete_files,
             inline_deletes: inline_deletes_by_file_id

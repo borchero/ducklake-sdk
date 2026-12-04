@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow_array::{Int64Array, RecordBatch};
 
 use super::DataFileStatistics;
+use crate::Value;
 
 /// Result of scanning a table at a specific snapshot.
 pub struct ScanResult {
@@ -24,8 +26,13 @@ pub struct ScanDataFile {
     pub delete_files: Vec<ScanDeleteFile>,
     /// Row indices that have been deleted via inline deletes.
     pub inline_deletes: Option<Arc<Int64Array>>,
+    /// The catalog ID of the name mapping, shared by all files with the same mapping.
+    pub mapping_id: Option<i64>,
     /// Name-based mapping for this file. When absent, use the Parquet field IDs.
     pub name_mapping: Option<Arc<Vec<NameMapping>>>,
+    /// Constant values of the fields that the name mapping reads from Hive partitions in the
+    /// file's path, by field ID. `None` denotes a null value.
+    pub hive_partition_values: HashMap<i64, Option<Value>>,
 }
 
 /// A physical field mapped to a stable table field ID.
