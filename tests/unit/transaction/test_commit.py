@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime as dt
+
 import polars as pl
 import pytest
 import sqlalchemy as sa
@@ -156,14 +158,17 @@ def existing_table(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> boo
     return request.param
 
 
+@pytest.fixture(params=[0, 10], ids=["inlining-disabled", "inlining-enabled"])
+def data_inlining_row_limit(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> int:
+    ducklake.set_metadata(data_inlining_row_limit=request.param)
+    return request.param
+
+
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize("write_first", [False, True])
-@pytest.mark.parametrize("limit", [0, 10])
-def test_inline_write_and_schema_change(
-    ducklake: dl.Ducklake, write_first: bool, limit: int
-) -> None:
+@pytest.mark.usefixtures("data_inlining_row_limit")
+def test_inline_write_and_schema_change(ducklake: dl.Ducklake, write_first: bool) -> None:
     # Arrange
-    ducklake.set_metadata(data_inlining_row_limit=limit)
     ducklake.create_table("table", {"x": dl.Int32()})
     data = pl.DataFrame({"x": [7]}, schema={"x": pl.Int32})
 
@@ -518,9 +523,9 @@ def test_eager_inline_tables_respect_metadata(
     elif scope == "schema":
         ducklake.set_metadata(data_inlining_row_limit=limit, schema="main")
     table = ducklake.create_table("example", {"x": dl.Int64()})
-    initial = int((inherited if scope == "table" else limit) > 0)
     if scope == "table":
         table.set_metadata(data_inlining_row_limit=limit)
+    initial = len(_inline_table_names(catalog_engine))
 
     # Act
     table.add_column(dl.Column("y", dl.Int64()))
@@ -540,13 +545,11 @@ def test_inline_write_after_disabled_table_creation(
     data = pl.DataFrame({"x": [1, 2]})
     if reenable:
         ducklake.set_metadata(data_inlining_row_limit=10)
+    write = table.write_polars if reenable else table._write_inline_data
 
     # Act
     for _ in range(2):
-        if reenable:
-            table.write_polars(data)
-        else:
-            table._write_inline_data(data)
+        write(data)
     ducklake.set_metadata(data_inlining_row_limit=0)
 
     # Assert
