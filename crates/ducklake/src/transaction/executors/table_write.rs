@@ -5,6 +5,7 @@ use std::sync::Arc;
 use arrow_array::RecordBatch;
 use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as ArrowSchema};
 
+use crate::caches::Metadata;
 use crate::catalog::TableRef;
 use crate::spec::*;
 use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
@@ -131,7 +132,17 @@ pub(crate) fn create_inlined_data_table(
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
     dialect: db::Dialect,
+    metadata: &Metadata,
 ) {
+    // Without inlining, storage is created lazily on the first explicit inline write.
+    if state
+        .table_metadata(*table_ref, metadata)
+        .data_inlining_row_limit
+        == 0
+    {
+        return;
+    }
+
     let table_id = state.table_id(*table_ref);
     let schema = state.table_schema(*table_ref);
     if dialect.supports_data_inlining(&schema) {
@@ -212,6 +223,8 @@ pub(crate) async fn write_table_inline_data(
         // Make sure we collect column IDs with stats for update later
         all_column_ids.extend(column_stats.keys().copied());
     }
+
+    changes.inline_tables.insert(table_id, schema);
 
     // Record which table and column statistics need to be persisted.
     changes

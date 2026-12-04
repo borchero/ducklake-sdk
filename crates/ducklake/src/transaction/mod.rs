@@ -259,6 +259,7 @@ impl<'a> Transaction<'a> {
                 &change_set,
                 &self.author_info,
                 self.migration.as_ref(),
+                &self.metadata,
             )
             .await;
 
@@ -321,12 +322,13 @@ impl<'a> Transaction<'a> {
         change_set: &ChangeSet,
         author_info: &AuthorInfo,
         migration: Option<&MigrationRecord>,
+        metadata: &Metadata,
     ) -> DucklakeResult<SnapshotInfo> {
         let mut changes = TransactionChanges::default();
 
         // First, we apply all the changes from the changeset
         change_set
-            .apply(&mut changes, state, pool.dialect())
+            .apply(&mut changes, state, pool.dialect(), metadata)
             .await?;
         let applied_changes = change_set.applied_change_set(state);
 
