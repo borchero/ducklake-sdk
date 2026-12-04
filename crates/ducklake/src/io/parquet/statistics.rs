@@ -17,8 +17,8 @@ use parquet::schema::types::{SchemaDescriptor, Type};
 use super::async_reader::ObjectStoreReader;
 use crate::{DucklakeError, DucklakeResult, FileColumnStats, io};
 
-/// Read Parquet footer statistics keyed by field ID. If top-level fields lack IDs, match names
-/// against `columns` and return the generated name mapping alongside the statistics.
+/// Read Parquet footer statistics keyed by field ID. Unless all top-level fields have IDs, match
+/// names against `columns` and return the generated name mapping alongside the statistics.
 pub(crate) async fn read_file_statistics(
     path: io::Path,
     io_options: Option<Vec<(String, String)>>,
@@ -52,13 +52,9 @@ pub(crate) async fn read_file_statistics(
     let fields = parquet_schema.root_schema().get_fields();
     let name_mapping = if fields.iter().all(|field| field.get_basic_info().has_id()) {
         None
-    } else if fields.iter().any(|field| has_field_id(field)) {
-        // Readers resolve embedded field IDs before a name mapping, so a partial set of IDs
-        // could silently map fields differently than the statistics.
-        return Err(DucklakeError::InvalidChanges(
-            "Parquet file must have field IDs on either all top-level columns or none".into(),
-        ));
     } else {
+        // NOTE: Like DuckLake, this ignores any field IDs that the file has: readers resolve a
+        //  name mapping by name only.
         let (schema, mapping) = super::name_mapping::map_by_name(&arrow_schema, columns)?;
         arrow_schema = schema;
         Some(mapping)
@@ -132,11 +128,6 @@ pub(crate) async fn read_file_statistics(
         },
         name_mapping,
     ))
-}
-
-fn has_field_id(field: &Type) -> bool {
-    field.get_basic_info().has_id()
-        || (field.is_group() && field.get_fields().iter().any(|f| has_field_id(f)))
 }
 
 fn leaf_fields(schema: &Schema) -> Vec<&Field> {

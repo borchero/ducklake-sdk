@@ -1,5 +1,6 @@
 import os
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import polars as pl
@@ -101,22 +102,36 @@ def test_write_data_files_in_transaction(ducklake: dl.Ducklake, random_table_nam
 
 
 @pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
-@pytest.mark.parametrize("field_ids", [False, True])
-def test_register_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, field_ids: bool) -> None:
+@pytest.mark.parametrize(
+    ("file_schema", "mapped_by_name"),
+    [
+        (lambda schema: None, True),
+        (lambda schema: schema, False),
+        # Field IDs are ignored unless all top-level columns have one.
+        (lambda schema: schema.set(0, schema.field(0).remove_metadata()), True),
+    ],
+    ids=["no_field_ids", "field_ids", "partial_field_ids"],
+)
+def test_register_name_mapping(
+    ducklake: dl.Ducklake,
+    tmp_path: Path,
+    file_schema: Callable[[pa.Schema], pa.Schema | None],
+    mapped_by_name: bool,
+) -> None:
     # Arrange
     table = ducklake.create_table(
         "test", {"id": dl.Int64(), "value": dl.Struct({"x": dl.Int64()})}
     )
     data = pl.DataFrame({"id": [1, 2], "value": [{"x": 3}, None]})
     path = tmp_path / "data.parquet"
-    data.write_parquet(path, arrow_schema=table.schema if field_ids else None)
+    data.write_parquet(path, arrow_schema=file_schema(pa.schema(table.schema)))
 
     # Act
     table.write_data_files(str(path))
 
     # Assert
     (file,) = table.scan().data_files
-    assert (file.name_mapping is None) is field_ids
+    assert (file.name_mapping is not None) is mapped_by_name
     assert file.statistics.column_stats[1].min_value == 1
     assert file.statistics.column_stats[1].max_value == 2
     assert_frame_equal(table.read_polars().sort("id"), data)
@@ -179,14 +194,6 @@ def test_register_name_mapping_with_missing_column(ducklake: dl.Ducklake, tmp_pa
     ("columns", "fields", "match"),
     [
         (
-            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Int64())],
-            [
-                pa.field("a", pa.int64()),
-                pa.field("b", pa.int64(), metadata={b"PARQUET:field_id": b"1"}),
-            ],
-            "field IDs on either all top-level columns or none",
-        ),
-        (
             [dl.Column("a", dl.Int64())],
             [pa.field("a", pa.int64()), pa.field("b", pa.int64())],
             "column 'b' from the file does not exist in the table",
@@ -207,7 +214,7 @@ def test_register_name_mapping_with_missing_column(ducklake: dl.Ducklake, tmp_pa
             "column 'b' is not nullable and has no default but is missing from the file",
         ),
     ],
-    ids=["partial_field_ids", "unknown_column", "duplicate_column", "type", "missing_column"],
+    ids=["unknown_column", "duplicate_column", "type", "missing_column"],
 )
 def test_write_data_files_rejects_incompatible_file(
     ducklake: dl.Ducklake,

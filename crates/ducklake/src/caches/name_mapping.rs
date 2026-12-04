@@ -35,8 +35,7 @@ pub(crate) struct NameMappingCache {
 struct CacheState {
     // All mappings below this file ID have been loaded.
     loaded_until: i64,
-    // Mappings that cannot be read only fail scans of files that reference them.
-    by_id: HashMap<i64, Result<Arc<Vec<NameMapping>>, String>>,
+    by_id: HashMap<i64, Arc<Vec<NameMapping>>>,
     by_mapping: HashMap<NameMappingKey, i64>,
 }
 
@@ -68,8 +67,7 @@ impl NameMappingCache {
                 .by_id
                 .get(&id)
                 .ok_or(DucklakeError::EntityNotFound { id })?
-                .clone()
-                .map_err(DucklakeError::Parsing)?;
+                .clone();
             result.insert(id, mapping);
         }
         Ok(result)
@@ -95,7 +93,7 @@ impl NameMappingCache {
     ) {
         let mut state = self.state.lock().await;
         for (key, id) in mappings {
-            state.by_id.insert(id, Ok(key.mapping.clone()));
+            state.by_id.insert(id, key.mapping.clone());
             state.by_mapping.insert(key, id);
         }
         // Our commit contains no unknown mappings, but earlier external commits might.
@@ -189,15 +187,15 @@ impl CacheState {
             }
         }
         for (mapping_id, (table_id, r#type, names)) in loaded {
-            let key = if r#type.as_deref() == Some(MAP_BY_NAME) {
-                parse(names).map(|names| NameMappingKey::new(table_id, names))
-            } else {
-                Err(format!("unsupported column mapping type {type:?}"))
-            };
-            if let Ok(key) = &key {
-                self.by_mapping.insert(key.clone(), mapping_id);
+            if r#type.as_deref() != Some(MAP_BY_NAME) {
+                return Err(DucklakeError::Parsing(format!(
+                    "unsupported column mapping type {type:?}"
+                )));
             }
-            self.by_id.insert(mapping_id, key.map(|key| key.mapping));
+            let names = parse(names).map_err(DucklakeError::Parsing)?;
+            let key = NameMappingKey::new(table_id, names);
+            self.by_id.insert(mapping_id, key.mapping.clone());
+            self.by_mapping.insert(key, mapping_id);
         }
         self.loaded_until = next_file_id;
         Ok(())
@@ -317,35 +315,24 @@ mod tests {
 
     #[rstest::rstest]
     #[tokio::test]
-    async fn unsupported_mappings_only_fail_files_referencing_them(#[future] pool: db::Pool) {
+    async fn unsupported_mappings_fail_to_load(#[future] pool: db::Pool) {
         // Arrange
         let pool = pool.await;
         let mut tx = pool.begin().await.unwrap();
-        tx.insert_entities([
-            DucklakeColumnMapping {
-                mapping_id: 0,
-                table_id: 0,
-                r#type: Some("unknown".into()),
-            },
-            DucklakeColumnMapping {
-                mapping_id: 1,
-                table_id: 1,
-                r#type: Some(MAP_BY_NAME.into()),
-            },
-        ])
+        tx.insert_entities([DucklakeColumnMapping {
+            mapping_id: 0,
+            table_id: 0,
+            r#type: Some("unknown".into()),
+        }])
         .await
         .unwrap();
         tx.commit().await.unwrap();
         let cache = NameMappingCache::new(pool.clone());
 
         // Act
-        let unsupported = cache.get(vec![0], 2).await;
-        let supported = cache.get(vec![1], 2).await;
-        let found = cache.find(&NameMappingKey::new(1, Vec::new()), 2).await;
+        let result = cache.get(vec![0], 1).await;
 
         // Assert
-        assert!(unsupported.is_err_and(|e| e.to_string().contains("unsupported")));
-        assert!(supported.unwrap()[&1].is_empty());
-        assert_eq!(found.unwrap(), Some(1));
+        assert!(result.is_err_and(|e| e.to_string().contains("unsupported")));
     }
 }
