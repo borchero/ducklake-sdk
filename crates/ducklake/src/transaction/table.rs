@@ -352,6 +352,7 @@ impl<'a> Transaction<'a> {
                     partition_values: None,
                     delete_files: Vec::new(),
                     inline_deletes: Vec::new(),
+                    name_mapping: None,
                 })
                 .collect(),
         )
@@ -367,6 +368,12 @@ impl<'a> Transaction<'a> {
         let base_path = table.data_path(&self.metadata.data_path());
         let table_info = table.info();
         let schema_columns = table_info.schema.columns_by_id();
+        let columns = table_info
+            .schema
+            .columns
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
 
         let encrypted = self.metadata.encrypted();
         if data_files
@@ -394,17 +401,20 @@ impl<'a> Transaction<'a> {
                 |(data_file, path)| {
                     let path = base_path.join(path);
                     let storage_options = self.storage_options.clone();
+                    let columns = &columns;
                     async move {
                         if let Some(stats) = data_file.data_file.statistics.take() {
-                            Ok(stats)
-                        } else {
-                            io::parquet::read_file_statistics(
-                                path.resolve()?,
-                                Some(storage_options),
-                                data_file.data_file.encryption_key.as_deref(),
-                            )
-                            .await
+                            return Ok(stats);
                         }
+                        let (stats, mapping) = io::parquet::read_file_statistics(
+                            path.resolve()?,
+                            Some(storage_options),
+                            data_file.data_file.encryption_key.as_deref(),
+                            columns,
+                        )
+                        .await?;
+                        data_file.name_mapping = mapping.map(Arc::new);
+                        Ok::<_, DucklakeError>(stats)
                     }
                 },
             ))
@@ -480,6 +490,7 @@ impl<'a> Transaction<'a> {
                         })
                         .collect::<DucklakeResult<_>>()?,
                     inline_deletes: data_file.inline_deletes,
+                    name_mapping: data_file.name_mapping,
                 };
                 Ok(commit_data_file)
             })

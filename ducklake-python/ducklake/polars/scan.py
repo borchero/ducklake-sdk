@@ -7,6 +7,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from urllib.parse import unquote
+from uuid import UUID
 
 import polars as pl
 import polars.datatypes as pld
@@ -22,7 +24,7 @@ from ducklake.view import View
 if TYPE_CHECKING:
     from polars.lazyframe.resolver import FilterExpr
 
-    from ducklake.typedefs import Column, ScanDataFile, ScanResult, Schema
+    from ducklake.typedefs import Column, NameMapping, ScanDataFile, ScanResult, Schema
 
 DROP_COLUMN_PREFIX = "__ducklake_drop__"
 
@@ -117,21 +119,29 @@ def _scan_ducklake(
     time_zone: str,
 ) -> pl.LazyFrame:
     frames: list[pl.LazyFrame] = []
-    data_files = scan_result.data_files
-    if data_files:
-        # All files share encryption status, but each encrypted file has its own key.
-        if data_files[0].encryption_key is not None:
-            # NOTE: We process each encrypted file individually as they potentially carry separate
-            #  encryption keys.
-            frames += [
-                _scan_encrypted_file(table, file, schema, include_file_paths=include_file_paths)
-                for file in data_files
-            ]
-        else:
+    non_encrypted_files_with_field_id = []
+    for file in scan_result.data_files:
+        # Encrypted files have individual keys; mapped files have individual physical schemas.
+        if file.encryption_key is not None:
+            lf = _scan_encrypted_file(table, file, schema, include_file_paths=include_file_paths)
+            frames.append(lf)
+        elif file.name_mapping is not None:
             lf = _scan_unencrypted_files(
-                table, data_files, schema, include_file_paths=include_file_paths
+                table, [file], schema, include_file_paths=include_file_paths
             )
             frames.append(lf)
+        else:
+            non_encrypted_files_with_field_id.append(file)
+
+    # We can scan all files without encryption or name mapping together
+    if non_encrypted_files_with_field_id:
+        lf = _scan_unencrypted_files(
+            table,
+            non_encrypted_files_with_field_id,
+            schema,
+            include_file_paths=include_file_paths,
+        )
+        frames.append(lf)
 
     for inline_data in scan_result.inline_data:
         frames.append(
@@ -199,6 +209,7 @@ def _scan_data_files(
     position_deletes: dict[int, list[str]] | None = None,
     deleted_rows: int = 0,
 ) -> pl.LazyFrame:
+    name_mapping, partition_values = _name_mapping(data_files[0], schema)
     source_sizes = [
         size for file in data_files if (size := file.statistics.file_size_bytes) is not None
     ]
@@ -223,13 +234,42 @@ def _scan_data_files(
             categorical_to_string="allow",
         ),
         # --- Optimization ---
-        _column_mapping=("iceberg-column-mapping", schema),
+        _column_mapping=("iceberg-column-mapping", schema, name_mapping),
         _deletion_files=("iceberg", (position_deletes or {}, {})),
-        _default_values=("iceberg", ({}, _initial_defaults(schema))),
+        _default_values=("iceberg", (partition_values, _initial_defaults(schema))),
         _table_statistics=_table_statistics(data_files, schema),
         _row_count=(sum(file.statistics.num_rows for file in data_files), deleted_rows),
         _source_sizes=source_sizes if len(source_sizes) == len(data_files) else None,
     )
+
+
+def _name_mapping(
+    file: ScanDataFile, schema: Schema
+) -> tuple[dict[int, list[str]] | None, dict[int, pl.Series | str]]:
+    if file.name_mapping is None:
+        return None, {}
+
+    names = _name_mapping_by_field_id(file.name_mapping)
+
+    # Hive keys are constants from the physical file path, independent of table partitioning.
+    partitions = _parse_hive_partitions(file.path)
+    columns = {column.field_id: column for column in schema.columns}
+    target_schema = pl.Schema(schema)
+    values: dict[int, pl.Series | str] = {}
+    for entry in file.name_mapping:
+        if entry.is_hive_partition and (column := columns.get(entry.target_field_id)) is not None:
+            values[entry.target_field_id] = pl.select(
+                _hive_value(partitions[entry.source_name], column, target_schema[column.name])
+            ).to_series()
+    return names, values
+
+
+def _name_mapping_by_field_id(mapping: list[NameMapping]) -> dict[int, list[str]]:
+    names = {}
+    for entry in mapping:
+        names[entry.target_field_id] = [entry.source_name]
+        names.update(_name_mapping_by_field_id(entry.children))
+    return names
 
 
 def _scan_inline_data(
@@ -557,3 +597,44 @@ def _new_column_expression(column: Column, dtype: pl.DataType | pld.DataTypeClas
         raise NotImplementedError("Initial defaults for list columns are not supported")
 
     return pl.lit(column.initial_default, dtype=dtype).alias(column.name)
+
+
+def _parse_hive_partitions(path: str) -> dict[str, str]:
+    path = unquote(path) if path.startswith("file:") else path
+    partitions = {}
+    for component in path.replace("\\", "/").split("/")[:-1]:
+        if component.count("=") == 1:
+            key, value = component.split("=", 1)
+            partitions.setdefault(key, value)
+    return partitions
+
+
+def _hive_value(value: str, column: Column, dtype: pl.DataType | pld.DataTypeClass) -> pl.Expr:
+    # If we encounter a "NULL" value, we return it directly
+    if (
+        value == "__HIVE_DEFAULT_PARTITION__"
+        or value.lower() == "null"
+        or (not value and not isinstance(column.data_type, (typedefs.Varchar, typedefs.Json)))
+    ):
+        return pl.lit(None, dtype=dtype)
+
+    # Otherwise, we parse the value and match on the type
+    value = unquote(value)
+    if isinstance(column.data_type, typedefs.Uuid):
+        return pl.lit(UUID(value).bytes, dtype=dtype)
+
+    literal = pl.lit(value)
+    match column.data_type:
+        case pl.Boolean():
+            return literal.str.to_lowercase().replace_strict(
+                {"true": True, "t": True, "1": True, "false": False, "f": False, "0": False},
+                return_dtype=pl.Boolean,
+            )
+        case pl.Date():
+            return literal.str.to_date()
+        case pl.Datetime(time_unit=time_unit, time_zone=time_zone):
+            return literal.str.to_datetime(time_unit=time_unit, time_zone=time_zone)
+        case pl.Time():
+            return literal.str.to_time()
+        case _:
+            return literal.cast(dtype)

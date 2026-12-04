@@ -235,6 +235,7 @@ impl<'a> Transaction<'a> {
                 None
             };
             let mut state = CommitState::new(
+                &self.snapshot_cache.name_mappings,
                 latest_snapshot.info(),
                 Cow::Borrowed(&self.catalog),
                 change_set.changes_schema(),
@@ -252,6 +253,7 @@ impl<'a> Transaction<'a> {
                 // Otherwise, we will return erroneous information in metadata queries (e.g.
                 // table name, table schema, ...).
                 Ok(snapshot) => {
+                    state.cache_name_mappings().await;
                     self.snapshot_cache.insert_snapshot(snapshot);
                     return Ok(());
                 }

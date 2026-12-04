@@ -131,6 +131,7 @@ The Python SDK additionally provides:
 
 | Version | Status                  |
 | ------- | ----------------------- |
+| 1.1     | ❌                      |
 | 1.0     | ✅ (actively supported) |
 | 0.4     | ⬆️ (requires migration) |
 | 0.3     | ⬆️ (requires migration) |
@@ -142,12 +143,8 @@ See the DuckLake [release calendar](https://ducklake.select/release_calendar) fo
 ## Project Status
 
 > [!NOTE]
-> This project is in **alpha**. It will move to beta once the full specification is implemented, and to stable once
-> all relevant limitations have been addressed. Expect occasional breaking changes until then.
-
-### Not yet implemented from the specification
-
-- [ ] Mapping columns by name (Parquet files must currently carry field IDs)
+> This project is in **alpha**. It will move to beta once the full current specification is implemented, and to stable
+> once all relevant limitations have been addressed. Expect occasional breaking changes until then.
 
 ### Known limitations
 

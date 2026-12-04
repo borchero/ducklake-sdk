@@ -104,6 +104,7 @@ Data Files
     DataFileStatistics
     ColumnStats
     DeleteFile
+    NameMapping
     ScanDataFile
     ScanResult
     TableStatistics
