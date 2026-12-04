@@ -9,7 +9,6 @@ mod typedefs;
 mod view;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use changes::{AppliedChangeSet, Change, ChangeSet};
@@ -22,9 +21,10 @@ use typedefs::*;
 
 use super::catalog::Catalog;
 use crate::caches::{Metadata, Snapshot, SnapshotCache, SnapshotInfo};
+use crate::migrations::MigrationRecord;
 use crate::primitives::Borrowed;
 use crate::spec::*;
-use crate::{DucklakeError, DucklakeResult, TableName, db};
+use crate::{DucklakeError, DucklakeResult, QualifiedName, db};
 
 /// Transaction to make changes to the DuckLake.
 pub struct Transaction<'a> {
@@ -48,6 +48,8 @@ pub struct Transaction<'a> {
     changes: Vec<Change>,
     /// Information about the author of the transaction.
     author_info: AuthorInfo,
+    /// The migration to record as applied in the same database transaction as the commit.
+    migration: Option<MigrationRecord>,
 }
 
 /* ------------------------------------------ TYPEDEFS ----------------------------------------- */
@@ -79,6 +81,7 @@ impl<'a> Transaction<'a> {
         storage_options: &'a Vec<(String, String)>,
         metadata: Arc<Metadata>,
         author_info: AuthorInfo,
+        migration: Option<MigrationRecord>,
         snapshot: Arc<Snapshot>,
     ) -> DucklakeResult<Self> {
         let catalog = snapshot.catalog().await?.clone();
@@ -89,6 +92,7 @@ impl<'a> Transaction<'a> {
             metadata,
             changes: Vec::new(),
             author_info,
+            migration,
             snapshot,
             catalog,
         };
@@ -105,7 +109,7 @@ impl<'a> Transaction<'a> {
 
     /// List all tables in the transaction-local catalog, optionally restricted to a specific
     /// schema.
-    pub fn list_tables(&self, schema: Option<&str>) -> DucklakeResult<Vec<TableName>> {
+    pub fn list_tables(&self, schema: Option<&str>) -> DucklakeResult<Vec<QualifiedName>> {
         if let Some(schema) = schema {
             Ok(self
                 .catalog
@@ -130,7 +134,7 @@ impl<'a> Transaction<'a> {
 
     /// List all views in the transaction-local catalog, optionally restricted to a specific
     /// schema.
-    pub fn list_views(&self, schema: Option<&str>) -> DucklakeResult<Vec<TableName>> {
+    pub fn list_views(&self, schema: Option<&str>) -> DucklakeResult<Vec<QualifiedName>> {
         if let Some(schema) = schema {
             Ok(self
                 .catalog
@@ -157,7 +161,7 @@ impl<'a> Transaction<'a> {
     pub fn list_macros(
         &self,
         schema: Option<&str>,
-    ) -> DucklakeResult<Vec<(TableName, crate::MacroType)>> {
+    ) -> DucklakeResult<Vec<(QualifiedName, crate::MacroType)>> {
         if let Some(schema) = schema {
             Ok(self
                 .catalog
@@ -200,6 +204,7 @@ impl<'a> Transaction<'a> {
             metadata: self.metadata,
             changes: self.changes,
             author_info: self.author_info,
+            migration: self.migration,
             snapshot: self.snapshot,
             catalog: self.catalog,
         }
@@ -217,8 +222,14 @@ impl<'a> Transaction<'a> {
         // provides high-level utilities.
         let change_set = ChangeSet::new(self.changes);
 
-        // If the change set is empty, there's nothing to commit
+        // If the change set is empty, there is no need for a new snapshot. The only thing left to
+        // do is to record the migration, if any.
         if change_set.is_empty() {
+            if let Some(migration) = &self.migration {
+                let mut tx = self.pool.begin().await?;
+                migration.insert(&mut tx, chrono::Utc::now()).await?;
+                tx.commit().await?;
+            }
             return Ok(());
         }
 
@@ -243,8 +254,14 @@ impl<'a> Transaction<'a> {
             );
 
             // Apply the changes from the transaction
-            let apply_result =
-                Self::apply_changes(&self.pool, &mut state, &change_set, &self.author_info).await;
+            let apply_result = Self::apply_changes(
+                &self.pool,
+                &mut state,
+                &change_set,
+                &self.author_info,
+                self.migration.as_ref(),
+            )
+            .await;
 
             // Handle any errors
             match apply_result {
@@ -305,6 +322,7 @@ impl<'a> Transaction<'a> {
         state: &mut CommitState<'_>,
         change_set: &ChangeSet,
         author_info: &AuthorInfo,
+        migration: Option<&MigrationRecord>,
     ) -> DucklakeResult<SnapshotInfo> {
         let mut changes = TransactionChanges::default();
 
@@ -315,21 +333,7 @@ impl<'a> Transaction<'a> {
         let applied_changes = change_set.applied_change_set(state);
 
         // Then, we extract information from the applied changes to finalize the commit
-        let table_ids_with_inline_data_writes: HashSet<_> = change_set
-            .table_ids_with_inline_data_writes(state)
-            .into_iter()
-            .collect();
-        let created_table_ids: HashSet<_> =
-            change_set.created_table_ids(state).into_iter().collect();
         let table_ids_with_schema_changes = change_set.table_ids_with_schema_changes(state);
-
-        if table_ids_with_inline_data_writes.iter().any(|id| {
-            table_ids_with_schema_changes.contains(id) && !created_table_ids.contains(id)
-        }) {
-            unimplemented!(
-                "Cannot currently write inline data to a table that has schema changes within the same transaction"
-            );
-        }
 
         // Only at this point, we start the database transaction and persist changes
         let mut tx = pool.begin().await?;
@@ -342,6 +346,11 @@ impl<'a> Transaction<'a> {
             author_info,
         )
         .await?;
+        if let Some(migration) = migration {
+            migration
+                .insert(&mut tx, snapshot_info.snapshot_time)
+                .await?;
+        }
         tx.commit().await?;
 
         Ok(snapshot_info)

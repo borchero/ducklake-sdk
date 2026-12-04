@@ -11,8 +11,8 @@ use crate::{
     DucklakeError,
     DucklakeResult,
     IfExistsStrategy,
+    QualifiedName,
     Table,
-    TableName,
     WriteDataFile,
     io,
     scan,
@@ -22,7 +22,7 @@ use crate::{
 /// A table to transfer, optionally with a new name in the target DuckLake.
 pub struct TableTransfer<'a> {
     table: &'a Table,
-    name: Option<TableName>,
+    name: Option<QualifiedName>,
 }
 
 impl<'a> From<&'a Table> for TableTransfer<'a> {
@@ -31,8 +31,8 @@ impl<'a> From<&'a Table> for TableTransfer<'a> {
     }
 }
 
-impl<'a> From<(TableName, &'a Table)> for TableTransfer<'a> {
-    fn from((name, table): (TableName, &'a Table)) -> Self {
+impl<'a> From<(QualifiedName, &'a Table)> for TableTransfer<'a> {
+    fn from((name, table): (QualifiedName, &'a Table)) -> Self {
         Self {
             table,
             name: Some(name),
@@ -102,7 +102,7 @@ impl Ducklake {
     /// committed as a single snapshot (or fails without any partial changes to the catalog).
     /// File copies precede the commit, so a failed copy or commit may leave orphaned target files.
     ///
-    /// Passing tables directly retains their names. Passing `(TableName, &Table)` pairs renames
+    /// Passing tables directly retains their names. Passing `(QualifiedName, &Table)` pairs renames
     /// them in the target. All tables must belong to this DuckLake and no target table may already
     /// exist.
     pub async fn copy_tables<'a, I, T>(
@@ -131,7 +131,7 @@ impl Ducklake {
     /// rejected with [`DucklakeError::TableChangedDuringTransfer`] and the (already committed)
     /// target tables are retained.
     ///
-    /// Passing tables directly retains their names. Passing `(TableName, &Table)` pairs renames
+    /// Passing tables directly retains their names. Passing `(QualifiedName, &Table)` pairs renames
     /// them in the target. All tables must belong to this DuckLake and no target table may already
     /// exist.
     pub async fn move_tables<'a, I, T>(
@@ -225,7 +225,7 @@ impl Ducklake {
 
         // Create every table and write its data within a single target transaction. File copies
         // (for `copy`) happen mid-transaction.
-        let mut tx = target.conn.transaction(None).await?;
+        let mut tx = target.conn.transaction().await?;
         for ((transfer, info), name) in tables.iter().zip(transfer_info).zip(&target_names) {
             let source = transfer.table;
             let TableTransferInfo {
@@ -303,7 +303,7 @@ impl Ducklake {
             if source_conn.snapshot(SnapshotAccess::Write).await?.info().id != snapshot_id {
                 return Err(DucklakeError::TableChangedDuringTransfer);
             }
-            let mut tx = source_conn.transaction(None).await?;
+            let mut tx = source_conn.transaction().await?;
             for name in &source_names {
                 tx.delete_table_transferring_file_ownership(name)?;
             }

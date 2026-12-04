@@ -12,7 +12,7 @@ pub enum DucklakeError {
     #[error("the DuckLake SDK does not currently support version {0}")]
     UnsupportedVersion(String),
     #[error(
-        "the catalog version is outdated (current: {0}, expected: {1}) and automatic migrations disabled"
+        "the catalog version is outdated (current: {0}, expected: {1}) and automatic upgrades disabled"
     )]
     OutdatedVersion(String, String),
     #[error("{entity} with name '{name}' already exists")]
@@ -41,8 +41,8 @@ pub enum DucklakeError {
     InvalidNullOrder(String),
     #[error("invalid schema name '{name}': {reason}")]
     InvalidSchemaName { name: String, reason: &'static str },
-    #[error("invalid table name '{name}': {reason}")]
-    InvalidTableName { name: String, reason: &'static str },
+    #[error("invalid qualified name '{name}': {reason}")]
+    InvalidQualifiedName { name: String, reason: &'static str },
     #[error("invalid view definition: {reason}")]
     InvalidView { reason: String },
     #[error("invalid macro definition: {reason}")]
@@ -64,6 +64,8 @@ pub enum DucklakeError {
     UnknownVersion,
     #[error("transaction conflict: {0}")]
     TransactionConflict(String),
+    #[error("migration '{0}' was already applied")]
+    MigrationConflict(String),
     #[error("connection url '{0}' specifies unsupported database scheme")]
     UnsupportedDatabase(String),
     #[error(
@@ -109,6 +111,8 @@ pub enum DucklakeError {
     InvalidTableTransfer(String),
     #[error("the table changed while it was being transferred")]
     TableChangedDuringTransfer,
+    #[error("schema error: {0}")]
+    SchemaError(String),
 }
 
 impl From<Infallible> for DucklakeError {
@@ -186,42 +190,42 @@ impl DucklakeError {
         }
     }
 
-    pub(crate) fn table_already_exists(name: &crate::TableName) -> Self {
+    pub(crate) fn table_already_exists(name: &crate::QualifiedName) -> Self {
         DucklakeError::AlreadyExists {
             entity: "table",
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn table_not_found(name: &crate::TableName) -> Self {
+    pub(crate) fn table_not_found(name: &crate::QualifiedName) -> Self {
         DucklakeError::NotFound {
             entity: "table",
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn view_already_exists(name: &crate::TableName) -> Self {
+    pub(crate) fn view_already_exists(name: &crate::QualifiedName) -> Self {
         DucklakeError::AlreadyExists {
             entity: "view",
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn view_not_found(name: &crate::TableName) -> Self {
+    pub(crate) fn view_not_found(name: &crate::QualifiedName) -> Self {
         DucklakeError::NotFound {
             entity: "view",
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn macro_already_exists(name: &crate::TableName) -> Self {
+    pub(crate) fn macro_already_exists(name: &crate::QualifiedName) -> Self {
         DucklakeError::AlreadyExists {
             entity: "macro",
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn macro_not_found(name: &crate::TableName) -> Self {
+    pub(crate) fn macro_not_found(name: &crate::QualifiedName) -> Self {
         DucklakeError::NotFound {
             entity: "macro",
             name: name.to_string(),

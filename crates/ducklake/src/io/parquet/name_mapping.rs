@@ -67,7 +67,7 @@ fn map_field(field: &Field, column: &Column) -> DucklakeResult<(Field, NameMappi
     };
     let field_id = column.field_id.unwrap();
     let mut metadata = field.metadata().clone();
-    metadata.insert(PARQUET_FIELD_ID_META_KEY.into(), field_id.to_string());
+    metadata.insert(PARQUET_FIELD_ID_META_KEY, field_id.to_string());
     Ok((
         field.clone().with_data_type(dtype).with_metadata(metadata),
         NameMapping {

@@ -15,12 +15,12 @@ from .typedefs import (
     MaintenanceResult,
     PartitionColumn,
     Partitioning,
+    QualifiedName,
     Schema,
     SnapshotMetadata,
     SortColumn,
     SortInfo,
     TableMetadataUpdate,
-    TableName,
     TableStatistics,
     _serialize_metadata_value,
 )
@@ -187,6 +187,21 @@ class Ducklake:
         pytransaction = self._pyducklake.transaction(author, message, extra_info)
         return Transaction._from_pytransaction(pytransaction, self._storage_options)
 
+    def _transaction_for_migration(
+        self,
+        migration: str,
+        batch: int,
+        *,
+        author: str | None = None,
+        message: str | None = None,
+        extra_info: str | None = None,
+    ) -> Transaction:
+        """Start a new transaction that records the provided migration as applied on commit."""
+        pytransaction = self._pyducklake.transaction_for_migration(
+            author, message, extra_info, migration, batch
+        )
+        return Transaction._from_pytransaction(pytransaction, self._storage_options)
+
     # ----------------------------------------- SCHEMAS ----------------------------------------- #
 
     def create_schema(
@@ -242,7 +257,7 @@ class Ducklake:
 
     def create_table(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         schema: Schema | Sequence[Column] | Mapping[str, DataType],
         *,
         partition_by: (
@@ -294,14 +309,14 @@ class Ducklake:
                 else None
             ),
             data_path=data_path,
-            tags=list(tags.items()) if tags else None,
+            tags=dict(tags) if tags is not None else None,
             if_exists=if_exists,
         )
         return self._wrap_table(pytable)
 
     def delete_table(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         *,
         if_not_exists: Literal["fail", "skip"] = "fail",
     ) -> None:
@@ -319,11 +334,11 @@ class Ducklake:
         """
         self._pyducklake.delete_table(name, if_not_exists)
 
-    def table(self, name: str | tuple[str, str] | TableName) -> Table:
+    def table(self, name: str | tuple[str, str] | QualifiedName) -> Table:
         """Read a table from the catalog.
 
         Args:
-            name: The name of the table. This can either be a string or a TableName tuple. If
+            name: The name of the table. This can either be a string or a QualifiedName tuple. If
                 a string is provided, it is parsed just like DuckDB parses table names: it must
                 be of the format `<schema>.<table>` where the schema is optional and defaults to
                 "main". If either the schema or table name contains special characters, both must
@@ -342,11 +357,11 @@ class Ducklake:
         pytable = self._pyducklake.table(name)
         return self._wrap_table(pytable)
 
-    def has_table(self, name: str | tuple[str, str] | TableName) -> bool:
+    def has_table(self, name: str | tuple[str, str] | QualifiedName) -> bool:
         """Check whether a table exists in the catalog.
 
         Args:
-            name: The name of the table. This can either be a string or a TableName tuple. If
+            name: The name of the table. This can either be a string or a QualifiedName tuple. If
                 a string is provided, it is parsed just like DuckDB parses table names: it must
                 be of the format `<schema>.<table>` where the schema is optional and defaults to
                 "main". If either the schema or table name contains special characters, both must
@@ -405,7 +420,7 @@ class Ducklake:
 
     def create_view(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         sql: str,
         *,
         column_aliases: Sequence[str] | None = None,
@@ -434,14 +449,14 @@ class Ducklake:
             name,
             sql,
             list(column_aliases) if column_aliases is not None else None,
-            list(tags.items()) if tags else None,
+            dict(tags) if tags is not None else None,
             if_exists,
         )
         return self._wrap_view(pyview)
 
     def delete_view(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         *,
         if_not_exists: Literal["fail", "skip"] = "fail",
     ) -> None:
@@ -459,11 +474,11 @@ class Ducklake:
         """
         self._pyducklake.delete_view(name, if_not_exists)
 
-    def get_view(self, name: str | tuple[str, str] | TableName) -> View:
+    def get_view(self, name: str | tuple[str, str] | QualifiedName) -> View:
         """Read a view from the catalog.
 
         Args:
-            name: The name of the view. This can either be a string or a TableName tuple. If
+            name: The name of the view. This can either be a string or a QualifiedName tuple. If
                 a string is provided, it is parsed just like DuckDB parses table names: it must
                 be of the format `<schema>.<view>` where the schema is optional and defaults to
                 "main".
@@ -558,7 +573,7 @@ class Ducklake:
 
     def create_macro(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         sql: str | Sequence[MacroImplementation],
         parameters: Sequence[str | MacroParameter] = (),
         *,
@@ -613,7 +628,7 @@ class Ducklake:
 
     def delete_macro(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         *,
         macro_type: MacroType = "scalar",
         if_not_exists: Literal["fail", "skip"] = "fail",
@@ -634,7 +649,7 @@ class Ducklake:
 
     def get_macro(
         self,
-        name: str | tuple[str, str] | TableName,
+        name: str | tuple[str, str] | QualifiedName,
         *,
         macro_type: MacroType = "scalar",
     ) -> Macro:

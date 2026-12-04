@@ -46,14 +46,14 @@ pub(crate) fn connect(
     url: &str,
     snapshot_id: Option<i64>,
     snapshot_timestamp: Option<chrono::DateTime<chrono::Utc>>,
-    migrate: bool,
+    upgrade: bool,
     readonly: bool,
     storage_options: Vec<(String, String)>,
     time_zone: &str,
     database_options: Wrap<DatabaseOptions>,
 ) -> PyResult<PyDucklake> {
     let mut options = ConnectOptions::new(url)
-        .with_migrate(migrate)
+        .with_upgrade(upgrade)
         .with_readonly(readonly)
         .with_storage_options(storage_options)
         .with_database_options(database_options.0)
@@ -142,7 +142,7 @@ impl PyDucklake {
     pub fn delete_table(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
         block_on(py, self.0.delete_table(name.0, if_not_exists.0)).map_err(error::into_pyerr)
@@ -151,7 +151,7 @@ impl PyDucklake {
     pub fn delete_view(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
         block_on(py, self.0.delete_view(name.0, if_not_exists.0)).map_err(error::into_pyerr)
@@ -161,12 +161,12 @@ impl PyDucklake {
     pub fn create_table(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         schema: Vec<Wrap<ducklake::Column>>,
         partition: Option<Vec<Wrap<ducklake::PartitionColumn>>>,
         sort_info: Option<Vec<Wrap<ducklake::SortExpression>>>,
         data_path: Option<String>,
-        tags: Option<Vec<Wrap<ducklake::Tag>>>,
+        tags: Option<Wrap<ducklake::Tags>>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<PyTable> {
         block_on(
@@ -177,7 +177,7 @@ impl PyDucklake {
                 partition.map(|v| v.into_iter().map(|p| p.0).collect()),
                 sort_info.map(|v| v.into_iter().map(|s| s.0).collect()),
                 data_path,
-                tags.map(|v| v.into_iter().map(|t| t.0).collect()),
+                tags.map(|tags| tags.0),
                 if_exists.0,
             ),
         )
@@ -207,20 +207,44 @@ impl PyDucklake {
         Ok(PyTransaction::new(tx))
     }
 
-    pub fn table(&self, py: Python, name: Wrap<ducklake::TableName>) -> PyResult<PyTable> {
+    pub fn transaction_for_migration(
+        &self,
+        py: Python,
+        author: Option<String>,
+        message: Option<String>,
+        extra_info: Option<String>,
+        migration: &str,
+        batch: i64,
+    ) -> PyResult<PyTransaction> {
+        let author_info = AuthorInfo {
+            author,
+            message,
+            extra_info,
+        };
+        let tx = block_on(
+            py,
+            self.0
+                .transaction_for_migration(author_info, migration, batch),
+        )
+        .map_err(error::into_pyerr)?
+        .into_owned();
+        Ok(PyTransaction::new(tx))
+    }
+
+    pub fn table(&self, py: Python, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyTable> {
         block_on(py, self.0.table(name.0))
             .map(PyTable::new)
             .map_err(error::into_pyerr)
     }
 
-    pub fn has_table(&self, py: Python, name: Wrap<ducklake::TableName>) -> PyResult<bool> {
+    pub fn has_table(&self, py: Python, name: Wrap<ducklake::QualifiedName>) -> PyResult<bool> {
         block_on(py, self.0.table_exists(name.0)).map_err(error::into_pyerr)
     }
 
     pub fn copy_tables(
         &self,
         py: Python,
-        tables: Vec<(Option<Wrap<ducklake::TableName>>, PyRef<PyTable>)>,
+        tables: Vec<(Option<Wrap<ducklake::QualifiedName>>, PyRef<PyTable>)>,
         target: &PyDucklake,
     ) -> PyResult<Vec<PyTable>> {
         let tables = tables
@@ -238,7 +262,7 @@ impl PyDucklake {
     pub fn move_tables(
         &self,
         py: Python,
-        tables: Vec<(Option<Wrap<ducklake::TableName>>, PyRef<PyTable>)>,
+        tables: Vec<(Option<Wrap<ducklake::QualifiedName>>, PyRef<PyTable>)>,
         target: &PyDucklake,
     ) -> PyResult<Vec<PyTable>> {
         let tables = tables
@@ -277,10 +301,10 @@ impl PyDucklake {
     pub fn create_view(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         sql: String,
         column_aliases: Option<Vec<String>>,
-        tags: Option<Vec<Wrap<ducklake::Tag>>>,
+        tags: Option<Wrap<ducklake::Tags>>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<PyView> {
         block_on(
@@ -289,7 +313,7 @@ impl PyDucklake {
                 name.0,
                 sql,
                 column_aliases,
-                tags.map(|v| v.into_iter().map(|t| t.0).collect()),
+                tags.map(|tags| tags.0),
                 if_exists.0,
             ),
         )
@@ -297,7 +321,7 @@ impl PyDucklake {
         .map_err(error::into_pyerr)
     }
 
-    pub fn view(&self, py: Python, name: Wrap<ducklake::TableName>) -> PyResult<PyView> {
+    pub fn view(&self, py: Python, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyView> {
         block_on(py, self.0.view(name.0))
             .map(PyView::new)
             .map_err(error::into_pyerr)
@@ -312,7 +336,7 @@ impl PyDucklake {
     pub fn create_macro(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         macro_type: &str,
         implementations: Vec<crate::macro_::PyMacroImplementation>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
@@ -331,7 +355,7 @@ impl PyDucklake {
     pub fn macro_(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         macro_type: &str,
     ) -> PyResult<PyMacro> {
         let macro_type = macro_type.parse().map_err(error::into_pyerr)?;
@@ -349,7 +373,7 @@ impl PyDucklake {
     pub fn delete_macro(
         &self,
         py: Python,
-        name: Wrap<ducklake::TableName>,
+        name: Wrap<ducklake::QualifiedName>,
         macro_type: &str,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
@@ -379,6 +403,24 @@ impl PyDucklake {
         } else {
             block_on(py, self.0.unset_metadata(&key, schema.as_deref())).map_err(error::into_pyerr)
         }
+    }
+
+    pub fn ensure_migrations_table(&self, py: Python) -> PyResult<()> {
+        block_on(py, self.0.ensure_migrations_table()).map_err(error::into_pyerr)
+    }
+
+    pub fn applied_migrations(
+        &self,
+        py: Python,
+    ) -> PyResult<Vec<(String, i64, chrono::DateTime<chrono::Utc>)>> {
+        block_on(py, self.0.applied_migrations())
+            .map(|migrations| {
+                migrations
+                    .into_iter()
+                    .map(|m| (m.name, m.batch, m.applied_at))
+                    .collect()
+            })
+            .map_err(error::into_pyerr)
     }
 
     pub fn disconnect(&mut self, py: Python) {

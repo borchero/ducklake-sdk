@@ -30,7 +30,7 @@ pub(in crate::catalog) struct CatalogColumn {
     pub dtype: CatalogDataType,
     pub parent_column: Option<ArenaIdx>,
     pub nullable: bool,
-    pub tags: Vec<crate::Tag>,
+    pub tags: crate::Tags,
     pub initial_default: Option<crate::Value>,
     pub default_value: crate::ColumnDefault,
 }
@@ -479,6 +479,7 @@ impl CatalogColumns {
             CatalogDataType::Struct(fields) => {
                 let field_columns = fields
                     .values()
+                    .filter(|idx| self.by_id.contains_key(&self.arena[idx.0].id))
                     .map(|idx| self.schema_column_from_arena_index(*idx))
                     .collect();
                 crate::DataType::Struct(field_columns)
@@ -604,7 +605,7 @@ impl CatalogColumn {
             nullable: col.nulls_allowed,
             tags: tags
                 .extract_if(.., |tag| tag.column_id == column_id)
-                .map(|tag| tag.into())
+                .map(crate::Tag::from)
                 .collect(),
             initial_default,
             default_value,

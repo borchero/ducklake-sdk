@@ -108,20 +108,13 @@ impl Column {
                     field.with_extension_type(extension::Opaque::new("time_tz", "DuckLake"))
                 }
                 DataType::Json => field.with_extension_type(extension::Json::default()),
-                DataType::Variant => field.with_metadata(
-                    [(
-                        "ARROW:extension:name".into(),
-                        "arrow.parquet.variant".into(),
-                    )]
-                    .into(),
-                ),
-                DataType::Geometry => field.with_metadata(
-                    [
-                        ("ARROW:extension:name".into(), "geoarrow.wkb".into()),
-                        ("ARROW:extension:metadata".into(), "{}".into()),
-                    ]
-                    .into(),
-                ),
+                DataType::Variant => {
+                    field.with_metadata([("ARROW:extension:name", "arrow.parquet.variant")])
+                }
+                DataType::Geometry => field.with_metadata([
+                    ("ARROW:extension:name", "geoarrow.wkb"),
+                    ("ARROW:extension:metadata", "{}"),
+                ]),
                 DataType::Uuid => field.with_extension_type(extension::Uuid),
                 _ => field,
             }
@@ -207,6 +200,15 @@ impl Column {
                 }
             }
             ArrowDataType::FixedSizeBinary(16)
+                if field.try_extension_type::<extension::Opaque>().is_ok() =>
+            {
+                match field.try_extension_type::<extension::Opaque>()?.type_name() {
+                    "hugeint" => Ok(DataType::int128()),
+                    "uhugeint" => Ok(DataType::uint128()),
+                    other => Err(DucklakeError::UnsupportedArrowDataType(other.to_string())),
+                }
+            }
+            ArrowDataType::FixedSizeBinary(16)
                 if field.try_extension_type::<extension::Uuid>().is_ok() =>
             {
                 Ok(DataType::uuid())
@@ -247,7 +249,7 @@ impl Column {
             name: field.name().clone(),
             dtype,
             nullable: field.is_nullable(),
-            tags: Vec::new(),
+            tags: Default::default(),
             initial_default: None,
             default_value: ColumnDefault::Literal(None),
             field_id: field
@@ -333,7 +335,7 @@ mod tests {
         let binary = ArrowField::new("shape", storage_type, true);
         let geometry = binary
             .clone()
-            .with_metadata([("ARROW:extension:name".into(), "geoarrow.wkb".into())].into());
+            .with_metadata([("ARROW:extension:name", "geoarrow.wkb")]);
 
         assert_eq!(
             Column::try_from(&geometry).unwrap().dtype,

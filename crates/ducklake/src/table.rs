@@ -1,7 +1,7 @@
 use arrow_array::RecordBatch;
 
 use crate::ducklake::{DucklakeConnection, SnapshotAccess};
-use crate::{DucklakeResult, IntoColumnName, TableMetadata, TableName, scan, utils};
+use crate::{DucklakeResult, IntoColumnName, QualifiedName, TableMetadata, scan, utils};
 
 /// Handle to a table in the DuckLake catalog.
 #[derive(Clone)]
@@ -21,11 +21,11 @@ impl Eq for Table {}
 
 #[derive(Clone)]
 pub(crate) struct TableInfo {
-    pub name: TableName,
+    pub name: QualifiedName,
     pub schema: crate::Schema,
     pub partitioning: Option<crate::Partition>,
     pub sort_info: Option<crate::SortInfo>,
-    pub tags: Vec<crate::Tag>,
+    pub tags: crate::Tags,
 }
 
 impl Table {
@@ -38,7 +38,7 @@ impl Table {
     }
 
     /// Get the name of the table.
-    pub async fn name(&self) -> DucklakeResult<crate::TableName> {
+    pub async fn name(&self) -> DucklakeResult<crate::QualifiedName> {
         let snapshot = self.conn.current_snapshot();
         let catalog = snapshot.catalog().await?;
         let table = catalog.table(self.id)?;
@@ -79,7 +79,7 @@ impl Table {
     }
 
     /// Get the tags of the table.
-    pub async fn tags(&self) -> DucklakeResult<Vec<crate::Tag>> {
+    pub async fn tags(&self) -> DucklakeResult<crate::Tags> {
         let tags = self
             .conn
             .current_snapshot()
@@ -137,7 +137,7 @@ impl Table {
     where
         F: Future<Output = DucklakeResult<Vec<crate::WriteDataFile>>>,
     {
-        let mut tx = self.conn.transaction(None).await?;
+        let mut tx = self.conn.transaction().await?;
         let mut table = self.transaction_table(&mut tx)?;
         table.write_data(write_fn).await?;
         tx.commit().await
@@ -169,7 +169,7 @@ impl Table {
         &self,
         data_files: Vec<crate::WriteDataFile>,
     ) -> DucklakeResult<()> {
-        let mut tx = self.conn.transaction(None).await?;
+        let mut tx = self.conn.transaction().await?;
         let mut table = self.transaction_table(&mut tx)?;
         table.write_data_files(data_files).await?;
         tx.commit().await
@@ -177,7 +177,7 @@ impl Table {
 
     /// Write the provided record batches as inline data into the catalog.
     pub async fn write_inline_data(&self, data: Vec<RecordBatch>) -> DucklakeResult<()> {
-        let mut tx = self.conn.transaction(None).await?;
+        let mut tx = self.conn.transaction().await?;
         let mut table = self.transaction_table(&mut tx)?;
         table.write_inline_data(data)?;
         tx.commit().await
@@ -195,7 +195,7 @@ macro_rules! within_transaction {
             $(
             $(#[$meta])*
             pub async fn $name(&self, $($arg: $ty),*) -> DucklakeResult<()> {
-                let mut tx = self.conn.transaction(None).await?;
+                let mut tx = self.conn.transaction().await?;
                 let mut table = self.transaction_table(&mut tx)?;
                 let result = table.$name($($arg),*)?;
                 tx.commit().await?;
@@ -215,7 +215,7 @@ macro_rules! within_transaction_async {
             $(
             $(#[$meta])*
             pub async fn $name(&self, $($arg: $ty),*) -> DucklakeResult<()> {
-                let mut tx = self.conn.transaction(None).await?;
+                let mut tx = self.conn.transaction().await?;
                 let mut table = self.transaction_table(&mut tx)?;
                 let result = table.$name($($arg),*).await?;
                 tx.commit().await?;
