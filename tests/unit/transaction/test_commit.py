@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import datetime as dt
-
 import polars as pl
 import pytest
 import sqlalchemy as sa
