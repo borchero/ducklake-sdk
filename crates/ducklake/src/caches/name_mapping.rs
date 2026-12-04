@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use itertools::Itertools;
-use sea_query::{Asterisk, Expr, ExprTrait, IntoColumnRef, IntoTableRef, Query, SelectStatement};
+use sea_query::{Expr, ExprTrait, JoinType, Query};
 use tokio::sync::Mutex;
 
 use crate::spec::*;
@@ -105,64 +105,103 @@ impl NameMappingCache {
     }
 }
 
+/// A `ducklake_column_mapping` row joined with one of its `ducklake_name_mapping` rows, if any:
+/// the mapping's ID, table ID and type, followed by the name's column ID, source name, target
+/// field ID, parent column and Hive partition flag.
+type MappingRow = (
+    i64,
+    i64,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<bool>,
+);
+
 impl CacheState {
     async fn load(&mut self, pool: &db::Pool, next_file_id: i64) -> DucklakeResult<()> {
         if next_file_id <= self.loaded_until {
             return Ok(());
         }
-        // Filter by ID range rather than ID list to stay within bind parameter limits.
-        let (from, until) = (self.loaded_until, next_file_id);
-        let mappings_query = mapping_id_range(
-            ducklake_column_mapping::Table,
-            ducklake_column_mapping::Column::MappingId,
-            from,
-            until,
-        );
-        let names_query = mapping_id_range(
-            ducklake_name_mapping::Table,
-            ducklake_name_mapping::Column::MappingId,
-            from,
-            until,
-        );
-        let (mappings, names): (Vec<DucklakeColumnMapping>, Vec<DucklakeNameMapping>) = tokio::try_join!(
-            pool.fetch_all(&mappings_query),
-            pool.fetch_all(&names_query)
-        )?;
-        let mut names_by_mapping = names.into_iter().into_group_map_by(|name| name.mapping_id);
-        for mapping in mappings {
-            let names = names_by_mapping
-                .remove(&mapping.mapping_id)
-                .unwrap_or_default();
-            let key = if mapping.r#type.as_deref() == Some(MAP_BY_NAME) {
-                parse(names).map(|names| NameMappingKey::new(mapping.table_id, names))
+        use ducklake_column_mapping as mappings;
+        use ducklake_name_mapping as names;
+
+        // Filter by ID range rather than ID list to stay within bind parameter limits. A single
+        // left join fetches the mappings along with their names, retaining empty mappings.
+        let query = Query::select()
+            .columns(
+                [
+                    mappings::Column::MappingId,
+                    mappings::Column::TableId,
+                    mappings::Column::Type,
+                ]
+                .map(|column| (mappings::Table, column)),
+            )
+            .columns(
+                [
+                    names::Column::ColumnId,
+                    names::Column::SourceName,
+                    names::Column::TargetFieldId,
+                    names::Column::ParentColumn,
+                    names::Column::IsPartition,
+                ]
+                .map(|column| (names::Table, column)),
+            )
+            .from(mappings::Table)
+            .join(
+                JoinType::LeftJoin,
+                names::Table,
+                Expr::col((mappings::Table, mappings::Column::MappingId))
+                    .equals((names::Table, names::Column::MappingId)),
+            )
+            .and_where(
+                Expr::col((mappings::Table, mappings::Column::MappingId))
+                    .between(self.loaded_until, next_file_id - 1),
+            )
+            .to_owned();
+        let rows: Vec<MappingRow> = pool.fetch_all(&query).await?;
+
+        let mut loaded: HashMap<_, (_, _, Vec<_>)> = HashMap::new();
+        for (
+            mapping_id,
+            table_id,
+            r#type,
+            column_id,
+            source_name,
+            target_field_id,
+            parent_column,
+            is_partition,
+        ) in rows
+        {
+            let (_, _, names) = loaded
+                .entry(mapping_id)
+                .or_insert_with(|| (table_id, r#type, Vec::new()));
+            if let Some(column_id) = column_id {
+                names.push(DucklakeNameMapping {
+                    mapping_id,
+                    column_id,
+                    source_name,
+                    target_field_id,
+                    parent_column,
+                    is_partition,
+                });
+            }
+        }
+        for (mapping_id, (table_id, r#type, names)) in loaded {
+            let key = if r#type.as_deref() == Some(MAP_BY_NAME) {
+                parse(names).map(|names| NameMappingKey::new(table_id, names))
             } else {
-                Err(format!(
-                    "unsupported column mapping type {:?}",
-                    mapping.r#type
-                ))
+                Err(format!("unsupported column mapping type {type:?}"))
             };
             if let Ok(key) = &key {
-                self.by_mapping.insert(key.clone(), mapping.mapping_id);
+                self.by_mapping.insert(key.clone(), mapping_id);
             }
-            self.by_id
-                .insert(mapping.mapping_id, key.map(|key| key.mapping));
+            self.by_id.insert(mapping_id, key.map(|key| key.mapping));
         }
         self.loaded_until = next_file_id;
         Ok(())
     }
-}
-
-fn mapping_id_range(
-    table: impl IntoTableRef,
-    column: impl IntoColumnRef,
-    from: i64,
-    until: i64,
-) -> SelectStatement {
-    Query::select()
-        .column(Asterisk)
-        .from(table)
-        .and_where(Expr::col(column).between(from, until - 1))
-        .to_owned()
 }
 
 // DuckLake compares sibling mappings by name, independent of their physical column order.

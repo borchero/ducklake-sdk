@@ -321,7 +321,11 @@ async fn copy_transfer_file(
     name_mapping: &[crate::NameMapping],
 ) -> DucklakeResult<String> {
     let source = source_path.parse::<io::DucklakePath>()?;
-    let base = io::hive::location(&generator.base_path().parse()?)?;
+    let base = generator
+        .base_path()
+        .parse::<io::DucklakePath>()?
+        .resolve()?;
+    let base = base.display_location(&base.path());
     let base_path = format!("{}/", base.trim_end_matches(['/', '\\']));
     let hive_path = hive_partition_path(&source, &base_path, name_mapping)?;
     let filename = generator.generate_relative(&Default::default());
@@ -346,7 +350,7 @@ fn hive_partition_path(
     if !mapping.iter().any(|entry| entry.is_hive_partition) {
         return Ok(String::new());
     }
-    let location = io::hive::location(source)?;
+    let location = source.to_native_string();
     let destination_partitions = io::hive::partitions(destination);
     let mut result = String::new();
     for (entry, value) in io::hive::mapped_partitions(&location, mapping)

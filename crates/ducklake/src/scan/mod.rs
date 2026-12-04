@@ -219,16 +219,12 @@ async fn scan_table_inner(
         file_partition_ids.push((file_id, fetched_data_file.partition_id));
 
         let encryption_key = fetched_data_file.encryption_key.clone();
-        let (data_file, statistics) = parsing::parse_data_file(
+        let (data_file, statistics, hive_partition_values) = parsing::parse_data_file(
             fetched_data_file,
             column_stats_by_file_id.get(&file_id),
             &column_dtypes,
             data_path,
-        )?;
-        let hive_partition_values = io::hive::partition_values(
-            &data_file,
             name_mapping.as_deref().map_or(&[], Vec::as_slice),
-            &column_dtypes,
         )?;
 
         let delete_files = delete_files_by_file_id

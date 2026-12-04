@@ -143,8 +143,8 @@ See the DuckLake [release calendar](https://ducklake.select/release_calendar) fo
 ## Project Status
 
 > [!NOTE]
-> This project is in **alpha**. It will move to beta once the full current specification is implemented, and to stable
-> once all relevant limitations have been addressed. Expect occasional breaking changes until then.
+> This project is in **beta**. It will move to stable once all relevant limitations have been addressed. Expect
+> occasional breaking changes until then.
 
 ### Known limitations
 

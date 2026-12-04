@@ -10,9 +10,9 @@ pub(crate) use name_mapping::{NameMappingCache, NameMappingKey};
 pub(crate) use snapshot::{Snapshot, SnapshotCache, SnapshotInfo};
 pub(crate) use table_stats::TableStats;
 
-/// An in-memory SQLite catalog for cache tests.
+/// An in-memory SQLite catalog for tests of caches and their users.
 #[cfg(test)]
-async fn test_pool() -> crate::db::Pool {
+pub(crate) async fn test_pool() -> crate::db::Pool {
     let pool = crate::db::Pool::new("sqlite://:memory:", &Default::default())
         .await
         .unwrap();

@@ -5,8 +5,11 @@ import tempfile
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from uuid import UUID
 
 import polars as pl
@@ -20,11 +23,16 @@ from ducklake.table import Table
 from ducklake.view import View
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from polars.lazyframe.resolver import FilterExpr
 
     from ducklake.typedefs import Column, NameMapping, ScanDataFile, ScanResult, Schema
 
 DROP_COLUMN_PREFIX = "__ducklake_drop__"
+# Name of a nested field that files with a name mapping lack, by field ID.
+MISSING_FIELD_PREFIX = "__ducklake_missing__"
+FILE_PATH_COLUMN = "__ducklake_file_path"
 
 # ------------------------------------------ PUBLIC API ----------------------------------------- #
 
@@ -103,6 +111,7 @@ class DuckLakeScanResolver(LazyFrameResolver):
             schema,
             include_file_paths=self.include_file_paths,
             time_zone=self.time_zone,
+            filters=[filter.expr for filter in filters],
         )
         # NOTE: `version_key=""` disables caching on re-evaluation
         return result, ResolvedLazyFrameProps(version_key="")
@@ -115,6 +124,7 @@ def _scan_ducklake(
     *,
     include_file_paths: str | None,
     time_zone: str,
+    filters: Sequence[pl.Expr] = (),
 ) -> pl.LazyFrame:
     frames: list[pl.LazyFrame] = []
     # Unencrypted files that share a name mapping can be scanned together; encrypted files
@@ -127,8 +137,11 @@ def _scan_ducklake(
         else:
             unencrypted_files[file.mapping_id].append(file)
     for files in unencrypted_files.values():
-        lf = _scan_unencrypted_files(table, files, schema, include_file_paths=include_file_paths)
-        frames.append(lf)
+        if files := _prune_hive_partitions(files, schema, filters, time_zone=time_zone):
+            lf = _scan_unencrypted_files(
+                table, files, schema, include_file_paths=include_file_paths
+            )
+            frames.append(lf)
 
     for inline_data in scan_result.inline_data:
         frames.append(_scan_inline_data(inline_data, include_file_paths=include_file_paths))
@@ -195,21 +208,19 @@ def _scan_data_files(
     deleted_rows: int = 0,
 ) -> pl.LazyFrame:
     target_schema = pl.Schema(schema)
-    name_mapping, partition_values = _name_mapping(data_files, schema, target_schema)
     source_sizes = [
         size for file in data_files if (size := file.statistics.file_size_bytes) is not None
     ]
-    return pl.scan_parquet(
+
+    scan = partial(
+        pl.scan_parquet,
         # --- Files ---
-        [file.path for file in data_files],
         glob=False,
         hive_partitioning=False,
-        include_file_paths=include_file_paths,
         storage_options=table._storage_options.to_dict(),
         decryption=_decryption_properties(data_files[0].encryption_key),
         row_index_name=row_index,
         # --- Schema ---
-        schema=target_schema,
         missing_columns="insert",
         extra_columns="ignore",
         cast_options=pl.ScanCastOptions(
@@ -220,53 +231,182 @@ def _scan_data_files(
             categorical_to_string="allow",
         ),
         # --- Optimization ---
-        _column_mapping=("iceberg-column-mapping", schema, name_mapping),
         _deletion_files=("iceberg", (position_deletes or {}, {})),
-        _default_values=(
-            "iceberg",
-            (partition_values, _initial_defaults(schema, target_schema)),
-        ),
-        _table_statistics=_table_statistics(data_files, schema, target_schema),
         _row_count=(sum(file.statistics.num_rows for file in data_files), deleted_rows),
         _source_sizes=source_sizes if len(source_sizes) == len(data_files) else None,
     )
 
-
-def _name_mapping(
-    data_files: list[ScanDataFile], schema: Schema, target_schema: pl.Schema
-) -> tuple[dict[int, list[str]] | None, dict[int, pl.Series | str]]:
-    # Files share their name mapping; Hive partition values become one constant per file.
     mapping = data_files[0].name_mapping
     if mapping is None:
-        return None, {}
+        # Files are read via their field IDs.
+        return scan(
+            [file.path for file in data_files],
+            include_file_paths=include_file_paths,
+            schema=target_schema,
+            _column_mapping=("iceberg-column-mapping", schema),
+            _default_values=("iceberg", ({}, _initial_defaults(schema, target_schema))),
+            _table_statistics=_table_statistics(data_files, schema.columns, target_schema),
+        )
 
-    column_names = {column.field_id: column.name for column in schema.columns}
-    values: dict[int, pl.Series | str] = {
-        field_id: _value_series(
-            [file.hive_partition_values[field_id] for file in data_files],
-            target_schema[column_names[field_id]],
+    # Files are read by name, even if they contain field IDs. Polars always prefers field IDs
+    # for its column mapping, so the mapping is applied here instead.
+    entries = {entry.target_field_id: entry for entry in mapping if not entry.is_hive_partition}
+    mapped = [
+        (column, entry)
+        for column in schema.columns
+        if (entry := entries.get(column.field_id)) is not None
+    ]
+    scan_schema = pl.Schema(
+        {
+            entry.source_name: _physical_dtype(column, target_schema[column.name], entry)
+            for column, entry in mapped
+        }
+    )
+    paths = [_reported_path(file.path) for file in data_files]
+    result = scan(
+        paths,
+        include_file_paths=FILE_PATH_COLUMN,
+        schema=scan_schema,
+        _table_statistics=_table_statistics(
+            data_files, [column for column, _ in mapped], scan_schema
+        ),
+    )
+
+    # Rename the files' fields to those of the table and add all columns that the files lack:
+    # the values of Hive partitions, which are looked up by file, and initial defaults.
+    hive_partition_values = _hive_partition_values(data_files, schema, target_schema)
+    exprs = [] if row_index is None else [pl.col(row_index)]
+    for column in schema.columns:
+        dtype = target_schema[column.name]
+        if (entry := entries.get(column.field_id)) is not None:
+            expr = _rename_fields(pl.col(entry.source_name), scan_schema[entry.source_name], dtype)
+        elif (values := hive_partition_values.get(column.name)) is not None:
+            expr = pl.col(FILE_PATH_COLUMN).replace_strict(paths, values, return_dtype=dtype)
+        else:
+            # NOTE: Unlike a series, a scalar does not prevent Polars from pushing filters and
+            #  limits into the scan.
+            expr = pl.lit(_polars_value(column.initial_default), dtype=dtype)
+        exprs.append(expr.alias(column.name))
+    if include_file_paths is not None:
+        exprs.append(pl.col(FILE_PATH_COLUMN).alias(include_file_paths))
+    return result.select(exprs)
+
+
+def _reported_path(path: str) -> str:
+    """The path of a file as in Polars' file path column, which has no URLs of local files."""
+    url = urlsplit(path)
+    return url2pathname(url.path) if url.scheme == "file" else path
+
+
+def _hive_partition_values(
+    data_files: list[ScanDataFile], schema: Schema, target_schema: pl.Schema
+) -> dict[str, pl.Series]:
+    """The values that files with a shared name mapping read from Hive partitions, by column."""
+    names = {column.field_id: column.name for column in schema.columns}
+    return {
+        name: _value_series(
+            [file.hive_partition_values[field_id] for file in data_files], target_schema[name]
         )
         for field_id in data_files[0].hive_partition_values
-        if field_id in column_names
+        if (name := names.get(field_id)) is not None
     }
-    return _name_mapping_by_field_id(mapping), values
+
+
+def _prune_hive_partitions(
+    data_files: list[ScanDataFile], schema: Schema, filters: Sequence[pl.Expr], *, time_zone: str
+) -> list[ScanDataFile]:
+    """Drop the files with a shared name mapping whose Hive partitions do not match `filters`.
+
+    Polars cannot skip these files itself as it does not read the partition columns from them.
+    """
+    values = _hive_partition_values(data_files, schema, pl.Schema(schema)) if filters else {}
+    # NOTE: Polars only provides filters that apply to each row on its own, so a filter on Hive
+    #  partitions applies to all rows of a file alike.
+    filters = [
+        expr
+        for expr in filters
+        if (names := expr.meta.root_names()) and values.keys() >= set(names)
+    ]
+    if not filters:
+        return data_files
+    # Filters refer to the result of the scan, i.e. to converted time zones.
+    partitions = pl.DataFrame(values).cast(
+        {
+            name: _convert_datetime_time_zone(series.dtype, time_zone)
+            for name, series in values.items()
+        }
+    )
+    matches = partitions.select(pl.all_horizontal(filters).fill_null(False)).to_series()
+    return [file for file, match in zip(data_files, matches, strict=True) if match]
+
+
+def _physical_dtype(
+    column: Column, dtype: pl.DataType | pld.DataTypeClass, entry: NameMapping
+) -> pl.DataType | pld.DataTypeClass:
+    """The type of `column` in files, i.e. with nested fields named as per the name mapping."""
+    children = {child.target_field_id: child for child in entry.children}
+
+    def child_field(column: Column, dtype: pl.DataType | pld.DataTypeClass) -> pl.Field:
+        child = children.get(column.field_id)
+        if child is None:
+            # Polars inserts nulls for fields that do not exist in the files.
+            return pl.Field(f"{MISSING_FIELD_PREFIX}{column.field_id}", dtype)
+        return pl.Field(child.source_name, _physical_dtype(column, dtype, child))
+
+    data_type = column.data_type
+    if isinstance(data_type, typedefs.Struct):
+        fields = zip(data_type.fields, cast(pl.Struct, dtype).fields, strict=True)
+        return pl.Struct([child_field(column, target.dtype) for column, target in fields])
+    if isinstance(data_type, typedefs.List):
+        return pl.List(child_field(data_type.inner, cast(pl.List, dtype).inner).dtype)
+    if isinstance(data_type, typedefs.Map):
+        map_dtype = cast(pl.Map, dtype)
+        return pl.Map(
+            child_field(data_type.key, map_dtype.key).dtype,
+            child_field(data_type.value, map_dtype.value).dtype,
+        )
+    return dtype
+
+
+def _rename_fields(
+    expr: pl.Expr,
+    physical: pl.DataType | pld.DataTypeClass,
+    target: pl.DataType | pld.DataTypeClass,
+) -> pl.Expr:
+    """Rename the nested fields of `expr` from their names in files to those in the table."""
+    if physical == target:
+        return expr
+    if isinstance(physical, pl.Struct):
+        fields = cast(pl.Struct, target).fields
+        expr = expr.struct.rename_fields([field.name for field in fields])
+        nested = [
+            _rename_fields(pl.field(to.name), source.dtype, to.dtype)
+            for source, to in zip(physical.fields, fields, strict=True)
+            if source.dtype != to.dtype
+        ]
+        return expr.struct.with_fields(nested) if nested else expr
+    if isinstance(physical, pl.List):
+        inner = cast(pl.List, target).inner
+        return expr.list.eval(_rename_fields(pl.element(), physical.inner, inner))
+    if isinstance(physical, pl.Map):
+        map_dtype = cast(pl.Map, target)
+        entries = pl.element().struct.with_fields(
+            _rename_fields(pl.field("key"), physical.key, map_dtype.key),
+            _rename_fields(pl.field("value"), physical.value, map_dtype.value),
+        )
+        return expr.map.entries().list.eval(entries).cast(target)
+    return expr
 
 
 def _value_series(
     values: list[typedefs.Value | None], dtype: pl.DataType | pld.DataTypeClass
 ) -> pl.Series:
+    return pl.Series([_polars_value(value) for value in values], dtype=dtype)
+
+
+def _polars_value(value: typedefs.Value | None) -> typedefs.Value | None:
     # Polars represents UUIDs as binary.
-    return pl.Series(
-        [value.bytes if isinstance(value, UUID) else value for value in values], dtype=dtype
-    )
-
-
-def _name_mapping_by_field_id(mapping: list[NameMapping]) -> dict[int, list[str]]:
-    names = {}
-    for entry in mapping:
-        names[entry.target_field_id] = [entry.source_name]
-        names.update(_name_mapping_by_field_id(entry.children))
-    return names
+    return value.bytes if isinstance(value, UUID) else value
 
 
 def _scan_inline_data(
@@ -330,22 +470,21 @@ def _initial_defaults(schema: Schema, target_schema: pl.Schema) -> dict[int, pl.
 
 
 def _table_statistics(
-    data_files: list[ScanDataFile], schema: Schema, target_schema: pl.Schema
+    data_files: list[ScanDataFile], columns: list[Column], scan_schema: pl.Schema
 ) -> pl.DataFrame:
+    """Statistics of `columns`, whose names and types in the scan are given by `scan_schema`."""
     statistics = {
         "len": pl.Series(
             [file.statistics.num_rows for file in data_files], dtype=pl.get_index_type()
         )
     }
-    for column in schema.columns:
+    for column, (name, dtype) in zip(columns, scan_schema.items(), strict=True):
         if column.field_id is None:
             continue
-        minimum, maximum, null_count = _column_statistics(
-            column, target_schema[column.name], data_files
-        )
-        statistics[f"{column.name}_min"] = minimum
-        statistics[f"{column.name}_max"] = maximum
-        statistics[f"{column.name}_nc"] = null_count
+        minimum, maximum, null_count = _column_statistics(column, dtype, data_files)
+        statistics[f"{name}_min"] = minimum
+        statistics[f"{name}_max"] = maximum
+        statistics[f"{name}_nc"] = null_count
     return pl.DataFrame(statistics)
 
 
@@ -411,10 +550,9 @@ def _column_statistics(
     if isinstance(column.data_type, typedefs.Struct):
         # Catalog statistics are keyed by leaf field ID. Polars expects min/max and null
         # counts to follow the struct's field paths, with each enum leaf normalized first.
-        field_dtypes = cast(pl.Struct, dtype).to_schema()
+        fields = zip(column.data_type.fields, cast(pl.Struct, dtype).fields, strict=True)
         children = {
-            field.name: _column_statistics(field, field_dtypes[field.name], files)
-            for field in column.data_type.fields
+            target.name: _column_statistics(field, target.dtype, files) for field, target in fields
         }
         minimum, maximum, null_count = (
             pl.DataFrame({name: stats[index] for name, stats in children.items()}).to_struct()

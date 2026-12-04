@@ -9,6 +9,7 @@ use crate::{DucklakeResult, NameMapping, db};
 
 pub(crate) struct CommitState<'a> {
     mapping_cache: &'a NameMappingCache,
+    original_next_catalog_id: i64,
     original_next_file_id: i64,
     snapshot_id: i64,
     schema_version: i64,
@@ -32,6 +33,7 @@ impl<'a> CommitState<'a> {
     ) -> Self {
         Self {
             mapping_cache,
+            original_next_catalog_id: snapshot_info.next_catalog_id,
             original_next_file_id: snapshot_info.next_file_id,
             name_mappings: HashMap::new(),
             snapshot_id: snapshot_info.id + 1,
@@ -131,10 +133,12 @@ impl<'a> CommitState<'a> {
         if let Some(id) = self.name_mappings.get(&key) {
             return Ok((*id, false));
         }
-        if let Some(id) = self
-            .mapping_cache
-            .find(&key, self.original_next_file_id)
-            .await?
+        // NOTE: The catalog cannot hold mappings for a table that is created by this commit.
+        if table_id < self.original_next_catalog_id
+            && let Some(id) = self
+                .mapping_cache
+                .find(&key, self.original_next_file_id)
+                .await?
         {
             return Ok((id, false));
         }
@@ -219,5 +223,49 @@ impl<'a> From<&CommitState<'a>> for DucklakeSnapshot {
             next_catalog_id: metadata.next_catalog_id,
             next_file_id: metadata.next_file_id,
         }
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod tests {
+    use super::*;
+    use crate::caches::SnapshotCache;
+
+    #[rstest::rstest]
+    #[case::existing_table(0, false)]
+    #[case::new_table(1, true)]
+    #[tokio::test]
+    async fn name_mappings_are_only_looked_up_for_existing_tables(
+        #[case] table_id: i64,
+        #[case] succeeds_without_queries: bool,
+    ) {
+        // Arrange
+        let pool = crate::caches::test_pool().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let cache = SnapshotCache::new(pool.clone(), &mut conn, None)
+            .await
+            .unwrap();
+        drop(conn);
+        let snapshot_info = SnapshotInfo {
+            id: 0,
+            schema_version: 0,
+            next_catalog_id: 1,
+            next_file_id: 1,
+            snapshot_time: chrono::Utc::now(),
+        };
+        let mut state = CommitState::new(
+            &cache.name_mappings,
+            &snapshot_info,
+            Cow::Owned(Catalog::new()),
+            false,
+            None,
+        );
+        pool.close().await;
+
+        // Act
+        let result = state.name_mapping_id(table_id, &[]).await;
+
+        // Assert
+        assert_eq!(result.is_ok(), succeeds_without_queries);
     }
 }

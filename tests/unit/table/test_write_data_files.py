@@ -159,18 +159,69 @@ def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bo
     assert_frame_equal(table.read_polars(), pl.concat([original] * 4))
 
 
-def test_write_data_files_rejects_partial_field_ids(ducklake: dl.Ducklake, tmp_path: Path) -> None:
+def test_register_name_mapping_with_missing_column(ducklake: dl.Ducklake, tmp_path: Path) -> None:
     # Arrange
-    table = ducklake.create_table("test", {"a": dl.Int64(), "b": dl.Int64()})
-    schema = pa.schema(
-        [
-            pa.field("a", pa.int64()),
-            pa.field("b", pa.int64(), metadata={b"PARQUET:field_id": b"1"}),
-        ]
-    )
+    table = ducklake.create_table("test", {"id": dl.Int64(), "missing": dl.Varchar()})
     path = tmp_path / "data.parquet"
-    pq.write_table(pa.table({"a": [1], "b": [2]}, schema=schema), path)
+    pl.DataFrame({"id": [1, 2]}, schema={"id": pl.Int32}).write_parquet(path)
+
+    # Act
+    table.write_data_files(str(path))
+
+    # Assert
+    expected = pl.DataFrame(
+        {"id": [1, 2], "missing": [None, None]}, schema=pl.Schema(table.schema)
+    )
+    assert_frame_equal(table.read_polars(), expected)
+
+
+@pytest.mark.parametrize(
+    ("columns", "fields", "match"),
+    [
+        (
+            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Int64())],
+            [
+                pa.field("a", pa.int64()),
+                pa.field("b", pa.int64(), metadata={b"PARQUET:field_id": b"1"}),
+            ],
+            "field IDs on either all top-level columns or none",
+        ),
+        (
+            [dl.Column("a", dl.Int64())],
+            [pa.field("a", pa.int64()), pa.field("b", pa.int64())],
+            "column 'b' from the file does not exist in the table",
+        ),
+        (
+            [dl.Column("a", dl.Int64())],
+            [pa.field("a", pa.int64()), pa.field("A", pa.int64())],
+            "column 'A' from the file matches the same table column",
+        ),
+        (
+            [dl.Column("a", dl.Int64())],
+            [pa.field("a", pa.string())],
+            "column 'a' from the file has type varchar but the table expects int64",
+        ),
+        (
+            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Int64(), nullable=False)],
+            [pa.field("a", pa.int64())],
+            "column 'b' is not nullable and has no default but is missing from the file",
+        ),
+    ],
+    ids=["partial_field_ids", "unknown_column", "duplicate_column", "type", "missing_column"],
+)
+def test_write_data_files_rejects_incompatible_file(
+    ducklake: dl.Ducklake,
+    tmp_path: Path,
+    columns: list[dl.Column],
+    fields: list[pa.Field],
+    match: str,
+) -> None:
+    # Arrange
+    table = ducklake.create_table("test", columns)
+    path = tmp_path / "data.parquet"
+    schema = pa.schema(fields)
+    pq.write_table(pa.table([pa.nulls(1, field.type) for field in fields], schema=schema), path)
 
     # Act & Assert
-    with pytest.raises(ValueError, match="field IDs on either all top-level columns or none"):
+    with pytest.raises(ValueError, match=match):
         table.write_data_files(str(path))

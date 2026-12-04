@@ -95,6 +95,19 @@ impl DucklakePath {
         }
     }
 
+    /// The path as other DuckLake clients spell it: local paths in their native form without
+    /// URL escaping, all other paths verbatim. Unlike [`Self::resolve`], this supports any scheme.
+    pub(crate) fn to_native_string(&self) -> String {
+        match self {
+            DucklakePath::Absolute(url) if url.scheme() == "file" => url
+                .to_file_path()
+                .map(|path| path.to_string_lossy().into_owned())
+                // Remote hosts have no native local path.
+                .unwrap_or_else(|()| self.to_string()),
+            _ => self.to_string(),
+        }
+    }
+
     pub(crate) fn resolve(&self) -> DucklakeResult<Path> {
         let url = match self {
             DucklakePath::Absolute(url) => url.clone(),
@@ -456,6 +469,25 @@ mod tests {
         #[case] expected: DucklakePath,
     ) {
         assert_eq!(base.join(&other), expected);
+    }
+
+    #[rstest]
+    #[cfg_attr(
+        not(windows),
+        case(absolute("file:///tmp/a%20b/x.parquet"), "/tmp/a b/x.parquet")
+    )]
+    #[case(
+        absolute("file://server/share/x.parquet"),
+        "file://server/share/x.parquet"
+    )]
+    #[case(absolute("s3://bucket/a%20b/x.parquet"), "s3://bucket/a%20b/x.parquet")]
+    #[case(
+        absolute("abfss://c@account.dfs.core.windows.net/x.parquet"),
+        "abfss://c@account.dfs.core.windows.net/x.parquet"
+    )]
+    #[case(relative("a%20b/x.parquet"), "a%20b/x.parquet")]
+    fn test_to_native_string(#[case] path: DucklakePath, #[case] expected: &str) {
+        assert_eq!(path.to_native_string(), expected);
     }
 
     #[test]

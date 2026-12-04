@@ -579,7 +579,9 @@ class WriteDataFile:
     """A new data file to be registered with a table.
 
     Without `statistics`, registration reads the Parquet footer and maps columns by name
-    if the file lacks field IDs. Files with supplied statistics must contain table field IDs.
+    if the file lacks field IDs. Such a file may only contain columns of the table, with
+    compatible types, and may only lack columns that are nullable or have an initial default.
+    Files with supplied statistics must contain table field IDs.
 
     For encrypted files, supply the base64-encoded catalog encryption key.
     """
@@ -732,6 +734,11 @@ class NameMapping:
             and self.children == other.children
         )
 
+    def __hash__(self) -> int:
+        return hash(
+            (self.source_name, self.target_field_id, self.is_hive_partition, tuple(self.children))
+        )
+
     def __repr__(self) -> str:
         return (
             f"NameMapping(source_name={self.source_name!r}, "
@@ -775,7 +782,10 @@ class ScanDataFile:
             f"ScanDataFile(path={self.path!r}, "
             f"statistics={self.statistics!r}, "
             f"delete_files={self.delete_files!r}, "
-            f"inline_deletes={self.inline_deletes!r})"
+            f"inline_deletes={self.inline_deletes!r}, "
+            f"mapping_id={self.mapping_id!r}, "
+            f"name_mapping={self.name_mapping!r}, "
+            f"hive_partition_values={self.hive_partition_values!r})"
         )
 
 
