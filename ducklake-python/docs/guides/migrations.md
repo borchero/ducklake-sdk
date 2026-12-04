@@ -101,8 +101,6 @@ applied as well as migrations which were applied but whose file no longer exists
   {class}`~ducklake.exceptions.TransactionConflictError` if the changes of both runs conflict (e.g., both create the
   same table) and a {class}`~ducklake.exceptions.MigrationConflictError` otherwise. Running the migrations again is
   safe.
-- Read-only and time-traveled DuckLakes are rejected with a {class}`~ducklake.exceptions.ReadonlyDucklakeError`.
-  Inspecting pending migrations and their status works nonetheless.
 
 ## Considerations
 

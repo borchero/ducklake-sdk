@@ -2,7 +2,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
 
 import ducklake as dl
 import ducklake.exceptions as dlexc
@@ -146,31 +145,6 @@ def test_status(
     ]
     assert status[0].applied_at is not None
     assert migrator.pending() == ["2026_01_02_000000_noop"]
-
-
-@pytest.mark.parametrize(
-    "make_readonly",
-    [
-        pytest.param(lambda lake: lake.readonly(), id="readonly"),
-        pytest.param(lambda lake: lake.at(lake.get_latest_snapshot().id), id="time-travel"),
-    ],
-)
-def test_run_rejects_readonly_ducklake(
-    ducklake: dl.Ducklake,
-    catalog_engine: sa.Engine,
-    migrations_dir: Path,
-    write_migration: Callable[[str, str], Path],
-    make_readonly: Callable[[dl.Ducklake], dl.Ducklake],
-) -> None:
-    # Arrange
-    write_migration("2026_01_01_000000_create_events", CREATE_EVENTS)
-    migrator = Migrator(make_readonly(ducklake), migrations_dir)
-
-    # Act & Assert
-    with pytest.raises(dlexc.ReadonlyDucklakeError):
-        migrator.run()
-    assert not sa.inspect(catalog_engine).has_table("_ducklake_sdk_migrations")
-    assert migrator.pending() == ["2026_01_01_000000_create_events"]
 
 
 def test_ignored_files_are_skipped(

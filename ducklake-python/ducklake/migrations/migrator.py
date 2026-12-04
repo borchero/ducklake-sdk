@@ -103,7 +103,6 @@ class Migrator:
             The names of the applied migrations, in the order of application.
 
         Raises:
-            ReadonlyDucklakeError: If the DuckLake is read-only or time traveled.
             MigrationError: If a migration cannot be loaded.
         """
         files = self._collect_migrations()
