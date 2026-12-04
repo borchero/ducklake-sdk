@@ -248,6 +248,7 @@ impl<'a> Transaction<'a> {
             let mut state = CommitState::new(
                 latest_snapshot.info(),
                 Cow::Borrowed(&self.catalog),
+                &self.metadata,
                 change_set.changes_schema(),
                 table_stats,
             );
@@ -330,20 +331,11 @@ impl<'a> Transaction<'a> {
             .await?;
         let applied_changes = change_set.applied_change_set(state);
 
-        // Then, we extract information from the applied changes to finalize the commit
-        let table_ids_with_schema_changes = change_set.table_ids_with_schema_changes(state);
-
         // Only at this point, we start the database transaction and persist changes
         let mut tx = pool.begin().await?;
         changes.persist(&mut tx, state).await?;
-        let snapshot_info = Self::finalize_commit(
-            &mut tx,
-            state,
-            &applied_changes,
-            &table_ids_with_schema_changes,
-            author_info,
-        )
-        .await?;
+        let snapshot_info =
+            Self::finalize_commit(&mut tx, state, &applied_changes, author_info).await?;
         if let Some(migration) = migration {
             migration
                 .insert(&mut tx, snapshot_info.snapshot_time)
@@ -358,11 +350,9 @@ impl<'a> Transaction<'a> {
         tx: &mut db::Transaction<'_>,
         state: &CommitState<'_>,
         applied_changes: &AppliedChangeSet,
-        table_ids_with_schema_changes: &[i64],
         author_info: &AuthorInfo,
     ) -> DucklakeResult<SnapshotInfo> {
         let snapshot_id = state.snapshot_id();
-        let schema_version = state.schema_version();
 
         // Write a new snapshot
         let snapshot = DucklakeSnapshot::from(state);
@@ -378,17 +368,6 @@ impl<'a> Transaction<'a> {
             commit_extra_info: author_info.extra_info.clone(),
         };
         tx.insert_entity(snapshot_changes).await?;
-
-        // Update schema version if necessary
-        let schema_versions = table_ids_with_schema_changes
-            .iter()
-            .map(|table_id| DucklakeSchemaVersions {
-                begin_snapshot: snapshot_id,
-                schema_version,
-                table_id: Some(*table_id),
-            })
-            .collect::<Vec<_>>();
-        tx.insert_entities(schema_versions).await?;
         Ok(snapshot_info)
     }
 

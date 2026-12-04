@@ -1,20 +1,10 @@
-use sea_query::{
-    Asterisk,
-    CaseStatement,
-    Condition,
-    Expr,
-    ExprTrait,
-    IntoIden,
-    IntoTableRef,
-    Query,
-    Value,
-};
+use sea_query::{CaseStatement, Condition, Expr, ExprTrait, IntoIden, IntoTableRef, Query, Value};
 use sea_query_sqlx::SqlxValues;
 use strum::IntoEnumIterator;
 
 #[cfg(feature = "postgres")]
 use super::postgres_copy;
-use super::{AnyTransaction, Dialect, RowType, SqlConvertible, Transaction, log_sql};
+use super::{AnyTransaction, Dialect, SqlConvertible, Transaction, log_sql};
 use crate::DucklakeResult;
 
 impl Transaction<'_> {
@@ -33,36 +23,6 @@ impl Transaction<'_> {
                 .to_owned()
         })
         .await
-    }
-
-    /// Fetch all rows matching non-null keys, with no guaranteed result ordering.
-    pub(crate) async fn fetch_rows<O: RowType, C: IntoIden + Copy, const K: usize>(
-        &mut self,
-        table: impl IntoTableRef,
-        keys: [C; K],
-        rows: &[[Value; K]],
-    ) -> DucklakeResult<Vec<O>> {
-        let table = table.into_table_ref();
-        let mut result = Vec::new();
-        for query in batch_queries(
-            self.dialect(),
-            rows,
-            self.dialect().max_rows_per_key_batch(K),
-            |rows| {
-                Query::select()
-                    .column(Asterisk)
-                    .from(table.clone())
-                    .cond_where(matching_rows(&keys, rows.iter()))
-                    .to_owned()
-            },
-        ) {
-            let (sql, values) = query?;
-            log_sql(sql.as_str(), Some(&values));
-            result.extend(dispatch_tx!(self, tx => {
-                sqlx::query_as_with::<_, O, _>(sql, values).fetch_all(&mut **tx).await?
-            }));
-        }
-        Ok(result)
     }
 
     /// Set the same values on rows matching non-null keys and an additional filter.
@@ -282,7 +242,7 @@ fn batch_queries<T, Q: SqlConvertible>(
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use ducklake_tag::Column;
-    use sea_query::{Expr, Query};
+    use sea_query::{Asterisk, Expr, Query};
 
     use super::*;
     use crate::db::sea_query_ext::CreateTable;
@@ -365,32 +325,6 @@ mod tests {
             .map(|row| (row.object_id, row.key))
             .collect();
         assert_eq!(remaining, [(0, "untouched".into())]);
-    }
-
-    #[tokio::test]
-    async fn fetch_rows_matches_compound_keys_across_batches() {
-        let mut tx = batch_tag_table().await;
-
-        let rows: Vec<DucklakeTag> = tx
-            .fetch_rows(
-                ducklake_tag::Table,
-                [Column::ObjectId, Column::Key],
-                &batch_keys(),
-            )
-            .await
-            .unwrap();
-
-        let mut keys: Vec<_> = rows
-            .into_iter()
-            .map(|row| (row.object_id, row.key))
-            .collect();
-        keys.sort();
-        assert_eq!(
-            keys,
-            (0..257)
-                .map(|id| (id, "selected".into()))
-                .collect::<Vec<_>>()
-        );
     }
 
     #[tokio::test]
@@ -516,16 +450,6 @@ mod tests {
         tx.delete_rows(ducklake_tag::Table, [Column::ObjectId], &[])
             .await
             .unwrap();
-    }
-
-    #[tokio::test]
-    async fn empty_fetch_does_not_query_the_table() {
-        let mut tx = empty_transaction().await;
-        let rows: Vec<DucklakeTag> = tx
-            .fetch_rows(ducklake_tag::Table, [Column::ObjectId], &[])
-            .await
-            .unwrap();
-        assert!(rows.is_empty());
     }
 
     #[tokio::test]
