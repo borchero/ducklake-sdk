@@ -68,7 +68,8 @@ path = "db/migrations"
 ```
 
 The `pyproject.toml` is looked up in the current directory and its parents up to the root of the project (the directory
-containing `.git`), and a relative path is resolved relative to the directory containing it. An explicit `--path` takes precedence over the configuration.
+containing `.git`), and a relative path is resolved relative to the directory containing it. An explicit `--path` takes
+precedence over the configuration.
 
 To apply all pending migrations and to show which migrations have been applied, run:
 
