@@ -2,13 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::caches::{
-    NameMappingCache,
-    NameMappingKey,
-    SnapshotInfo,
-    TableStats,
-    sort_name_mapping,
-};
+use crate::caches::{NameMappingCache, NameMappingKey, SnapshotInfo, TableStats};
 use crate::catalog::{Catalog, ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
 use crate::spec::DucklakeSnapshot;
 use crate::{DucklakeResult, NameMapping, db};
@@ -133,9 +127,7 @@ impl<'a> CommitState<'a> {
         table_id: i64,
         mapping: &[NameMapping],
     ) -> DucklakeResult<(i64, bool)> {
-        let mut mapping = mapping.to_vec();
-        sort_name_mapping(&mut mapping);
-        let key = (table_id, Arc::new(mapping));
+        let key = NameMappingKey::new(table_id, mapping.to_vec());
         if let Some(id) = self.name_mappings.get(&key) {
             return Ok((*id, false));
         }

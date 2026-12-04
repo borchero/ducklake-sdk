@@ -42,7 +42,7 @@ pub(crate) async fn write_table_data(
                 files.column_mappings.push(DucklakeColumnMapping {
                     mapping_id: id,
                     table_id,
-                    r#type: Some("map_by_name".to_string()),
+                    r#type: Some(MAP_BY_NAME.to_string()),
                 });
                 collect_name_mapping(mapping, id, None, &mut 0, &mut files.name_mappings);
             }

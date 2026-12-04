@@ -254,10 +254,7 @@ impl Ducklake {
                         target.conn.storage_options(),
                         &generator,
                         &path,
-                        name_mapping
-                            .as_deref()
-                            .map(Vec::as_slice)
-                            .unwrap_or_default(),
+                        name_mapping.as_deref().map_or(&[], Vec::as_slice),
                     )
                     .await?;
                     for delete_file in &mut delete_files {
