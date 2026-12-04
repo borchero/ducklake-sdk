@@ -133,6 +133,17 @@ async fn scan_table_inner(
         }
     )?;
 
+    let name_mappings = snapshot_cache
+        .name_mappings
+        .get(
+            fetched_data_files
+                .iter()
+                .filter_map(|file| file.mapping_id)
+                .collect(),
+            snapshot.info().next_file_id,
+        )
+        .await?;
+
     // Fetch all the inlined data tables. For this, we first need to get all relevant schemas
     // from the catalog.
     let snapshots =
@@ -199,6 +210,9 @@ async fn scan_table_inner(
     let mut file_partition_ids = Vec::with_capacity(fetched_data_files.len());
     for fetched_data_file in fetched_data_files {
         let file_id = fetched_data_file.data_file_id;
+        let name_mapping = fetched_data_file
+            .mapping_id
+            .map(|id| name_mappings[&id].clone());
         file_partition_ids.push((file_id, fetched_data_file.partition_id));
 
         let encryption_key = fetched_data_file.encryption_key.clone();
@@ -222,6 +236,7 @@ async fn scan_table_inner(
         result.push(crate::ScanDataFile {
             path: data_file,
             encryption_key,
+            name_mapping,
             statistics,
             delete_files,
             inline_deletes: inline_deletes_by_file_id

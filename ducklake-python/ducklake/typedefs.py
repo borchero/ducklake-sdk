@@ -578,6 +578,9 @@ Value: TypeAlias = Union[
 class WriteDataFile:
     """A new data file to be registered with a table.
 
+    Without `statistics`, registration reads the Parquet footer and maps columns by name
+    if the file lacks field IDs. Files with supplied statistics must contain table field IDs.
+
     For encrypted files, supply the base64-encoded catalog encryption key.
     """
 
@@ -703,8 +706,36 @@ class DeleteFile:
         )
 
 
+class NameMapping:
+    """A physical field or Hive partition key mapped to a stable table field ID."""
+
+    def __init__(
+        self,
+        source_name: str,
+        target_field_id: int,
+        *,
+        is_hive_partition: bool = False,
+        children: list[NameMapping] | None = None,
+    ) -> None:
+        self.source_name = source_name
+        self.target_field_id = target_field_id
+        self.is_hive_partition = is_hive_partition
+        self.children = children if children is not None else []
+
+    def __repr__(self) -> str:
+        return (
+            f"NameMapping(source_name={self.source_name!r}, "
+            f"target_field_id={self.target_field_id}, "
+            f"is_hive_partition={self.is_hive_partition}, children={self.children!r})"
+        )
+
+
 class ScanDataFile:
-    """A data file with its associated delete files from a scan."""
+    """A data file with its associated delete files from a scan.
+
+    When present, `name_mapping` maps physical names to table field IDs, overriding any field
+    IDs in the file. Otherwise, readers use the Parquet field IDs.
+    """
 
     def __init__(
         self,
@@ -714,12 +745,14 @@ class ScanDataFile:
         inline_deletes: ArrowArrayExportable | None,
         *,
         encryption_key: str | None = None,
+        name_mapping: list[NameMapping] | None = None,
     ) -> None:
         self.path = path
         self.encryption_key = encryption_key
         self.statistics = statistics
         self.delete_files = delete_files
         self.inline_deletes = inline_deletes
+        self.name_mapping = name_mapping
 
     def __repr__(self) -> str:
         return (

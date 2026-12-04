@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ducklake::{DataFileStatistics, ScanDataFile, ScanDeleteFile, ScanResult};
+use ducklake::{DataFileStatistics, NameMapping, ScanDataFile, ScanDeleteFile, ScanResult};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_arrow::PyArray as ArrowPyArray;
@@ -61,12 +61,45 @@ impl<'py> IntoPyObject<'py> for Wrap<ScanDataFile> {
             .inline_deletes
             .as_ref()
             .map(|array| ArrowPyArray::from_array_ref(array.clone()));
+        let name_mapping = self
+            .0
+            .name_mapping
+            .as_ref()
+            .map(|mapping| {
+                mapping
+                    .iter()
+                    .map(|entry| Wrap(entry).into_pyobject(py))
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .transpose()?;
         let kwargs = PyDict::new(py);
         kwargs.set_item("encryption_key", self.0.encryption_key)?;
+        kwargs.set_item("name_mapping", name_mapping)?;
         cls.call(
             (self.0.path, statistics, delete_files, inline_deletes),
             Some(&kwargs),
         )
+    }
+}
+
+impl<'py> IntoPyObject<'py> for Wrap<&NameMapping> {
+    type Target = PyAny;
+    type Output = Bound<'py, Self::Target>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        let dl = ducklake_module(py).bind(py);
+        let cls = dl.getattr("NameMapping")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("is_hive_partition", self.0.is_hive_partition)?;
+        let children = self
+            .0
+            .children
+            .iter()
+            .map(|entry| Wrap(entry).into_pyobject(py))
+            .collect::<PyResult<Vec<_>>>()?;
+        kwargs.set_item("children", children)?;
+        cls.call((&self.0.source_name, self.0.target_field_id), Some(&kwargs))
     }
 }
 

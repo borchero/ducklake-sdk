@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -94,3 +95,71 @@ def test_write_data_files_in_transaction(ducklake: dl.Ducklake, random_table_nam
         ducklake.table(random_table_name).scan_polars().sort("x"),
         pl.LazyFrame({"x": [1, 2, 3]}, schema={"x": pl.Int64}),
     )
+
+
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
+@pytest.mark.parametrize("field_ids", [False, True])
+def test_register_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, field_ids: bool) -> None:
+    # Arrange
+    table = ducklake.create_table(
+        "test", {"id": dl.Int64(), "value": dl.Struct({"x": dl.Int64()})}
+    )
+    data = pl.DataFrame({"id": [1, 2], "value": [{"x": 3}, None]})
+    path = tmp_path / "data.parquet"
+    data.write_parquet(path, arrow_schema=table.schema if field_ids else None)
+
+    # Act
+    table.write_data_files(str(path))
+
+    # Assert
+    (file,) = table.scan().data_files
+    assert (file.name_mapping is None) is field_ids
+    assert file.statistics.column_stats[1].min_value == 1
+    assert file.statistics.column_stats[1].max_value == 2
+    assert_frame_equal(table.read_polars().sort("id"), data)
+    assert_frame_equal(table.scan_duckdb().pl().sort("id"), data)
+
+
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
+@pytest.mark.parametrize("committed", [False, True])
+def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bool) -> None:
+    # Arrange
+    schema = {"id": dl.Int64(), "payload": dl.Struct({"x": dl.Int64(), "y": dl.Int64()})}
+    table = ducklake.create_table("first", schema)
+    ducklake.create_table("second", schema)
+    original = pl.DataFrame({"id": [1], "payload": [{"x": 2, "y": 3}]})
+    reordered = pl.DataFrame({"payload": [{"y": 3, "x": 2}], "id": [1]})
+    paths = [str(tmp_path / f"{i}.parquet") for i in range(5)]
+    for path, data in zip(
+        paths, [original, reordered, reordered, original, original.rename({"id": "ID"})]
+    ):
+        data.write_parquet(path)
+    if committed:
+        table.write_data_files(paths[0])
+
+    # Act
+    with ducklake.transaction() as tx:
+        first = tx.table("first")
+        if not committed:
+            first.write_data_files(paths[0])
+        first.write_data_files(paths[1])
+        first.write_data_files(paths[2])
+        tx.table("second").write_data_files(paths[3])
+        first.write_data_files(paths[4])
+
+    # Assert
+    conn = ducklake._duckdb_connection
+    ids = [
+        row[0]
+        for row in conn.execute("""
+        SELECT f.mapping_id FROM __ducklake_metadata_my_ducklake.ducklake_data_file f
+        JOIN __ducklake_metadata_my_ducklake.ducklake_table t USING (table_id)
+        WHERE t.table_name = 'first' ORDER BY f.data_file_id
+    """).fetchall()
+    ]
+    assert ids[0] == ids[1] == ids[2]
+    assert ids[3] != ids[0]
+    assert conn.execute(
+        "SELECT count(*) FROM __ducklake_metadata_my_ducklake.ducklake_column_mapping"
+    ).fetchone() == (3,)
+    assert_frame_equal(table.read_polars(), pl.concat([original] * 4))

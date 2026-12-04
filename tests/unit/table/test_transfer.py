@@ -87,6 +87,38 @@ def test_transfer_table(
     assert_frame_equal(transferred.read_polars().sort("x"), data.filter(pl.col("x") >= 2))
 
 
+@pytest.mark.parametrize("operation", ["copy_tables", "move_tables"])
+def test_transfer_preserves_name_mapping(
+    ducklake: dl.Ducklake,
+    transfer_target: dl.Ducklake,
+    tmp_path: Path,
+    operation: str,
+) -> None:
+    # Arrange
+    source = ducklake.create_table(
+        "test", {"id": dl.Int64(), "region": dl.Varchar()}, partition_by="region"
+    )
+    source.set_metadata(data_inlining_row_limit=0)
+    path = tmp_path / "region=a%20b" / "data.parquet"
+    path.parent.mkdir()
+    pl.DataFrame({"id": [1, 2]}).write_parquet(path)
+    conn = ducklake._duckdb_connection
+    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{path}')")
+    source.rename_column("region", "area")
+    conn.execute("DELETE FROM test WHERE id = 1")
+    mapping = repr(source.scan().data_files[0].name_mapping)
+    expected = pl.DataFrame({"id": [2], "area": ["a b"]})
+
+    # Act
+    transferred = getattr(ducklake, operation)([source], transfer_target)[0]
+
+    # Assert
+    assert repr(transferred.scan().data_files[0].name_mapping) == mapping
+    assert_frame_equal(transferred.read_polars(), expected)
+    assert_frame_equal(transferred.scan_duckdb().pl(), expected)
+    assert ducklake.has_table("test") is (operation == "copy_tables")
+
+
 @pytest.mark.parametrize("relative_path", [False, True])
 def test_copy_to_local_data_path(
     ducklake: dl.Ducklake,

@@ -12,6 +12,16 @@ use crate::{ArrayColumnStats, DucklakeResult, db, io};
 
 /* ------------------------------------------- FILES ------------------------------------------- */
 
+// DuckDB expects native local paths in the catalog, without URL escaping.
+fn catalog_path(path: &io::DucklakePath) -> String {
+    match path {
+        io::DucklakePath::Absolute(url) if url.scheme() == "file" => {
+            url.to_file_path().unwrap().to_string_lossy().into_owned()
+        }
+        _ => path.to_string(),
+    }
+}
+
 pub(crate) async fn write_table_data(
     changes: &mut TransactionChanges,
     state: &mut CommitState<'_>,
@@ -24,6 +34,20 @@ pub(crate) async fn write_table_data(
     let files = &mut changes.files;
     let mut all_column_ids = HashSet::new();
     for data_file in data_files {
+        let mapping_id = if let Some(mapping) = &data_file.name_mapping {
+            let (id, is_new) = state.name_mapping_id(table_id, mapping).await?;
+            if is_new {
+                files.column_mappings.push(DucklakeColumnMapping {
+                    mapping_id: id,
+                    table_id,
+                    r#type: Some("map_by_name".to_string()),
+                });
+                collect_name_mapping(mapping, id, None, &mut 0, &mut files.name_mappings);
+            }
+            Some(id)
+        } else {
+            None
+        };
         let file_id = state.file_id();
         let row_id_start = {
             let start = state.table_stats(table_id).await?.next_row_id();
@@ -36,7 +60,7 @@ pub(crate) async fn write_table_data(
             begin_snapshot: state.snapshot_id(),
             end_snapshot: None,
             file_order: Some(file_id),
-            path: data_file.path.to_string(),
+            path: catalog_path(&data_file.path),
             path_is_relative: data_file.path.is_relative(),
             file_format: "parquet".to_string(),
             record_count: data_file.num_rows as i64,
@@ -48,7 +72,7 @@ pub(crate) async fn write_table_data(
                 .as_ref()
                 .map(|_| state.partition_id(*table_ref)),
             encryption_key: data_file.encryption_key.clone(),
-            mapping_id: None,
+            mapping_id,
             partial_max: None,
         };
         files.data_files.push(ducklake_data_file);
@@ -60,7 +84,7 @@ pub(crate) async fn write_table_data(
                 begin_snapshot: state.snapshot_id(),
                 end_snapshot: None,
                 data_file_id: file_id,
-                path: delete_file.path.to_string(),
+                path: catalog_path(&delete_file.path),
                 path_is_relative: delete_file.path.is_relative(),
                 format: "parquet".to_string(),
                 delete_count: Some(delete_file.num_deletes as i64),
@@ -122,6 +146,34 @@ pub(crate) async fn write_table_data(
         .extend(all_column_ids);
 
     Ok(())
+}
+
+fn collect_name_mapping(
+    mapping: &[crate::NameMapping],
+    mapping_id: i64,
+    parent_column: Option<i64>,
+    next_column_id: &mut i64,
+    rows: &mut Vec<DucklakeNameMapping>,
+) {
+    for entry in mapping {
+        let column_id = *next_column_id;
+        *next_column_id += 1;
+        rows.push(DucklakeNameMapping {
+            mapping_id,
+            column_id,
+            source_name: Some(entry.source_name.clone()),
+            target_field_id: Some(entry.target_field_id),
+            parent_column,
+            is_partition: Some(entry.is_hive_partition),
+        });
+        collect_name_mapping(
+            &entry.children,
+            mapping_id,
+            Some(column_id),
+            next_column_id,
+            rows,
+        );
+    }
 }
 
 /* ---------------------------------------- INLINE DATA ---------------------------------------- */
