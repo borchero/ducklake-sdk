@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib.util
-import inspect
 import json
 import re
 import sys
@@ -165,11 +164,4 @@ def _load_up(name: str, file: Path) -> Callable[[Transaction], None]:
     up = getattr(module, "up", None)
     if not callable(up):
         raise MigrationError(f"migration '{name}' does not define a function `up`")
-    # NOTE: Calling these would not run the migration, yet it would be recorded as applied.
-    if (
-        inspect.iscoroutinefunction(up)
-        or inspect.isgeneratorfunction(up)
-        or inspect.isasyncgenfunction(up)
-    ):
-        raise MigrationError(f"migration '{name}' must define `up` as a regular function")
     return up

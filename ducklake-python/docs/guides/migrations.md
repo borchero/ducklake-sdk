@@ -105,7 +105,8 @@ applied as well as migrations which were applied but whose file no longer exists
 ## Considerations
 
 - Only "up" migrations are supported. To undo a migration, write a new migration.
-- `up` must be a regular function, i.e., not a coroutine or generator function.
+- `up` must be a regular function. Calling an `async` or generator function does not run its body, but the migration is
+  still recorded as applied.
 - Migrations can only make changes that {class}`~ducklake.Transaction` supports. For example, rows cannot be updated
   or deleted.
 - Anything a migration does outside of the provided transaction, e.g., calling

@@ -64,11 +64,6 @@ def test_run_uses_one_batch_per_run(
         pytest.param("2026_01_02_000000_broken", "def up(tx)\n", id="syntax"),
         pytest.param("2026_01_02_000000_broken", "def down(tx): ...\n", id="missing-up"),
         pytest.param("2026_01_02_000000_broken", "raise RuntimeError()\n", id="import"),
-        pytest.param("2026_01_02_000000_broken", "async def up(tx): ...\n", id="async"),
-        pytest.param("2026_01_02_000000_broken", "def up(tx):\n    yield\n", id="generator"),
-        pytest.param(
-            "2026_01_02_000000_broken", "async def up(tx):\n    yield\n", id="async-generator"
-        ),
     ],
 )
 def test_run_invalid_migration_applies_nothing(
