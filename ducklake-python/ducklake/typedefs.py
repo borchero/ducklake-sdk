@@ -751,9 +751,8 @@ class ScanDataFile:
     """A data file with its associated delete files from a scan.
 
     When present, `name_mapping` maps physical names to table field IDs, overriding any field
-    IDs in the file. Otherwise, readers use the Parquet field IDs. Files with the same
-    `mapping_id` share their name mapping. Fields that the mapping reads from Hive partitions in
-    the file's path have constant values in `hive_partition_values`.
+    IDs in the file. Fields that the mapping reads from Hive partitions in the file's path have
+    constant values in `hive_partition_values`.
     """
 
     def __init__(

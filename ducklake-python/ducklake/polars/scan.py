@@ -19,12 +19,10 @@ from ducklake import typedefs
 from ducklake.table import Table
 from ducklake.view import View
 
-from ._name_mapping import NameMappedScan, prune_hive_partitions
+from ._name_mapping import NameMappedScan
 from ._values import value_series
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from polars.lazyframe.resolver import FilterExpr
 
     from ducklake.typedefs import Column, ScanDataFile, ScanResult, Schema
@@ -108,7 +106,6 @@ class DuckLakeScanResolver(LazyFrameResolver):
             schema,
             include_file_paths=self.include_file_paths,
             time_zone=self.time_zone,
-            filters=[filter.expr for filter in filters],
         )
         # NOTE: `version_key=""` disables caching on re-evaluation
         return result, ResolvedLazyFrameProps(version_key="")
@@ -121,14 +118,7 @@ def _scan_ducklake(
     *,
     include_file_paths: str | None,
     time_zone: str,
-    filters: Sequence[pl.Expr] = (),
 ) -> pl.LazyFrame:
-    output_schema = pl.Schema(
-        {
-            name: _convert_datetime_time_zone(dtype, time_zone)
-            for name, dtype in pl.Schema(schema).items()
-        }
-    )
     frames: list[pl.LazyFrame] = []
     # Unencrypted files that share a name mapping can be scanned together; encrypted files
     # have individual keys.
@@ -140,11 +130,8 @@ def _scan_ducklake(
         else:
             unencrypted_files[file.mapping_id].append(file)
     for files in unencrypted_files.values():
-        if files := prune_hive_partitions(files, schema, filters, output_schema):
-            lf = _scan_unencrypted_files(
-                table, files, schema, include_file_paths=include_file_paths
-            )
-            frames.append(lf)
+        lf = _scan_unencrypted_files(table, files, schema, include_file_paths=include_file_paths)
+        frames.append(lf)
 
     for inline_data in scan_result.inline_data:
         frames.append(_scan_inline_data(inline_data, include_file_paths=include_file_paths))
@@ -156,7 +143,10 @@ def _scan_ducklake(
         if include_file_paths is not None:
             result = result.with_columns(pl.lit(None, dtype=pl.String).alias(include_file_paths))
 
-    return result.with_columns(pl.col(name).cast(dtype) for name, dtype in output_schema.items())
+    return result.with_columns(
+        pl.col(name).cast(_convert_datetime_time_zone(dtype, time_zone))
+        for name, dtype in pl.Schema(schema).items()
+    )
 
 
 def _scan_encrypted_file(

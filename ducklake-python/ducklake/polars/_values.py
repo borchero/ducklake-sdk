@@ -18,5 +18,4 @@ def value_series(
 
 
 def polars_value(value: typedefs.Value | None) -> typedefs.Value | None:
-    # Polars represents UUIDs as binary.
     return value.bytes if isinstance(value, UUID) else value
