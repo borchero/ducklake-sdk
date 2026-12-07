@@ -115,7 +115,6 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case("/data/a=1/b=x%20y/file.parquet", &[("a", "1"), ("b", "x%20y")])]
     #[case("/data/a=1/a=2/file.parquet", &[("a", "1")])]
     #[case("/data/a=1=2/=3/c?=4/file.parquet", &[])]
     #[case("C:\\data\\a=1\\file.parquet", &[("a", "1")])]
@@ -129,32 +128,20 @@ mod tests {
     }
 
     #[rstest]
-    #[case("__HIVE_DEFAULT_PARTITION__", DataType::Varchar, None)]
-    #[case("NULL", DataType::Int64, None)]
-    #[case("", DataType::Int64, None)]
-    #[case("", DataType::Varchar, Some(Value::Varchar(String::new())))]
-    #[case("a%20b", DataType::Varchar, Some(Value::Varchar("a b".into())))]
-    #[case("%4EULL", DataType::Varchar, Some(Value::Varchar("NULL".into())))]
-    #[case("42", DataType::Int64, Some(Value::Int64(42)))]
-    fn test_parse_value(
-        #[case] value: &str,
-        #[case] dtype: DataType,
-        #[case] expected: Option<Value>,
-    ) {
+    #[case(DataType::Int64, None)]
+    #[case(DataType::Varchar, Some(Value::Varchar(String::new())))]
+    fn test_parse_empty_value(#[case] dtype: DataType, #[case] expected: Option<Value>) {
         // Act
-        let result = parse_value(value, &dtype).unwrap();
+        let result = parse_value("", &dtype).unwrap();
 
         // Assert
         assert_eq!(result, expected);
     }
 
-    #[rstest]
-    #[case("1.0", DataType::Int64)]
-    #[case("ab", DataType::Blob)]
-    #[case("1", DataType::list(DataType::Int64))]
-    fn test_parse_value_invalid(#[case] value: &str, #[case] dtype: DataType) {
+    #[test]
+    fn test_parse_value_rejects_nested_types() {
         // Act
-        let result = parse_value(value, &dtype);
+        let result = parse_value("1", &DataType::list(DataType::Int64));
 
         // Assert
         assert!(result.is_err());

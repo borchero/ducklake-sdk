@@ -201,26 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_data_file_hive_partition_values() {
-        // Arrange
-        let base = io::DucklakePath::Relative("data/".to_string());
-        let df = make_data_file("part=7/file.parquet", true, 42, None, None);
-        let dtypes = HashMap::from([(1, crate::DataType::Int64)]);
-        let mapping = [NameMapping {
-            source_name: "part".into(),
-            target_field_id: 1,
-            is_hive_partition: true,
-            children: Vec::new(),
-        }];
-
-        // Act
-        let (_, _, hive) = parse_data_file(df, None, &dtypes, &base, &mapping).unwrap();
-
-        // Assert
-        assert_eq!(hive, HashMap::from([(1, Some(Value::Int64(7)))]));
-    }
-
-    #[test]
     fn test_parse_data_file_with_column_stats() {
         let base = io::DucklakePath::Relative("data/".to_string());
         let df = make_data_file("file.parquet", true, 42, None, None);

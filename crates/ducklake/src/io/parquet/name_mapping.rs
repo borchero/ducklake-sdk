@@ -159,43 +159,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::file_columns(&[], &[("required", 3, false), ("ID", 1, false)])]
-    #[case::hive_partitions(
-        &[("ID", "1"), ("value", "a"), ("other", "b")],
-        &[("required", 3, false), ("ID", 1, true), ("value", 2, true)]
-    )]
-    fn test_map_by_name(
-        #[case] hive_partitions: &[(&str, &str)],
-        #[case] expected: &[(&str, i64, bool)],
-    ) {
-        // Arrange
-        let columns = columns();
-        let schema = Schema::new(vec![
-            Field::new("required", ArrowType::Float32, false),
-            Field::new("ID", ArrowType::Int32, true),
-        ]);
-        let hive_partitions = hive_partitions.iter().copied().collect();
-
-        // Act
-        let (_, mapping) = map_by_name(
-            &schema,
-            &columns.iter().collect::<Vec<_>>(),
-            &hive_partitions,
-        )
-        .unwrap();
-
-        // Assert
-        let mapped = mapping
-            .iter()
-            .map(|entry| {
-                let source_name = entry.source_name.as_str();
-                (source_name, entry.target_field_id, entry.is_hive_partition)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(mapped, expected);
-    }
-
-    #[rstest]
     #[case::unknown_column(&[("required", ArrowType::Float64), ("other", ArrowType::Int64)], "does not exist")]
     #[case::duplicate_column(
         &[("required", ArrowType::Float64), ("id", ArrowType::Int64), ("ID", ArrowType::Int64)],

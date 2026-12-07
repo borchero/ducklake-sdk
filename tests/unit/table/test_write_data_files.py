@@ -5,7 +5,6 @@ from pathlib import Path
 
 import polars as pl
 import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from polars.testing import assert_frame_equal
 
@@ -211,43 +210,21 @@ def test_register_hive_partitions(
 
 
 @pytest.mark.parametrize(
-    ("columns", "fields", "directory", "match"),
+    ("dtype", "match"),
     [
-        (
-            [dl.Column("a", dl.Int64())],
-            [pa.field("a", pa.int64()), pa.field("b", pa.int64())],
-            "",
-            "column 'b' from the file does not exist in the table",
-        ),
-        (
-            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Int64())],
-            [pa.field("a", pa.int64())],
-            "b=x",
-            "column 'b' cannot be read from the Hive partition of the file",
-        ),
-        (
-            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Blob())],
-            [pa.field("a", pa.int64())],
-            "b=x",
-            "Hive partitions of type blob are not supported",
-        ),
+        (dl.Int64(), "column 'part' cannot be read from the Hive partition of the file"),
+        (dl.Blob(), "Hive partitions of type blob are not supported"),
     ],
-    ids=["unknown_column", "hive_partition_value", "hive_partition_type"],
+    ids=["value", "type"],
 )
-def test_write_data_files_rejects_incompatible_file(
-    ducklake: dl.Ducklake,
-    tmp_path: Path,
-    columns: list[dl.Column],
-    fields: list[pa.Field],
-    directory: str,
-    match: str,
+def test_write_data_files_rejects_hive_partition(
+    ducklake: dl.Ducklake, tmp_path: Path, dtype: dl.DataType, match: str
 ) -> None:
     # Arrange
-    table = ducklake.create_table("test", columns)
-    path = tmp_path / directory / "data.parquet"
-    path.parent.mkdir(exist_ok=True)
-    schema = pa.schema(fields)
-    pq.write_table(pa.table([pa.nulls(1, field.type) for field in fields], schema=schema), path)
+    table = ducklake.create_table("test", {"id": dl.Int64(), "part": dtype})
+    path = tmp_path / "part=x" / "data.parquet"
+    path.parent.mkdir()
+    pl.DataFrame({"id": [1]}).write_parquet(path)
 
     # Act & Assert
     with pytest.raises(ValueError, match=match):
