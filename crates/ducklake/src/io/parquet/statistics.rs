@@ -18,12 +18,14 @@ use super::async_reader::ObjectStoreReader;
 use crate::{DucklakeError, DucklakeResult, FileColumnStats, io};
 
 /// Read Parquet footer statistics keyed by field ID. Unless all top-level fields have IDs, match
-/// names against `columns` and return the generated name mapping alongside the statistics.
+/// names against `columns` and return the generated name mapping alongside the statistics. The
+/// mapping reads columns that name one of the `hive_partitions` of the file's path from there.
 pub(crate) async fn read_file_statistics(
     path: io::Path,
     io_options: Option<Vec<(String, String)>>,
     encryption_key: Option<&str>,
     columns: &[&crate::Column],
+    hive_partitions: &HashMap<&str, &str>,
 ) -> DucklakeResult<(crate::DataFileStatistics, Option<Vec<crate::NameMapping>>)> {
     let mut options = ArrowReaderOptions::new();
     if let Some(key) = encryption_key {
@@ -55,7 +57,8 @@ pub(crate) async fn read_file_statistics(
     } else {
         // NOTE: Like DuckLake, this ignores any field IDs that the file has: readers resolve a
         //  name mapping by name only.
-        let (schema, mapping) = super::name_mapping::map_by_name(&arrow_schema, columns)?;
+        let (schema, mapping) =
+            super::name_mapping::map_by_name(&arrow_schema, columns, hive_partitions)?;
         arrow_schema = schema;
         Some(mapping)
     };
@@ -118,10 +121,38 @@ pub(crate) async fn read_file_statistics(
         column_stats.insert(field_id, stats);
     }
 
+    // Columns that are read from Hive partitions are constant, even if they exist in the file
+    let num_rows = metadata.file_metadata().num_rows() as usize;
+    for entry in name_mapping.iter().flatten() {
+        if !entry.is_hive_partition {
+            continue;
+        }
+        let column = columns
+            .iter()
+            .find(|column| column.field_id == Some(entry.target_field_id))
+            .unwrap();
+        let value =
+            io::hive::parse_value(hive_partitions[entry.source_name.as_str()], &column.dtype)
+                .map_err(|err| {
+                    DucklakeError::InvalidChanges(format!(
+                        "column '{}' cannot be read from the Hive partition of the file: {err}",
+                        column.name
+                    ))
+                })?;
+        let stats = FileColumnStats {
+            size_bytes: None,
+            null_count: Some(if value.is_none() { num_rows } else { 0 }),
+            min_value: value.clone(),
+            max_value: value,
+            contains_nan: None,
+        };
+        column_stats.insert(entry.target_field_id, stats);
+    }
+
     // Return the statistics
     Ok((
         crate::DataFileStatistics {
-            num_rows: metadata.file_metadata().num_rows() as usize,
+            num_rows,
             file_size_bytes: Some(file_meta.size as usize),
             footer_size_bytes: reader.footer_size(),
             column_stats,

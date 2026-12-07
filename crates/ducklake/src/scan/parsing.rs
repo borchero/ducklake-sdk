@@ -25,11 +25,7 @@ pub(super) fn parse_data_file(
         .map(|stats| {
             stats
                 .iter()
-                .map(|stat| {
-                    let hive_value = hive_partition_values.get(&stat.column_id);
-                    let stats = parse_column_stats(stat, column_dtypes, hive_value)?;
-                    Ok((stat.column_id, stats))
-                })
+                .map(|stat| Ok((stat.column_id, parse_column_stats(stat, column_dtypes)?)))
                 .filter_map(|result| match result {
                     Ok((id, Some(stats))) => Some(Ok((id, stats))),
                     Ok((_, None)) => None,
@@ -53,24 +49,24 @@ pub(super) fn parse_data_file(
 fn parse_column_stats(
     stats: &DucklakeFileColumnStats,
     column_dtypes: &HashMap<i64, crate::DataType>,
-    hive_value: Option<&Option<Value>>,
 ) -> DucklakeResult<Option<crate::FileColumnStats>> {
     // NOTE: The catalog might not supply a dtype because the column has been dropped.
     if let Some(dtype) = column_dtypes.get(&stats.column_id) {
-        let parse_bound = |bound: &Option<String>| -> DucklakeResult<Option<Value>> {
-            match (hive_value, bound) {
-                // DuckDB does not use the encoding of statistics for the bounds of Hive
-                // partitions, which are the partition's value.
-                (Some(value), _) => Ok(value.clone()),
-                (None, Some(bound)) => Value::parse(dtype, bound),
-                (None, None) => Ok(None),
-            }
-        };
         let output = crate::FileColumnStats {
             size_bytes: stats.column_size_bytes.map(|s| s as usize),
             null_count: stats.null_count.map(|c| c as usize),
-            min_value: parse_bound(&stats.min_value)?,
-            max_value: parse_bound(&stats.max_value)?,
+            min_value: stats
+                .min_value
+                .as_ref()
+                .map(|v| Value::parse(dtype, v))
+                .transpose()?
+                .flatten(),
+            max_value: stats
+                .max_value
+                .as_ref()
+                .map(|v| Value::parse(dtype, v))
+                .transpose()?
+                .flatten(),
             contains_nan: stats.contains_nan,
         };
         Ok(Some(output))
@@ -205,13 +201,11 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_data_file_hive_partition_bounds() {
+    fn test_parse_data_file_hive_partition_values() {
         // Arrange
         let base = io::DucklakePath::Relative("data/".to_string());
-        let df = make_data_file("part=abc/file.parquet", true, 42, None, None);
-        // NOTE: `abc` is not the encoding of a blob in statistics.
-        let stats = vec![make_column_stats(1, Some("abc"), Some("abc"), Some(0))];
-        let dtypes = HashMap::from([(1, crate::DataType::Blob)]);
+        let df = make_data_file("part=7/file.parquet", true, 42, None, None);
+        let dtypes = HashMap::from([(1, crate::DataType::Int64)]);
         let mapping = [NameMapping {
             source_name: "part".into(),
             target_field_id: 1,
@@ -220,14 +214,10 @@ mod tests {
         }];
 
         // Act
-        let (_, parsed, hive) =
-            parse_data_file(df, Some(&stats), &dtypes, &base, &mapping).unwrap();
+        let (_, _, hive) = parse_data_file(df, None, &dtypes, &base, &mapping).unwrap();
 
         // Assert
-        let value = Some(Value::Blob(b"abc".to_vec()));
-        assert_eq!(hive, HashMap::from([(1, value.clone())]));
-        assert_eq!(parsed.column_stats[&1].min_value, value);
-        assert_eq!(parsed.column_stats[&1].max_value, value);
+        assert_eq!(hive, HashMap::from([(1, Some(Value::Int64(7)))]));
     }
 
     #[test]

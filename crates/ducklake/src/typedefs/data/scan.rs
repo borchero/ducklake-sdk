@@ -31,7 +31,7 @@ pub struct ScanDataFile {
     /// Name-based mapping for this file. When absent, use the Parquet field IDs.
     pub name_mapping: Option<Arc<Vec<NameMapping>>>,
     /// Constant values of the fields that the name mapping reads from Hive partitions in the
-    /// file's path, by field ID. `None` denotes a null value.
+    /// file's path, by field ID.
     pub hive_partition_values: HashMap<i64, Option<Value>>,
 }
 

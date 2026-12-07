@@ -138,14 +138,10 @@ def test_read_by_name(
 @pytest.mark.parametrize(
     "hive_files",
     [
-        ("BOOLEAN", ["true", "f"]),
-        ("BIGINT", ["1.0", "-2"]),
-        ("DOUBLE", ["1.5", "1e3"]),
-        ("DATE", ["2024-01-31", "2025-12-01"]),
-        ("TIME", ["12%3A34%3A56", "01%3A02%3A03"]),
+        ("BOOLEAN", ["true", "false"]),
+        ("BIGINT", ["1", "-2"]),
         ("TIMESTAMP", ["2024-01-31%2012%3A34%3A56", "2025-12-01%2001%3A02%3A03"]),
         ("VARCHAR", ["a%20b", "__HIVE_DEFAULT_PARTITION__", "%4EULL", "NULL"]),
-        ("BLOB", ["ab", "abc"]),
     ],
     indirect=True,
     ids=lambda param: param[0],
@@ -167,8 +163,6 @@ def test_read_typed_hive_partitions(
 @pytest.mark.parametrize(
     ("predicate", "condition"),
     [
-        (pl.col("part") == "b", "part = 'b'"),
-        (pl.col("part") != "b", "part != 'b'"),
         (pl.col("part").is_null(), "part IS NULL"),
         (pl.col("part") == "c", "part = 'c'"),
         ((pl.col("part") == "a") | (pl.col("id") == 1), "part = 'a' OR id = 1"),

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow_array::RecordBatch;
@@ -412,11 +413,19 @@ impl<'a> Transaction<'a> {
                         if let Some(stats) = data_file.data_file.statistics.take() {
                             return Ok(stats);
                         }
+                        // NOTE: Scans parse the Hive partitions from the same location.
+                        let location = path.to_native_string();
+                        let hive_partitions = if data_file.data_file.hive_partitioning {
+                            io::hive::partitions(&location)
+                        } else {
+                            HashMap::new()
+                        };
                         let (stats, mapping) = io::parquet::read_file_statistics(
                             path.resolve()?,
                             Some(storage_options),
                             data_file.data_file.encryption_key.as_deref(),
                             columns,
+                            &hive_partitions,
                         )
                         .await?;
                         data_file.name_mapping = mapping.map(Arc::new);

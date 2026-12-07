@@ -581,7 +581,9 @@ class WriteDataFile:
     Without `statistics`, registration reads the Parquet footer and maps columns by name
     unless all top-level columns have field IDs; any other field IDs are ignored. A file that
     is mapped by name may only contain columns of the table, with compatible types, and may
-    only lack columns that are nullable or have an initial default.
+    only lack columns that are nullable or have an initial default. With `hive_partitioning`,
+    a column that names a Hive partition (`column=value`) in the path of such a file is read
+    from the path, even if the file contains the column.
     Files with supplied statistics must contain table field IDs.
 
     For encrypted files, supply the base64-encoded catalog encryption key.
@@ -594,11 +596,13 @@ class WriteDataFile:
         statistics: DataFileStatistics | None = None,
         partition_values: Mapping[str, Value] | None = None,
         encryption_key: str | None = None,
+        hive_partitioning: bool = True,
     ) -> None:
         self.path = path
         self.statistics = statistics
         self.partition_values = dict(partition_values) if partition_values else {}
         self.encryption_key = encryption_key
+        self.hive_partitioning = hive_partitioning
 
     def __repr__(self) -> str:
         return (

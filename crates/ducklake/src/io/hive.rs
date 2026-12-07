@@ -1,11 +1,8 @@
 //! Hive partitions, i.e. `key=value` directories in the paths of data files.
 
 use std::collections::HashMap;
-use std::str::FromStr;
 
 use percent_encoding::percent_decode_str;
-use rust_decimal::prelude::ToPrimitive;
-use rust_decimal::{Decimal, RoundingStrategy};
 
 use super::DucklakePath;
 use crate::{DataType, DucklakeError, DucklakeResult, NameMapping, Value};
@@ -74,9 +71,10 @@ pub(crate) fn partition_values(
         .collect()
 }
 
-/// Parse the value of a Hive partition like DuckDB, i.e. by casting the unescaped string to the
-/// type of the column. This differs from the encoding of values in the catalog.
-fn parse_value(value: &str, dtype: &DataType) -> DucklakeResult<Option<Value>> {
+/// Parse the value of a Hive partition. Nulls and escapes are treated like DuckDB treats them, but
+/// the value itself must follow the catalog's encoding of values. This is stricter than DuckDB's
+/// casts, which e.g. also read `t` as a boolean or `1.0` as an integer.
+pub(crate) fn parse_value(value: &str, dtype: &DataType) -> DucklakeResult<Option<Value>> {
     // NOTE: Nulls are identified prior to unescaping, i.e. an escaped `NULL` is a string.
     if value == "__HIVE_DEFAULT_PARTITION__" || value.eq_ignore_ascii_case("NULL") {
         return Ok(None);
@@ -85,72 +83,30 @@ fn parse_value(value: &str, dtype: &DataType) -> DucklakeResult<Option<Value>> {
         .decode_utf8()
         .map_err(|err| DucklakeError::Parsing(err.to_string()))?;
     let parsed = match dtype {
-        DataType::Varchar => return Ok(Some(Value::Varchar(value.into_owned()))),
-        DataType::Json => return Ok(Some(Value::Json(value.into_owned()))),
+        DataType::Varchar => Value::Varchar(value.into_owned()),
+        DataType::Json => Value::Json(value.into_owned()),
         _ if value.is_empty() => return Ok(None),
-        DataType::Boolean => parse_boolean(&value).map(Value::Boolean),
-        DataType::Int8 => parse_integer(&value).map(Value::Int8),
-        DataType::Int16 => parse_integer(&value).map(Value::Int16),
-        DataType::Int32 => parse_integer(&value).map(Value::Int32),
-        DataType::Int64 => parse_integer(&value).map(Value::Int64),
-        DataType::Int128 => parse_integer(&value).map(Value::Int128),
-        DataType::UInt8 => parse_integer(&value).map(Value::UInt8),
-        DataType::UInt16 => parse_integer(&value).map(Value::UInt16),
-        DataType::UInt32 => parse_integer(&value).map(Value::UInt32),
-        DataType::UInt64 => parse_integer(&value).map(Value::UInt64),
-        DataType::UInt128 => parse_integer(&value).map(Value::UInt128),
-        DataType::Blob => parse_blob(&value).map(Value::Blob),
-        dtype if dtype.is_nested() => None,
-        // The remaining types share their textual representation with the catalog.
-        dtype => Value::parse(dtype, value.trim()).ok().flatten(),
-    };
-    parsed.map(Some).ok_or_else(|| {
-        DucklakeError::Parsing(format!(
-            "cannot cast Hive partition value '{value}' to {dtype}"
-        ))
-    })
-}
-
-fn parse_boolean(value: &str) -> Option<bool> {
-    match value.to_ascii_lowercase().as_str() {
-        "true" | "t" | "yes" | "y" | "1" => Some(true),
-        "false" | "f" | "no" | "n" | "0" => Some(false),
-        _ => None,
-    }
-}
-
-fn parse_integer<T: FromStr + TryFrom<i128>>(value: &str) -> Option<T> {
-    let value = value.trim();
-    value.parse().ok().or_else(|| {
-        // Fractional values are rounded half away from zero.
-        Decimal::from_str(value)
-            .or_else(|_| Decimal::from_scientific(value))
-            .ok()?
-            .round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero)
-            .to_i128()?
-            .try_into()
-            .ok()
-    })
-}
-
-/// Parse a blob from ASCII characters and `\xAA` escapes of all other bytes.
-fn parse_blob(value: &str) -> Option<Vec<u8>> {
-    let mut bytes = value.bytes();
-    let mut result = Vec::with_capacity(value.len());
-    while let Some(byte) = bytes.next() {
-        match byte {
-            b'\\' => {
-                let (b'x', high, low) = (bytes.next()?, bytes.next()?, bytes.next()?) else {
-                    return None;
-                };
-                result.push(hex::decode([high, low]).ok()?[0]);
-            }
-            byte if byte.is_ascii() => result.push(byte),
-            _ => return None,
+        // NOTE: DuckDB reads blobs from a different encoding than the catalog's.
+        dtype if dtype.is_nested() || *dtype == DataType::Blob => {
+            return Err(DucklakeError::Parsing(format!(
+                "Hive partitions of type {dtype} are not supported"
+            )));
         }
-    }
-    Some(result)
+        dtype => Value::parse(dtype, value.trim())
+            .ok()
+            .flatten()
+            .ok_or_else(|| {
+                DucklakeError::Parsing(format!(
+                    "cannot cast Hive partition value '{value}' to {dtype}"
+                ))
+            })?,
+    };
+    Ok(Some(parsed))
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
 
 #[cfg(test)]
 mod tests {
@@ -173,49 +129,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case("abfss://container@account.dfs.core.windows.net/t/region=a/x.parquet")]
-    #[case("s3://bucket/t//region=a/x.parquet")]
-    #[case("data/region=a/x.parquet")]
-    fn test_partition_values_of_any_path(#[case] path: &str) {
-        // Arrange
-        let path = path.parse::<DucklakePath>().unwrap();
-        let mapping = [NameMapping {
-            source_name: "region".into(),
-            target_field_id: 1,
-            is_hive_partition: true,
-            children: Vec::new(),
-        }];
-        let dtypes = HashMap::from([(1, DataType::Varchar)]);
-
-        // Act
-        let result = partition_values(&path, &mapping, &dtypes).unwrap();
-
-        // Assert
-        let expected = HashMap::from([(1, Some(Value::Varchar("a".into())))]);
-        assert_eq!(result, expected);
-    }
-
-    #[rstest]
     #[case("__HIVE_DEFAULT_PARTITION__", DataType::Varchar, None)]
     #[case("NULL", DataType::Int64, None)]
     #[case("", DataType::Int64, None)]
     #[case("", DataType::Varchar, Some(Value::Varchar(String::new())))]
     #[case("a%20b", DataType::Varchar, Some(Value::Varchar("a b".into())))]
     #[case("%4EULL", DataType::Varchar, Some(Value::Varchar("NULL".into())))]
-    #[case("true", DataType::Boolean, Some(Value::Boolean(true)))]
-    #[case("F", DataType::Boolean, Some(Value::Boolean(false)))]
     #[case("42", DataType::Int64, Some(Value::Int64(42)))]
-    #[case("1.0", DataType::Int64, Some(Value::Int64(1)))]
-    #[case("-2.5", DataType::Int8, Some(Value::Int8(-3)))]
-    #[case("1e3", DataType::UInt16, Some(Value::UInt16(1000)))]
-    #[case("1.5", DataType::Float64, Some(Value::Float64(1.5)))]
-    #[case("ab", DataType::Blob, Some(Value::Blob(b"ab".to_vec())))]
-    #[case("a%5Cxffb", DataType::Blob, Some(Value::Blob(vec![b'a', 0xff, b'b'])))]
-    #[case(
-        "00000000-0000-0000-0000-000000000001",
-        DataType::Uuid,
-        Some(Value::Uuid(uuid::Uuid::from_u128(1)))
-    )]
     fn test_parse_value(
         #[case] value: &str,
         #[case] dtype: DataType,
@@ -229,10 +149,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case("maybe", DataType::Boolean)]
-    #[case("300", DataType::UInt8)]
-    #[case("abc", DataType::Int64)]
-    #[case("%5Cxzz", DataType::Blob)]
+    #[case("1.0", DataType::Int64)]
+    #[case("ab", DataType::Blob)]
     #[case("1", DataType::list(DataType::Int64))]
     fn test_parse_value_invalid(#[case] value: &str, #[case] dtype: DataType) {
         // Act

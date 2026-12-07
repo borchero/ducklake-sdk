@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use itertools::Itertools;
 use sea_query::{Expr, ExprTrait, JoinType, Query};
-use tokio::sync::Mutex;
 
 use crate::spec::*;
 use crate::{DucklakeError, DucklakeResult, NameMapping, db};
@@ -28,7 +27,7 @@ impl NameMappingKey {
 #[derive(Clone)]
 pub(crate) struct NameMappingCache {
     pool: db::Pool,
-    state: Arc<Mutex<CacheState>>,
+    state: Arc<RwLock<CacheState>>,
 }
 
 #[derive(Default)]
@@ -43,7 +42,7 @@ impl NameMappingCache {
     pub(super) fn new(pool: db::Pool) -> Self {
         Self {
             pool,
-            state: Arc::new(Mutex::new(CacheState::default())),
+            state: Arc::new(RwLock::new(CacheState::default())),
         }
     }
 
@@ -52,25 +51,24 @@ impl NameMappingCache {
         ids: impl IntoIterator<Item = i64>,
         next_file_id: i64,
     ) -> DucklakeResult<HashMap<i64, Arc<Vec<NameMapping>>>> {
-        let mut ids = ids.into_iter().peekable();
-        if ids.peek().is_none() {
-            // Scans of tables without name mappings need not wait for the lock.
-            return Ok(HashMap::new());
+        let ids = ids.into_iter().collect_vec();
+        let is_cached = {
+            let state = self.state.read().unwrap();
+            ids.iter().all(|id| state.by_id.contains_key(id))
+        };
+        if !is_cached {
+            self.load(next_file_id).await?;
         }
-        let mut state = self.state.lock().await;
-        let mut result = HashMap::new();
-        for id in ids {
-            if !state.by_id.contains_key(&id) {
-                state.load(&self.pool, next_file_id).await?;
-            }
-            let mapping = state
-                .by_id
-                .get(&id)
-                .ok_or(DucklakeError::EntityNotFound { id })?
-                .clone();
-            result.insert(id, mapping);
-        }
-        Ok(result)
+        let state = self.state.read().unwrap();
+        ids.into_iter()
+            .map(|id| {
+                let mapping = state
+                    .by_id
+                    .get(&id)
+                    .ok_or(DucklakeError::EntityNotFound { id })?;
+                Ok((id, mapping.clone()))
+            })
+            .collect()
     }
 
     pub(crate) async fn find(
@@ -78,48 +76,35 @@ impl NameMappingCache {
         key: &NameMappingKey,
         next_file_id: i64,
     ) -> DucklakeResult<Option<i64>> {
-        let mut state = self.state.lock().await;
-        if !state.by_mapping.contains_key(key) {
-            state.load(&self.pool, next_file_id).await?;
+        let is_cached = self.state.read().unwrap().by_mapping.contains_key(key);
+        if !is_cached {
+            self.load(next_file_id).await?;
         }
-        Ok(state.by_mapping.get(key).copied())
+        Ok(self.state.read().unwrap().by_mapping.get(key).copied())
     }
 
-    pub(crate) async fn insert_committed(
+    pub(crate) fn insert_committed(
         &self,
         previous_next_file_id: i64,
         next_file_id: i64,
         mappings: HashMap<NameMappingKey, i64>,
     ) {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.write().unwrap();
         for (key, id) in mappings {
-            state.by_id.insert(id, key.mapping.clone());
-            state.by_mapping.insert(key, id);
+            state.insert(id, key);
         }
         // Our commit contains no unknown mappings, but earlier external commits might.
         if state.loaded_until >= previous_next_file_id {
             state.loaded_until = std::cmp::max(state.loaded_until, next_file_id);
         }
     }
-}
 
-/// A `ducklake_column_mapping` row joined with one of its `ducklake_name_mapping` rows, if any:
-/// the mapping's ID, table ID and type, followed by the name's column ID, source name, target
-/// field ID, parent column and Hive partition flag.
-type MappingRow = (
-    i64,
-    i64,
-    Option<String>,
-    Option<i64>,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    Option<bool>,
-);
-
-impl CacheState {
-    async fn load(&mut self, pool: &db::Pool, next_file_id: i64) -> DucklakeResult<()> {
-        if next_file_id <= self.loaded_until {
+    /// Load all mappings below `next_file_id` that have not been loaded yet.
+    async fn load(&self, next_file_id: i64) -> DucklakeResult<()> {
+        // NOTE: The lock is not held while querying, i.e. concurrent loads may query the same
+        //  mappings.
+        let loaded_until = self.state.read().unwrap().loaded_until;
+        if next_file_id <= loaded_until {
             return Ok(());
         }
         use ducklake_column_mapping as mappings;
@@ -155,10 +140,10 @@ impl CacheState {
             )
             .and_where(
                 Expr::col((mappings::Table, mappings::Column::MappingId))
-                    .between(self.loaded_until, next_file_id - 1),
+                    .between(loaded_until, next_file_id - 1),
             )
             .to_owned();
-        let rows: Vec<MappingRow> = pool.fetch_all(&query).await?;
+        let rows: Vec<MappingRow> = self.pool.fetch_all(&query).await?;
 
         let mut loaded: HashMap<_, (_, _, Vec<_>)> = HashMap::new();
         for (
@@ -186,21 +171,48 @@ impl CacheState {
                 });
             }
         }
-        for (mapping_id, (table_id, r#type, names)) in loaded {
-            if r#type.as_deref() != Some(MAP_BY_NAME) {
-                return Err(DucklakeError::Parsing(format!(
-                    "unsupported column mapping type {type:?}"
-                )));
-            }
-            let names = parse(names).map_err(DucklakeError::Parsing)?;
-            let key = NameMappingKey::new(table_id, names);
-            self.by_id.insert(mapping_id, key.mapping.clone());
-            self.by_mapping.insert(key, mapping_id);
+        let loaded = loaded
+            .into_iter()
+            .map(|(mapping_id, (table_id, r#type, names))| {
+                if r#type.as_deref() != Some(MAP_BY_NAME) {
+                    return Err(DucklakeError::Parsing(format!(
+                        "unsupported column mapping type {type:?}"
+                    )));
+                }
+                let names = parse(names).map_err(DucklakeError::Parsing)?;
+                Ok((mapping_id, NameMappingKey::new(table_id, names)))
+            })
+            .collect::<DucklakeResult<Vec<_>>>()?;
+
+        let mut state = self.state.write().unwrap();
+        for (mapping_id, key) in loaded {
+            state.insert(mapping_id, key);
         }
-        self.loaded_until = next_file_id;
+        state.loaded_until = std::cmp::max(state.loaded_until, next_file_id);
         Ok(())
     }
 }
+
+impl CacheState {
+    fn insert(&mut self, mapping_id: i64, key: NameMappingKey) {
+        self.by_id.insert(mapping_id, key.mapping.clone());
+        self.by_mapping.insert(key, mapping_id);
+    }
+}
+
+/// A `ducklake_column_mapping` row joined with one of its `ducklake_name_mapping` rows, if any:
+/// the mapping's ID, table ID and type, followed by the name's column ID, source name, target
+/// field ID, parent column and Hive partition flag.
+type MappingRow = (
+    i64,
+    i64,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<bool>,
+);
 
 // DuckLake compares sibling mappings by name, independent of their physical column order.
 fn sort(mapping: &mut [NameMapping]) {
@@ -237,6 +249,10 @@ fn parse_children(
         })
         .collect()
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
@@ -289,9 +305,7 @@ mod tests {
         );
 
         // Act
-        cache
-            .insert_committed(2, 3, HashMap::from([(committed.clone(), 2)]))
-            .await;
+        cache.insert_committed(2, 3, HashMap::from([(committed.clone(), 2)]));
         pool.close().await;
         let mappings = cache.get(vec![0, 1, 2], 4).await.unwrap();
         let existing = cache

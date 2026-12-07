@@ -274,6 +274,7 @@ impl Ducklake {
                         encryption_key: data_file.encryption_key,
                         statistics: Some(data_file.statistics),
                         partition_values: None,
+                        hive_partitioning: false,
                     },
                     partition_values: metadata,
                     name_mapping,

@@ -148,14 +148,12 @@ impl<'a> CommitState<'a> {
         Ok((id, true))
     }
 
-    pub(crate) async fn cache_name_mappings(self) {
-        self.mapping_cache
-            .insert_committed(
-                self.original_next_file_id,
-                self.next_file_id,
-                self.name_mappings,
-            )
-            .await;
+    pub(crate) fn cache_name_mappings(self) {
+        self.mapping_cache.insert_committed(
+            self.original_next_file_id,
+            self.next_file_id,
+            self.name_mappings,
+        );
     }
 
     pub(crate) fn column_stats_changed(&self, table_id: i64, column_id: i64) -> bool {
@@ -225,6 +223,10 @@ impl<'a> From<&CommitState<'a>> for DucklakeSnapshot {
         }
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {

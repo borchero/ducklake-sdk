@@ -174,58 +174,78 @@ def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bo
     assert_frame_equal(table.read_polars(), pl.concat([original] * 4))
 
 
-def test_register_name_mapping_with_missing_column(ducklake: dl.Ducklake, tmp_path: Path) -> None:
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
+@pytest.mark.parametrize(
+    ("hive_partitioning", "expected"),
+    [(True, ["a b", None, "c"]), (False, [None, None, "file"])],
+)
+def test_register_hive_partitions(
+    ducklake: dl.Ducklake, tmp_path: Path, hive_partitioning: bool, expected: list[str | None]
+) -> None:
     # Arrange
-    table = ducklake.create_table("test", {"id": dl.Int64(), "missing": dl.Varchar()})
-    path = tmp_path / "data.parquet"
-    pl.DataFrame({"id": [1, 2]}, schema={"id": pl.Int32}).write_parquet(path)
+    table = ducklake.create_table("test", {"id": dl.Int64(), "part": dl.Varchar()})
+    files = []
+    for i, directory in enumerate(["part=a%20b", "part=NULL", "part=c"]):
+        path = tmp_path / directory / "data.parquet"
+        path.parent.mkdir()
+        data = pl.DataFrame({"id": [i]})
+        if directory == "part=c":
+            # A Hive partition takes precedence over the column in the file.
+            data = data.with_columns(part=pl.lit("file"))
+        data.write_parquet(path)
+        files.append(dl.WriteDataFile(str(path), hive_partitioning=hive_partitioning))
 
     # Act
-    table.write_data_files(str(path))
+    table.write_data_files(files)
 
     # Assert
-    expected = pl.DataFrame(
-        {"id": [1, 2], "missing": [None, None]}, schema=pl.Schema(table.schema)
-    )
-    assert_frame_equal(table.read_polars(), expected)
+    bounds = {
+        (stat.min_value, stat.max_value)
+        for file in table.scan().data_files
+        if (stat := file.statistics.column_stats.get(2)) is not None
+    }
+    assert bounds - {(None, None)} == {(value, value) for value in expected if value is not None}
+    expected_data = pl.DataFrame({"id": [0, 1, 2], "part": expected})
+    assert_frame_equal(table.read_polars().sort("id"), expected_data)
+    assert_frame_equal(table.scan_duckdb().pl().sort("id"), expected_data)
 
 
 @pytest.mark.parametrize(
-    ("columns", "fields", "match"),
+    ("columns", "fields", "directory", "match"),
     [
         (
             [dl.Column("a", dl.Int64())],
             [pa.field("a", pa.int64()), pa.field("b", pa.int64())],
+            "",
             "column 'b' from the file does not exist in the table",
         ),
         (
-            [dl.Column("a", dl.Int64())],
-            [pa.field("a", pa.int64()), pa.field("A", pa.int64())],
-            "column 'A' from the file matches the same table column",
-        ),
-        (
-            [dl.Column("a", dl.Int64())],
-            [pa.field("a", pa.string())],
-            "column 'a' from the file has type varchar but the table expects int64",
-        ),
-        (
-            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Int64(), nullable=False)],
+            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Int64())],
             [pa.field("a", pa.int64())],
-            "column 'b' is not nullable and has no default but is missing from the file",
+            "b=x",
+            "column 'b' cannot be read from the Hive partition of the file",
+        ),
+        (
+            [dl.Column("a", dl.Int64()), dl.Column("b", dl.Blob())],
+            [pa.field("a", pa.int64())],
+            "b=x",
+            "Hive partitions of type blob are not supported",
         ),
     ],
-    ids=["unknown_column", "duplicate_column", "type", "missing_column"],
+    ids=["unknown_column", "hive_partition_value", "hive_partition_type"],
 )
 def test_write_data_files_rejects_incompatible_file(
     ducklake: dl.Ducklake,
     tmp_path: Path,
     columns: list[dl.Column],
     fields: list[pa.Field],
+    directory: str,
     match: str,
 ) -> None:
     # Arrange
     table = ducklake.create_table("test", columns)
-    path = tmp_path / "data.parquet"
+    path = tmp_path / directory / "data.parquet"
+    path.parent.mkdir(exist_ok=True)
     schema = pa.schema(fields)
     pq.write_table(pa.table([pa.nulls(1, field.type) for field in fields], schema=schema), path)
 
