@@ -35,7 +35,7 @@ mod v1_0;
 
 async fn upgrade(conn: &mut db::Connection, version: SpecVersion) -> DucklakeResult<()> {
     // NOTE: Statements of the upgrade must target the schema of the version that the catalog is
-    //  being upgraded to rather than the version that the connection was bound to.
+    //  being upgraded to.
     let mut tx = conn.begin(version).await?;
     match version {
         SpecVersion::V0_1 => unreachable!("v0.1 is the initial version"),

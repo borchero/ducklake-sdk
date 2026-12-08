@@ -32,6 +32,8 @@ pub struct Transaction<'a> {
     snapshot_cache: Borrowed<'a, SnapshotCache>,
     /// The pool to connect to the database.
     pool: Borrowed<'a, db::Pool>,
+    /// The version of the DuckLake specification that the catalog database implements.
+    spec_version: SpecVersion,
     /// The storage options to use for connecting to cloud storage.
     storage_options: Borrowed<'a, Vec<(String, String)>>,
 
@@ -75,9 +77,11 @@ pub enum IfExistsStrategy {
 /* -------------------------------------------- NEW -------------------------------------------- */
 
 impl<'a> Transaction<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn new(
         snapshot_cache: &'a SnapshotCache,
         pool: &'a db::Pool,
+        spec_version: SpecVersion,
         storage_options: &'a Vec<(String, String)>,
         metadata: Arc<Metadata>,
         author_info: AuthorInfo,
@@ -88,6 +92,7 @@ impl<'a> Transaction<'a> {
         let tx = Transaction {
             snapshot_cache: Borrowed::new(snapshot_cache),
             pool: Borrowed::new(pool),
+            spec_version,
             storage_options: Borrowed::new(storage_options),
             metadata,
             changes: Vec::new(),
@@ -200,6 +205,7 @@ impl<'a> Transaction<'a> {
         Transaction {
             snapshot_cache: self.snapshot_cache.into_owned(),
             pool: self.pool.into_owned(),
+            spec_version: self.spec_version,
             storage_options: self.storage_options.into_owned(),
             metadata: self.metadata,
             changes: self.changes,
@@ -226,7 +232,7 @@ impl<'a> Transaction<'a> {
         // do is to record the migration, if any.
         if change_set.is_empty() {
             if let Some(migration) = &self.migration {
-                let mut tx = self.pool.begin().await?;
+                let mut tx = self.pool.begin(self.spec_version).await?;
                 migration.insert(&mut tx, chrono::Utc::now()).await?;
                 tx.commit().await?;
             }
@@ -257,6 +263,7 @@ impl<'a> Transaction<'a> {
             // Apply the changes from the transaction
             let apply_result = Self::apply_changes(
                 &self.pool,
+                self.spec_version,
                 &mut state,
                 &change_set,
                 &self.author_info,
@@ -319,6 +326,7 @@ impl<'a> Transaction<'a> {
 
     async fn apply_changes(
         pool: &db::Pool,
+        spec_version: SpecVersion,
         state: &mut CommitState<'_>,
         change_set: &ChangeSet,
         author_info: &AuthorInfo,
@@ -333,7 +341,7 @@ impl<'a> Transaction<'a> {
         let applied_changes = change_set.applied_change_set(state);
 
         // Only at this point, we start the database transaction and persist changes
-        let mut tx = pool.begin().await?;
+        let mut tx = pool.begin(spec_version).await?;
         changes.persist(&mut tx, state).await?;
         let snapshot_info =
             Self::finalize_commit(&mut tx, state, &applied_changes, author_info).await?;

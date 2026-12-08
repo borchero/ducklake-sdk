@@ -1,7 +1,7 @@
 use sea_query::Table;
 
 use super::entities::*;
-use super::metadata;
+use super::{SpecVersion, metadata};
 use crate::db::sea_query_ext::{CreatableEntity, CreateTable};
 use crate::{DucklakeResult, db, io};
 
@@ -20,10 +20,14 @@ pub(crate) struct Config {
     pub encrypted: bool,
 }
 
-/// Initialize a new catalog database with the schema of the DuckLake specification version that
-/// the pool is bound to.
-pub(crate) async fn init_catalog(pool: &db::Pool, config: Config) -> DucklakeResult<()> {
-    let mut tx = pool.begin().await?;
+/// Initialize a new catalog database with the schema of the provided version of the DuckLake
+/// specification.
+pub(crate) async fn init_catalog(
+    pool: &db::Pool,
+    spec_version: SpecVersion,
+    config: Config,
+) -> DucklakeResult<()> {
+    let mut tx = pool.begin(spec_version).await?;
 
     // Create all tables
     create_table!(tx, DucklakeColumn);

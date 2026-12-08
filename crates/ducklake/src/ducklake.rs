@@ -30,6 +30,8 @@ struct DucklakeConnectionInner {
     /// Database connection pool which is used to execute queries against the catalog database.
     /// This pool is constant for the lifetime of the Ducklake connection.
     pool: db::Pool,
+    /// The version of the DuckLake specification that the catalog database implements.
+    spec_version: SpecVersion,
     /// Metadata queried from the catalog database upon initialization. The metadata is never
     /// re-read from the database after initialization but is updated in-memory if changes are
     /// made via this connection.
@@ -97,12 +99,14 @@ impl Ducklake {
             data_path: options.data_path,
             encrypted: options.encrypted,
         };
-        spec::init_catalog(&pool, config).await?;
+        let spec_version = spec::SpecVersion::LATEST;
+        spec::init_catalog(&pool, spec_version, config).await?;
 
         // Create the ducklake instance
         let mut conn = pool.acquire().await?;
         Self::new(
             pool,
+            spec_version,
             &mut conn,
             None,
             false,
@@ -123,7 +127,7 @@ impl Ducklake {
     /// Returns an error if the catalog database is not initialized yet. In this case, use
     /// [`Ducklake::create`] instead.
     pub async fn connect(options: ConnectOptions) -> DucklakeResult<Self> {
-        let (pool, mut conn) =
+        let (pool, spec_version, mut conn) =
             Self::init_catalog(&options.url, options.upgrade, &options.database_options).await?;
         let snapshot = match options.connection_type {
             ConnectionType::Latest => None,
@@ -136,6 +140,7 @@ impl Ducklake {
         };
         Self::new(
             pool,
+            spec_version,
             &mut conn,
             snapshot,
             options.readonly,
@@ -163,7 +168,7 @@ impl Ducklake {
         url: &str,
         upgrade: bool,
         database_options: &DatabaseOptions,
-    ) -> DucklakeResult<(db::Pool, db::Connection)> {
+    ) -> DucklakeResult<(db::Pool, spec::SpecVersion, db::Connection)> {
         // Initialize the database pool and query the current catalog version to run upgrades
         let pool = db::Pool::new(url, database_options).await?;
         let mut conn = pool.acquire().await?;
@@ -179,13 +184,12 @@ impl Ducklake {
         };
         let target_version = resolve_target_version(version, upgrade)?;
         spec::upgrade_catalog(&mut conn, version, target_version).await?;
-
-        // Bind the pool to the version that the catalog implements from now on
-        Ok((pool.with_spec_version(target_version), conn))
+        Ok((pool, target_version, conn))
     }
 
     async fn new(
         pool: db::Pool,
+        spec_version: spec::SpecVersion,
         conn: &mut db::Connection,
         travel_snapshot: Option<SnapshotInfo>,
         readonly: bool,
@@ -196,7 +200,7 @@ impl Ducklake {
 
         // Initialize the caches
         let snapshot_cache = SnapshotCache::new(pool.clone(), conn, travel_snapshot).await?;
-        let metadata_cache = MetadataCache::new(pool.clone(), conn).await?;
+        let metadata_cache = MetadataCache::new(pool.clone(), spec_version, conn).await?;
 
         // Determine the access mode
         let mode = if has_travel_snapshot {
@@ -208,6 +212,7 @@ impl Ducklake {
         };
         let connection = DucklakeConnectionInner {
             pool,
+            spec_version,
             metadata_cache: Arc::new(metadata_cache),
             snapshot_cache: Arc::new(snapshot_cache),
             storage_options,
@@ -268,6 +273,7 @@ impl Ducklake {
     fn with_mode(&self, mode: ConnectionMode) -> Self {
         let connection = DucklakeConnectionInner {
             pool: self.conn.0.pool.clone(),
+            spec_version: self.conn.0.spec_version,
             metadata_cache: self.conn.0.metadata_cache.clone(),
             snapshot_cache: self.conn.0.snapshot_cache.clone(),
             storage_options: self.conn.0.storage_options.clone(),
@@ -506,6 +512,11 @@ impl DucklakeConnection {
         &self.0.pool
     }
 
+    /// The version of the DuckLake specification that the catalog database implements.
+    pub(crate) fn spec_version(&self) -> SpecVersion {
+        self.0.spec_version
+    }
+
     pub(crate) fn snapshot_cache(&self) -> &SnapshotCache {
         &self.0.snapshot_cache
     }
@@ -583,6 +594,7 @@ impl DucklakeConnection {
         let tx = Transaction::new(
             &self.0.snapshot_cache,
             &self.0.pool,
+            self.0.spec_version,
             &self.0.storage_options,
             metadata,
             author_info.unwrap_or_default(),

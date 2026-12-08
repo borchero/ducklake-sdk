@@ -57,14 +57,9 @@ mod batch;
 /* -------------------------------------------- POOL ------------------------------------------- */
 
 /// Connection pool to a dynamic database backend (Postgres, MySQL, SQLite).
-///
-/// The pool is bound to the version of the DuckLake specification that the catalog database
-/// implements. Entities that are inserted via connections from this pool only write columns that
-/// exist in this version.
 #[derive(Clone)]
 pub(crate) struct Pool {
     inner: AnyPool,
-    spec_version: SpecVersion,
 }
 
 #[derive(Clone)]
@@ -116,16 +111,7 @@ impl Pool {
         }
     }
 
-    /// Bind the pool to the provided version of the DuckLake specification.
-    pub(crate) fn with_spec_version(mut self, spec_version: SpecVersion) -> Self {
-        self.spec_version = spec_version;
-        self
-    }
-
     /// Create a new pool for the database at the provided URL.
-    ///
-    /// Until the pool is bound to a different version via [`Pool::with_spec_version`], it assumes
-    /// that the catalog database implements the latest version of the DuckLake specification.
     pub(crate) async fn new(url: &str, options: &DatabaseOptions) -> DucklakeResult<Self> {
         let pool = if url.starts_with("postgresql://") || url.starts_with("postgres://") {
             #[cfg(feature = "postgres")]
@@ -163,10 +149,7 @@ impl Pool {
         } else {
             return Err(DucklakeError::UnsupportedDatabase(url.to_string()));
         };
-        Ok(Pool {
-            inner: pool,
-            spec_version: SpecVersion::LATEST,
-        })
+        Ok(Pool { inner: pool })
     }
 
     pub(crate) async fn close(&self) {
@@ -310,7 +293,11 @@ impl Pool {
         }
     }
 
-    pub(crate) async fn begin(&self) -> DucklakeResult<Transaction<'static>> {
+    /// Begin a transaction bound to the provided version of the DuckLake specification.
+    pub(crate) async fn begin(
+        &self,
+        spec_version: SpecVersion,
+    ) -> DucklakeResult<Transaction<'static>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
         let tx = match &self.inner {
@@ -323,7 +310,7 @@ impl Pool {
         };
         Ok(Transaction {
             inner: tx,
-            spec_version: self.spec_version,
+            spec_version,
         })
     }
 }

@@ -8,14 +8,20 @@ use crate::{DucklakeError, DucklakeResult, Interval, db, io, spec};
 
 pub(crate) struct MetadataCache {
     pool: db::Pool,
+    spec_version: SpecVersion,
     metadata: RwLock<Arc<Metadata>>,
 }
 
 impl MetadataCache {
-    pub(crate) async fn new(pool: db::Pool, conn: &mut db::Connection) -> DucklakeResult<Self> {
+    pub(crate) async fn new(
+        pool: db::Pool,
+        spec_version: SpecVersion,
+        conn: &mut db::Connection,
+    ) -> DucklakeResult<Self> {
         let metadata = Metadata::load(conn).await?;
         Ok(Self {
             pool,
+            spec_version,
             metadata: RwLock::new(Arc::new(metadata)),
         })
     }
@@ -374,7 +380,7 @@ impl MetadataCache {
         if READ_ONLY_KEYS.contains(&key) {
             return Err(DucklakeError::ReadOnlyMetadata(key.to_string()));
         }
-        let mut tx = pool.begin().await?;
+        let mut tx = pool.begin(self.spec_version).await?;
 
         // Delete existing entry
         let mut delete = Query::delete();

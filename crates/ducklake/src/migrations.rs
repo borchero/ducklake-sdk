@@ -97,8 +97,7 @@ impl Ducklake {
     ///
     /// This is idempotent and safe to call concurrently.
     pub async fn ensure_migrations_table(&self) -> DucklakeResult<()> {
-        let pool = self.conn.pool();
-        let mut tx = pool.begin().await?;
+        let mut tx = self.conn.pool().begin(self.conn.spec_version()).await?;
         tx.execute(
             sea_query::Table::create_entity::<AppliedMigration>(tx.dialect(), tx.spec_version())
                 .if_not_exists(),

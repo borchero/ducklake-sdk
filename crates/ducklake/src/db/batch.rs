@@ -263,7 +263,7 @@ mod tests {
         crate::db::Pool::new("sqlite://:memory:", &Default::default())
             .await
             .unwrap()
-            .begin()
+            .begin(crate::spec::SpecVersion::LATEST)
             .await
             .unwrap()
     }

@@ -92,7 +92,7 @@ impl Ducklake {
         delete_files(&paths, &storage_options).await?;
 
         // 4) Now that the files are gone, delete the corresponding rows from the database.
-        let mut tx = self.conn.pool().begin().await?;
+        let mut tx = self.conn.pool().begin(self.conn.spec_version()).await?;
 
         let file_ids = files.into_iter().map(|(id, _, _)| id).collect::<Vec<_>>();
         let lookup_table =

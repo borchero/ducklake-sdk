@@ -94,7 +94,7 @@ impl Ducklake {
             None
         };
 
-        let mut tx = self.conn.pool().begin().await?;
+        let mut tx = self.conn.pool().begin(self.conn.spec_version()).await?;
         let snapshots = find_expired_snapshots(&mut tx, filter).await?;
 
         if let Some(catalog) = catalog {
