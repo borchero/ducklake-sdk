@@ -149,6 +149,10 @@ impl Catalog {
             .filter(|schema| schema.parent_schema_id.is_some())
             .map(|schema| schema.schema_id)
             .collect();
+        let parent_schemas: HashSet<i64> = fetched_schemas
+            .iter()
+            .filter_map(|schema| schema.parent_schema_id)
+            .collect();
         let (fetched_schemas, fetched_tables, fetched_views, fetched_macros) =
             if nested_schemas.is_empty() {
                 (
@@ -208,7 +212,7 @@ impl Catalog {
 
         // Initialize a new catalog and populate it with the fetched data
         let mut catalog = Catalog::new();
-        catalog.set_schemas(fetched_schemas);
+        catalog.set_schemas(fetched_schemas, &parent_schemas);
         catalog.set_tables(
             fetched_tables,
             &mut grouped_columns,
@@ -229,7 +233,7 @@ impl Catalog {
         Ok(catalog)
     }
 
-    fn set_schemas(&mut self, schemas: Vec<DucklakeSchema>) {
+    fn set_schemas(&mut self, schemas: Vec<DucklakeSchema>, parent_schemas: &HashSet<i64>) {
         for schema in schemas {
             let schema_name = schema.schema_name;
 
@@ -244,6 +248,7 @@ impl Catalog {
                     &default_empty_string(&schema.path, || format!("{}/", schema_name)),
                     schema.path_is_relative,
                 ),
+                has_nested_schemas: parent_schemas.contains(&schema.schema_id),
             };
 
             // 2) Add the schema to the catalog

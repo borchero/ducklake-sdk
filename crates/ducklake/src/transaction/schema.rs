@@ -1,6 +1,6 @@
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
-use crate::{DucklakeResult, io};
+use crate::{DucklakeError, DucklakeResult, io};
 
 impl<'a> Transaction<'a> {
     /// Create a new schema in the catalog.
@@ -41,6 +41,12 @@ impl<'a> Transaction<'a> {
         if matches!(if_not_exists, IfExistsStrategy::Skip) && self.catalog().schema(name).is_err()
         {
             return Ok(());
+        }
+
+        // NOTE: Nested schemas are hidden from the catalog and cannot be deleted along with their
+        //  parent, deleting the parent would leave them (and their contents) dangling.
+        if self.catalog().schema(name)?.has_nested_schemas() {
+            return Err(DucklakeError::NestedSchemasUnsupported);
         }
 
         if cascade {

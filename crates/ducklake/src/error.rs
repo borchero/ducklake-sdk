@@ -19,10 +19,6 @@ pub enum DucklakeError {
         "the catalog was upgraded from version {current} to {new} by another connection, reconnect to use the new version"
     )]
     CatalogVersionChanged { current: String, new: String },
-    #[error(
-        "the catalog implements version {version} of the DuckLake specification which does not support {feature}, connect with automatic upgrades enabled to upgrade the catalog"
-    )]
-    UnsupportedByVersion { version: String, feature: String },
     #[error("the catalog contains nested schemas which are not supported yet")]
     NestedSchemasUnsupported,
     #[error("failed to upgrade the catalog to version {version}: {reason}")]

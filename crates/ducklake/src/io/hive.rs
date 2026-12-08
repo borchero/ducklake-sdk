@@ -131,22 +131,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case(DataType::Int64, None)]
-    #[case(DataType::Varchar, Some(Value::Varchar(String::new())))]
-    fn test_parse_empty_value(#[case] dtype: DataType, #[case] expected: Option<Value>) {
-        // Act
-        let result = parse_value("", &dtype).unwrap();
-
-        // Assert
-        assert_eq!(result, expected);
-    }
-
-    #[rstest]
+    #[case("", DataType::Int64, None)]
+    #[case("", DataType::Varchar, Some(Value::Varchar(String::new())))]
     #[case("__HIVE_DEFAULT_PARTITION__", DataType::Int64, None)]
     #[case("__HIVE_DEFAULT_PARTITION__", DataType::Varchar, None)]
     #[case("NULL", DataType::Varchar, Some(Value::Varchar("NULL".to_string())))]
     #[case("%4EULL", DataType::Varchar, Some(Value::Varchar("NULL".to_string())))]
-    fn test_parse_null_value(
+    fn test_parse_empty_or_null_value(
         #[case] value: &str,
         #[case] dtype: DataType,
         #[case] expected: Option<Value>,
@@ -158,19 +149,12 @@ mod tests {
         assert_eq!(result, expected);
     }
 
-    #[test]
-    fn test_parse_null_string_rejects_non_string_types() {
+    #[rstest]
+    #[case("NULL", DataType::Int64)]
+    #[case("1", DataType::list(DataType::Int64))]
+    fn test_parse_value_rejects_invalid_value(#[case] value: &str, #[case] dtype: DataType) {
         // Act
-        let result = parse_value("NULL", &DataType::Int64);
-
-        // Assert
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_parse_value_rejects_nested_types() {
-        // Act
-        let result = parse_value("1", &DataType::list(DataType::Int64));
+        let result = parse_value(value, &dtype);
 
         // Assert
         assert!(result.is_err());

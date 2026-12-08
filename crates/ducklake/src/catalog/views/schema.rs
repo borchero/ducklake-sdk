@@ -108,6 +108,11 @@ impl<'a, C: Deref<Target = Catalog>> SchemaView<'a, C> {
         &self.inner().name
     }
 
+    /// Whether the schema contains nested schemas, which are hidden from the catalog.
+    pub(crate) fn has_nested_schemas(&self) -> bool {
+        self.inner().has_nested_schemas
+    }
+
     pub(crate) fn list_tables(&self) -> Vec<super::TableView<'_>> {
         let catalog: &Catalog = &self.catalog;
         self.inner()
@@ -152,6 +157,9 @@ impl<'a> SchemaViewMut<'a> {
 
     pub(crate) fn delete(&mut self) -> DucklakeResult<()> {
         let schema = self.inner_mut();
+        if schema.has_nested_schemas {
+            return Err(DucklakeError::NestedSchemasUnsupported);
+        }
         if !schema.tables.is_empty() || !schema.views.is_empty() || !schema.macros.is_empty() {
             return Err(DucklakeError::InvalidChanges(format!(
                 "cannot delete schema {} which is not empty",

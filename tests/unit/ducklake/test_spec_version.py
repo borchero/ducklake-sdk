@@ -166,6 +166,16 @@ def test_maintenance_rejects_nested_schemas(
             maintenance(ducklake)
 
 
+@pytest.mark.differential
+@pytest.mark.parametrize("cascade", [False, True])
+def test_delete_schema_with_nested_schemas_raises(nested_schema_url: str, cascade: bool) -> None:
+    # Arrange
+    with dl.connect(nested_schema_url) as ducklake:
+        # Act & Assert
+        with pytest.raises(NotImplementedError, match="nested schemas"):
+            ducklake.delete_schema("parent", cascade=cascade)
+
+
 # -------------------------------------------- STATS -------------------------------------------- #
 
 

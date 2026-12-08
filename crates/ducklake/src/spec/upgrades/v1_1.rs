@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use itertools::Itertools;
-use sea_query::{Alias, ColumnDef, Expr, ExprTrait, JoinType, Order, Query, Table, Value};
+use sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, JoinType, Order, Query, Table, Value};
 
 use crate::{DucklakeError, DucklakeResult, db};
 
@@ -11,6 +11,7 @@ const INLINED_COLUMN_PREFIX: &str = "_ducklake_";
 pub(super) async fn upgrade(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     // NOTE: Renaming the columns of inlined data tables fails if user columns clash with the new
     //  names. It runs first such that no other changes are applied in this case.
+    ensure_no_reserved_user_columns(tx).await?;
     rename_inlined_columns(tx).await?;
     update_schema(tx).await?;
     upgrade_data(tx).await?;
@@ -67,6 +68,39 @@ async fn upgrade_data(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
 
 /* -------------------------------------- INLINED COLUMNS -------------------------------------- */
 
+/// Ensure that no top-level column of a table clashes with the new names of the internal columns
+/// of inlined data tables. Inlining data into such tables would otherwise fail after the upgrade.
+async fn ensure_no_reserved_user_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
+    let reserved = INLINED_COLUMNS.map(|name| format!("{INLINED_COLUMN_PREFIX}{name}"));
+    let query = Query::select()
+        .expr(Expr::col(("tbl", "table_name")))
+        .expr(Expr::col(("col", "column_name")))
+        .from_as("ducklake_column", "col")
+        .join_as(
+            JoinType::InnerJoin,
+            "ducklake_table",
+            "tbl",
+            Expr::col(("col", "table_id"))
+                .equals(("tbl", "table_id"))
+                .and(Expr::col(("tbl", "end_snapshot")).is_null()),
+        )
+        .and_where(Expr::col(("col", "end_snapshot")).is_null())
+        .and_where(Expr::col(("col", "parent_column")).is_null())
+        .and_where(Expr::expr(Func::lower(Expr::col(("col", "column_name")))).is_in(reserved))
+        .limit(1)
+        .to_owned();
+    let clash: Option<(String, String)> = tx.fetch_all(&query).await?.into_iter().next();
+    match clash {
+        Some((table, column)) => Err(DucklakeError::UpgradeFailed {
+            version: "1.1".to_string(),
+            reason: format!(
+                "table '{table}' has a column '{column}' which clashes with an internal column of inlined data, rename the column before upgrading"
+            ),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Prefix the internal columns of all inlined data tables.
 async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     let query = Query::select()
@@ -86,6 +120,10 @@ async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<
     for (inlined_table, user_table) in tables {
         // NOTE: The internal columns are always the first columns, user columns follow
         let columns = tx.column_names(&inlined_table).await?;
+        if columns.is_empty() {
+            // The registered table does not exist (anymore), there is nothing to rename
+            continue;
+        }
         if columns.len() < INLINED_COLUMNS.len() {
             return Err(unexpected_layout(&inlined_table));
         }
