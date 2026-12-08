@@ -331,37 +331,35 @@ impl ColumnStats {
         if self.bounds_unknown {
             return;
         }
-        let has_bounds = self.min_value.is_some() || self.max_value.is_some();
-        self.min_value = merge_bound(self.min_value.take(), min_value, has_bounds, Ordering::Less);
-        self.max_value = merge_bound(
-            self.max_value.take(),
-            max_value,
-            has_bounds,
-            Ordering::Greater,
-        );
+        if self.min_value.is_none() && self.max_value.is_none() {
+            // The column does not have any non-null values yet
+            self.min_value = min_value.cloned();
+            self.max_value = max_value.cloned();
+            return;
+        }
+        self.min_value = merge_bound(self.min_value.take(), min_value, Ordering::Less);
+        self.max_value = merge_bound(self.max_value.take(), max_value, Ordering::Greater);
     }
 }
 
-/// Merge a bound with the bound of new values, keeping the bound that compares as `keep` and
-/// dropping it if the bounds are not comparable.
+/// Merge a bound with the bound of new values, keeping the bound that compares as `keep`. The
+/// bound is dropped if the bounds are not comparable.
 fn merge_bound(
     old: Option<crate::Value>,
     new: Option<&crate::Value>,
-    has_bounds: bool,
     keep: Ordering,
 ) -> Option<crate::Value> {
-    match (old, new) {
-        (Some(old), Some(new)) => old.partial_cmp(new).map(|ord| {
-            if ord == keep.reverse() {
-                new.clone()
-            } else {
-                old
-            }
-        }),
-        (Some(old), None) => Some(old),
-        (None, new) if !has_bounds => new.cloned(),
-        (None, _) => None,
-    }
+    let old = old?;
+    let Some(new) = new else {
+        return Some(old);
+    };
+    old.partial_cmp(new).map(|ord| {
+        if ord == keep.reverse() {
+            new.clone()
+        } else {
+            old
+        }
+    })
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -404,13 +402,7 @@ mod tests {
         );
 
         // Assert
-        let as_i64 = |value: Option<&Value>| match value {
-            Some(Value::Int64(value)) => Some(*value),
-            _ => None,
-        };
-        assert_eq!(
-            (as_i64(stats.min_value()), as_i64(stats.max_value())),
-            expected
-        );
+        assert_eq!(stats.min_value(), expected.0.map(Value::Int64).as_ref());
+        assert_eq!(stats.max_value(), expected.1.map(Value::Int64).as_ref());
     }
 }

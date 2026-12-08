@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use itertools::Itertools;
 use sea_query::{
@@ -356,8 +356,10 @@ async fn restore_renamed_field_defaults(tx: &mut db::Transaction<'_>) -> Ducklak
 /* --------------------------------------- RETYPED BOUNDS -------------------------------------- */
 
 const FLOAT_TYPE: &str = "float64";
-const TIMESTAMP_TYPES: [&str; 3] = ["timestamp", "timestamp_ms", "timestamp_s"];
 const TIMESTAMPTZ_TYPE: &str = "timestamptz";
+/// The timestamp types along with the number of fractional digits of their values.
+const TIMESTAMP_PRECISIONS: [(&str, usize); 3] =
+    [("timestamp_s", 0), ("timestamp_ms", 3), ("timestamp", 6)];
 
 /// The types that a column had over its history.
 #[derive(Default)]
@@ -365,11 +367,30 @@ struct ColumnTypes {
     /// Whether the column was a double.
     float: bool,
     /// Whether the column had a type other than double.
-    retyped: bool,
+    other_type: bool,
     /// The minimum number of fractional digits of any timestamp type of the column.
     timestamp_precision: Option<usize>,
     /// Whether the column was a timestamp with time zone.
     timestamptz: bool,
+}
+
+impl ColumnTypes {
+    /// Whether bounds of the column may have been recorded in a different type, provided whether
+    /// they belong to added files (or, for table bounds, to a table with added files).
+    fn may_be_retyped(&self, added: bool) -> bool {
+        (self.float && (self.other_type || added))
+            || (added && (self.timestamp_precision.is_some() || self.timestamptz))
+    }
+
+    /// Whether the provided bound of a file was recorded in a different type.
+    fn is_retyped_bound(&self, bound: &str, added: bool) -> bool {
+        (self.float && (self.other_type || added) && is_float_bound(bound))
+            || (added
+                && self
+                    .timestamp_precision
+                    .is_some_and(|precision| fractional_digits(bound) > precision))
+            || (added && self.timestamptz)
+    }
 }
 
 /// Clear the bounds which cannot be trusted after the upgrade. Older versions recorded the bounds
@@ -377,50 +398,44 @@ struct ColumnTypes {
 /// of files across type changes. As the type of each file is unknown, the bounds become unknown.
 async fn clear_retyped_bounds(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     let column_types = load_column_types(tx).await?;
-    let added_files_query = Query::select()
-        .columns(["data_file_id", "table_id"])
-        .from("ducklake_data_file")
-        .and_where(Expr::col("mapping_id").is_not_null())
-        .to_owned();
-    let added_files: Vec<(i64, i64)> = tx.fetch_all(&added_files_query).await?;
+    let added_files_query = |columns: &[&'static str]| {
+        Query::select()
+            .columns(columns.iter().copied())
+            .from("ducklake_data_file")
+            .and_where(Expr::col("mapping_id").is_not_null())
+            .to_owned()
+    };
+    let added_files: Vec<(i64, i64)> = tx
+        .fetch_all(&added_files_query(&["data_file_id", "table_id"]))
+        .await?;
     let added_tables: HashSet<_> = added_files.iter().map(|&(_, table_id)| table_id).collect();
     let added_files: HashSet<_> = added_files
         .into_iter()
         .map(|(file_id, _)| file_id)
         .collect();
 
-    // Clear the bounds of files which were recorded in a different type
-    // NOTE: The subqueries are uncorrelated such that databases evaluate them once rather than
-    //  scanning the (unindexed) column table for every row of the file statistics.
+    // Clear the bounds of files which were recorded in a different type. NOTE: The query
+    //  pre-filters the statistics by `ColumnTypes::may_be_retyped`. Its subqueries are
+    //  uncorrelated such that databases evaluate them once rather than scanning the (unindexed)
+    //  column table for every row of the file statistics.
     let stats_column = || {
         Expr::tuple([
             Expr::col(("stats", "table_id")),
             Expr::col(("stats", "column_id")),
         ])
     };
-    let columns_where = |condition: Expr| {
-        Query::select()
-            .columns(["table_id", "column_id"])
-            .from("ducklake_column")
-            .and_where(condition)
-            .to_owned()
+    let has_type = |condition: Expr| {
+        stats_column().in_subquery(
+            Query::select()
+                .columns(["table_id", "column_id"])
+                .from("ducklake_column")
+                .and_where(condition)
+                .to_owned(),
+        )
     };
-    let has_type = |types: &[&str]| {
-        stats_column().in_subquery(columns_where(
-            Expr::col("column_type").is_in(types.iter().copied()),
-        ))
-    };
-    let retyped =
-        stats_column().in_subquery(columns_where(Expr::col("column_type").ne(FLOAT_TYPE)));
-    let added_file = Expr::col(("stats", "data_file_id")).in_subquery(
-        Query::select()
-            .column("data_file_id")
-            .from("ducklake_data_file")
-            .and_where(Expr::col("mapping_id").is_not_null())
-            .to_owned(),
-    );
-    let mut all_types = vec![FLOAT_TYPE, TIMESTAMPTZ_TYPE];
-    all_types.extend(TIMESTAMP_TYPES);
+    let all_types = [FLOAT_TYPE, TIMESTAMPTZ_TYPE]
+        .into_iter()
+        .chain(TIMESTAMP_PRECISIONS.map(|(name, _)| name));
     let file_stats_query = Query::select()
         .columns([
             ("stats", "data_file_id"),
@@ -436,50 +451,63 @@ async fn clear_retyped_bounds(tx: &mut db::Transaction<'_>) -> DucklakeResult<()
                 .or(Expr::col(("stats", "max_value")).is_not_null()),
         )
         .cond_where(
-            has_type(&[FLOAT_TYPE])
-                .and(retyped)
-                .or(added_file.and(has_type(&all_types))),
+            has_type(Expr::col("column_type").eq(FLOAT_TYPE))
+                .and(has_type(Expr::col("column_type").ne(FLOAT_TYPE)))
+                .or(Expr::col(("stats", "data_file_id"))
+                    .in_subquery(added_files_query(&["data_file_id"]))
+                    .and(has_type(Expr::col("column_type").is_in(all_types)))),
         )
         .to_owned();
     #[allow(clippy::type_complexity)]
     let file_stats: Vec<(i64, i64, i64, Option<String>, Option<String>)> =
         tx.fetch_all(&file_stats_query).await?;
-    let mut updated_file_stats = Vec::new();
+
+    // NOTE: Cleared bounds are grouped by column and the bounds to clear to update them via
+    //  simple `IN` filters.
+    let mut cleared_file_stats: BTreeMap<_, Vec<[Value; 1]>> = BTreeMap::new();
     for (data_file_id, table_id, column_id, min_value, max_value) in file_stats {
         let Some(types) = column_types.get(&(table_id, column_id)) else {
             continue;
         };
         let added = added_files.contains(&data_file_id);
-        let is_retyped = |bound: &Option<String>| {
-            bound.as_deref().is_some_and(|bound| {
-                (types.float && (types.retyped || added) && is_float_bound(bound))
-                    || (added
-                        && types
-                            .timestamp_precision
-                            .is_some_and(|precision| fractional_digits(bound) > precision))
-                    || (added && types.timestamptz)
-            })
+        let is_retyped = |bound: Option<String>| {
+            bound.is_some_and(|bound| types.is_retyped_bound(&bound, added))
         };
-        let (clear_min, clear_max) = (is_retyped(&min_value), is_retyped(&max_value));
-        if clear_min || clear_max {
-            updated_file_stats.push((
-                [data_file_id.into(), column_id.into()],
-                [
-                    Value::from(min_value.filter(|_| !clear_min)),
-                    Value::from(max_value.filter(|_| !clear_max)),
-                ],
-            ));
+        let cleared = (is_retyped(min_value), is_retyped(max_value));
+        if cleared.0 || cleared.1 {
+            cleared_file_stats
+                .entry((column_id, cleared))
+                .or_default()
+                .push([data_file_id.into()]);
         }
     }
     use ducklake_file_column_stats::Column as FileColumn;
-    tx.update_rows(
-        ducklake_file_column_stats::Table,
-        [FileColumn::DataFileId, FileColumn::ColumnId],
-        [FileColumn::MinValue, FileColumn::MaxValue],
-        updated_file_stats,
-        SpecVersion::V1_1,
-    )
-    .await?;
+    let null = || Value::String(None);
+    for ((column_id, cleared), data_files) in cleared_file_stats {
+        let table = ducklake_file_column_stats::Table;
+        let keys = [FileColumn::DataFileId];
+        let filter = Condition::all().add(Expr::col(FileColumn::ColumnId).eq(column_id));
+        match cleared {
+            (true, true) => {
+                let values = [
+                    (FileColumn::MinValue, null()),
+                    (FileColumn::MaxValue, null()),
+                ];
+                tx.update_matching_rows(table, keys, &data_files, values, filter)
+                    .await?
+            }
+            (true, false) => {
+                let values = [(FileColumn::MinValue, null())];
+                tx.update_matching_rows(table, keys, &data_files, values, filter)
+                    .await?
+            }
+            _ => {
+                let values = [(FileColumn::MaxValue, null())];
+                tx.update_matching_rows(table, keys, &data_files, values, filter)
+                    .await?
+            }
+        }
+    }
 
     // Clear the table bounds which were merged from these bounds, they may hide larger values
     use ducklake_table_column_stats::Column as TableColumn;
@@ -496,12 +524,9 @@ async fn clear_retyped_bounds(tx: &mut db::Transaction<'_>) -> DucklakeResult<()
     let cleared_table_stats: Vec<_> = table_stats
         .into_iter()
         .filter(|key| {
-            let Some(types) = column_types.get(key) else {
-                return false;
-            };
-            let added = added_tables.contains(&key.0);
-            (types.float && (types.retyped || added))
-                || ((types.timestamp_precision.is_some() || types.timestamptz) && added)
+            column_types
+                .get(key)
+                .is_some_and(|types| types.may_be_retyped(added_tables.contains(&key.0)))
         })
         .map(|(table_id, column_id)| [table_id.into(), column_id.into()])
         .collect();
@@ -510,16 +535,15 @@ async fn clear_retyped_bounds(tx: &mut db::Transaction<'_>) -> DucklakeResult<()
         [TableColumn::TableId, TableColumn::ColumnId],
         &cleared_table_stats,
         [
-            (TableColumn::MinValue, Value::String(None)),
-            (TableColumn::MaxValue, Value::String(None)),
+            (TableColumn::MinValue, null()),
+            (TableColumn::MaxValue, null()),
         ],
         Condition::all(),
     )
     .await
 }
 
-/// Load the types that each column had over its history, for columns that had any of the types
-/// whose bounds may have to be cleared.
+/// Load the types that each column had over its history.
 async fn load_column_types(
     tx: &mut db::Transaction<'_>,
 ) -> DucklakeResult<HashMap<(i64, i64), ColumnTypes>> {
@@ -533,32 +557,20 @@ async fn load_column_types(
     let mut column_types: HashMap<_, ColumnTypes> = HashMap::new();
     for (table_id, column_id, column_type) in rows {
         let types = column_types.entry((table_id, column_id)).or_default();
-        let precision = match column_type.as_str() {
-            FLOAT_TYPE => {
-                types.float = true;
-                None
-            }
-            TIMESTAMPTZ_TYPE => {
-                types.timestamptz = true;
-                None
-            }
-            "timestamp_s" => Some(0),
-            "timestamp_ms" => Some(3),
-            "timestamp" => Some(6),
-            _ => None,
-        };
-        types.retyped |= column_type != FLOAT_TYPE;
-        if let Some(precision) = precision {
+        types.float |= column_type == FLOAT_TYPE;
+        types.other_type |= column_type != FLOAT_TYPE;
+        types.timestamptz |= column_type == TIMESTAMPTZ_TYPE;
+        if let Some((_, precision)) = TIMESTAMP_PRECISIONS
+            .into_iter()
+            .find(|(name, _)| *name == column_type)
+        {
             types.timestamp_precision = Some(
                 types
                     .timestamp_precision
-                    .map_or(precision, |p| p.min(precision)),
+                    .map_or(precision, |current| current.min(precision)),
             );
         }
     }
-    column_types.retain(|_, types| {
-        types.float || types.timestamptz || types.timestamp_precision.is_some()
-    });
     Ok(column_types)
 }
 
