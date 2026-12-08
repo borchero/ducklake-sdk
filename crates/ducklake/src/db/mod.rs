@@ -41,7 +41,7 @@ macro_rules! dispatch_pool {
 /// Dispatches an operation over the concrete database backend behind a [`Transaction`].
 macro_rules! dispatch_tx {
     ($self:ident, $tx:ident => $call:expr) => {
-        match &mut $self.inner {
+        match &mut $self.0 {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres($tx) => $call,
             #[cfg(feature = "mysql")]
@@ -304,15 +304,13 @@ impl Pool {
             #[cfg(feature = "sqlite")]
             AnyPool::Sqlite(pool) => AnyTransaction::Sqlite(pool.begin_with(sql).await?),
         };
-        Ok(Transaction { inner: tx })
+        Ok(Transaction(tx))
     }
 }
 
 /* ---------------------------------------- TRANSACTION ---------------------------------------- */
 
-pub(crate) struct Transaction<'c> {
-    inner: AnyTransaction<'c>,
-}
+pub(crate) struct Transaction<'c>(AnyTransaction<'c>);
 
 enum AnyTransaction<'c> {
     #[cfg(feature = "postgres")]
@@ -325,7 +323,7 @@ enum AnyTransaction<'c> {
 
 impl Transaction<'_> {
     pub(crate) fn dialect(&self) -> Dialect {
-        match self.inner {
+        match self.0 {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(_) => Dialect::Postgres,
             #[cfg(feature = "mysql")]
@@ -416,7 +414,7 @@ impl Transaction<'_> {
         log_sql(sql.as_str(), None);
 
         // Execute the insertion query with the appropriate arguments built from the Arrow data
-        match &mut self.inner {
+        match &mut self.0 {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => {
                 let args: sqlx::postgres::PgArguments = arrow::encode_record_batch(&data)?;
@@ -464,7 +462,7 @@ impl Transaction<'_> {
 
     pub(crate) async fn commit(self) -> DucklakeResult<()> {
         log_sql("COMMIT", None);
-        match self.inner {
+        match self.0 {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => tx.commit().await?,
             #[cfg(feature = "mysql")]
@@ -477,7 +475,7 @@ impl Transaction<'_> {
 
     pub(crate) async fn rollback(self) -> DucklakeResult<()> {
         log_sql("ROLLBACK", None);
-        match self.inner {
+        match self.0 {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => tx.rollback().await?,
             #[cfg(feature = "mysql")]

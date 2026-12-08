@@ -85,14 +85,13 @@ impl Connection {
     pub(crate) async fn begin(&mut self) -> DucklakeResult<Transaction<'_>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
-        let inner = match self {
+        Ok(Transaction(match self {
             #[cfg(feature = "postgres")]
             Self::Postgres(conn) => AnyTransaction::Postgres(conn.begin_with(sql).await?),
             #[cfg(feature = "mysql")]
             Self::MySql(conn) => AnyTransaction::MySql(conn.begin_with(sql).await?),
             #[cfg(feature = "sqlite")]
             Self::Sqlite(conn) => AnyTransaction::Sqlite(conn.begin_with(sql).await?),
-        };
-        Ok(Transaction { inner })
+        }))
     }
 }
