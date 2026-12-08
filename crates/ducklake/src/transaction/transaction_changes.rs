@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use arrow_array::RecordBatch;
-use sea_query::{ColumnDef, Condition, Expr, ExprTrait, IntoIden, Table, Value};
+use itertools::Itertools;
+use sea_query::{Asterisk, ColumnDef, Condition, Expr, ExprTrait, IntoIden, Query, Table, Value};
 use strum::IntoEnumIterator;
 
 use crate::db::sea_query_ext::{CreateTable, InsertableEntity};
@@ -37,6 +38,8 @@ pub(super) struct TransactionChanges {
     pub table_tags: HashMap<i64, Vec<TagChange>>,
     pub column_tags: HashMap<(i64, i64), Vec<TagChange>>,
     pub files: FileChanges,
+    /// Tables whose schema changes in this commit, tracked in `ducklake_schema_versions`.
+    pub schema_changed_tables: HashSet<i64>,
     pub inline_tables: HashMap<i64, crate::Schema>,
     pub inline_data: HashMap<i64, Vec<RecordBatch>>,
     pub written_columns: HashMap<i64, HashSet<i64>>,
@@ -209,10 +212,21 @@ impl TransactionChanges {
         .await?;
 
         persist_files(tx, self.files).await?;
+        let schema_versions = self
+            .schema_changed_tables
+            .iter()
+            .map(|&table_id| DucklakeSchemaVersions {
+                begin_snapshot: snapshot_id,
+                schema_version: state.schema_version(),
+                table_id: Some(table_id),
+            })
+            .collect::<Vec<_>>();
+        tx.insert_entities(schema_versions).await?;
         persist_inline_data(
             tx,
             self.inline_tables,
             self.inline_data,
+            &self.schema_changed_tables,
             state.schema_version(),
         )
         .await?;
@@ -334,6 +348,7 @@ async fn persist_inline_data(
     tx: &mut db::Transaction<'_>,
     tables: HashMap<i64, crate::Schema>,
     data: HashMap<i64, Vec<arrow_array::RecordBatch>>,
+    schema_changed_tables: &HashSet<i64>,
     schema_version: i64,
 ) -> DucklakeResult<()> {
     #[cfg(feature = "mysql")]
@@ -344,9 +359,31 @@ async fn persist_inline_data(
         return Ok(());
     }
 
-    let mut names = HashMap::new();
+    // Tables whose schema changes in this commit always need new storage; all others reuse
+    // existing storage if it is still current.
+    let unchanged: Vec<_> = tables
+        .keys()
+        .copied()
+        .filter(|id| !schema_changed_tables.contains(id))
+        .collect();
+    let mut names = current_inline_tables(tx, &unchanged).await?;
+
+    // The catalog-wide schema version also advances for unrelated changes (e.g. tags or other
+    // tables). New storage must instead be registered at the version of the table's last schema
+    // change: only this version is guaranteed to have a `ducklake_schema_versions` entry, which
+    // retains the table's schema after snapshot expiration.
+    let missing: Vec<_> = unchanged
+        .into_iter()
+        .filter(|id| !names.contains_key(id))
+        .collect();
+    let versions = last_schema_changes(tx, &missing).await?;
+
     let mut registrations = Vec::new();
     for (table_id, schema) in tables {
+        if names.contains_key(&table_id) {
+            continue;
+        }
+        let schema_version = versions.get(&table_id).copied().unwrap_or(schema_version);
         let name = DucklakeInlinedData::table_name(table_id, schema_version);
         let dialect = tx.dialect();
         let mut query = Table::create();
@@ -370,37 +407,79 @@ async fn persist_inline_data(
     }
     tx.insert_entities(registrations).await?;
 
-    // Resolve existing inline tables together; new ones are already known in memory.
-    let existing: Vec<_> = data
-        .keys()
-        .filter(|id| !names.contains_key(id))
-        .map(|id| [(*id).into()])
-        .collect();
-    let tables: Vec<DucklakeInlinedDataTables> = tx
-        .fetch_rows(
-            ducklake_inlined_data_tables::Table,
-            [ducklake_inlined_data_tables::Column::TableId],
-            &existing,
-        )
-        .await?;
-    // Fetching by key does not guarantee ordering; select the latest registration per table.
-    let mut latest: HashMap<i64, DucklakeInlinedDataTables> = HashMap::new();
-    for table in tables {
-        if latest
-            .get(&table.table_id)
-            .is_none_or(|previous| table.schema_version > previous.schema_version)
-        {
-            latest.insert(table.table_id, table);
-        }
-    }
-    names.extend(latest.into_iter().map(|(id, table)| (id, table.table_name)));
     for (table_id, batches) in data {
-        let name = names.get(&table_id).ok_or(sqlx::Error::RowNotFound)?;
+        let name = &names[&table_id];
         for batch in batches {
             tx.insert_all_arrow(name, batch).await?;
         }
     }
     Ok(())
+}
+
+/// Find the latest inline storage of each table that is not older than the table's schema, i.e.
+/// that was registered at or after the table's last schema change.
+async fn current_inline_tables(
+    tx: &mut db::Transaction<'_>,
+    table_ids: &[i64],
+) -> DucklakeResult<HashMap<i64, String>> {
+    use ducklake_inlined_data_tables as inlined;
+    use ducklake_schema_versions as versions;
+
+    if table_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let later_schema_change = Query::select()
+        .expr(Expr::val(1))
+        .from(versions::Table)
+        .and_where(
+            Expr::col((versions::Table, versions::Column::TableId))
+                .equals((inlined::Table, inlined::Column::TableId)),
+        )
+        .and_where(
+            Expr::col((versions::Table, versions::Column::SchemaVersion))
+                .gt(Expr::col((inlined::Table, inlined::Column::SchemaVersion))),
+        )
+        .to_owned();
+    let query = Query::select()
+        .column(Asterisk)
+        .from(inlined::Table)
+        .and_where(
+            inlined::Column::TableId
+                .col()
+                .is_in(table_ids.iter().copied()),
+        )
+        .and_where(Expr::exists(later_schema_change).not())
+        .to_owned();
+    let tables: Vec<DucklakeInlinedDataTables> = tx.fetch_all(&query).await?;
+    Ok(tables
+        .into_iter()
+        .map(|table| (table.table_id, table))
+        .into_grouping_map()
+        .max_by_key(|_, table| table.schema_version)
+        .into_iter()
+        .map(|(id, table)| (id, table.table_name))
+        .collect())
+}
+
+/// Find the schema version at which each table's schema last changed.
+async fn last_schema_changes(
+    tx: &mut db::Transaction<'_>,
+    table_ids: &[i64],
+) -> DucklakeResult<HashMap<i64, i64>> {
+    use ducklake_schema_versions::Column;
+
+    if table_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let query = Query::select()
+        .column(Column::TableId)
+        .expr(Column::SchemaVersion.col().max())
+        .from(ducklake_schema_versions::Table)
+        .and_where(Column::TableId.col().is_in(table_ids.iter().copied()))
+        .group_by_col(Column::TableId)
+        .to_owned();
+    let versions: Vec<(i64, i64)> = tx.fetch_all(&query).await?;
+    Ok(versions.into_iter().collect())
 }
 
 /// Persist the final statistics once, even when a table was written multiple times.

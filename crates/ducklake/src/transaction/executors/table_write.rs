@@ -176,6 +176,11 @@ pub(crate) fn create_inlined_data_table(
     table_ref: &TableRef,
     dialect: db::Dialect,
 ) {
+    // Without inlining, storage is created lazily on the first explicit inline write.
+    if state.table_metadata(*table_ref).data_inlining_row_limit == 0 {
+        return;
+    }
+
     let table_id = state.table_id(*table_ref);
     let schema = state.table_schema(*table_ref);
     if dialect.supports_data_inlining(&schema) {
@@ -256,6 +261,8 @@ pub(crate) async fn write_table_inline_data(
         // Make sure we collect column IDs with stats for update later
         all_column_ids.extend(column_stats.keys().copied());
     }
+
+    changes.inline_tables.insert(table_id, schema);
 
     // Record which table and column statistics need to be persisted.
     changes

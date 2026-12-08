@@ -2,7 +2,14 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::caches::{NameMappingCache, NameMappingKey, SnapshotInfo, TableStats};
+use crate::caches::{
+    Metadata,
+    NameMappingCache,
+    NameMappingKey,
+    SnapshotInfo,
+    TableMetadata,
+    TableStats,
+};
 use crate::catalog::{Catalog, ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
 use crate::spec::DucklakeSnapshot;
 use crate::{DucklakeResult, NameMapping, db};
@@ -13,6 +20,7 @@ pub(crate) struct CommitState<'a> {
     next_catalog_id: i64,
     next_file_id: i64,
     catalog: Cow<'a, Catalog>,
+    metadata: &'a Metadata,
     // New mappings of this commit.
     name_mappings: HashMap<NameMappingKey, i64>,
     // Map from table ID to table stats. Populated only if provided in input.
@@ -29,6 +37,7 @@ impl<'a> CommitState<'a> {
         mapping_cache: &'a NameMappingCache,
         snapshot_info: &SnapshotInfo,
         catalog: Cow<'a, Catalog>,
+        metadata: &'a Metadata,
         schema_changed: bool,
         table_stats: Option<Arc<HashMap<i64, TableStats>>>,
     ) -> Self {
@@ -41,6 +50,7 @@ impl<'a> CommitState<'a> {
             next_catalog_id: snapshot_info.next_catalog_id,
             next_file_id: snapshot_info.next_file_id,
             catalog,
+            metadata,
             table_stats: table_stats.as_deref().cloned(),
             original_table_stats: table_stats,
         }
@@ -187,6 +197,12 @@ impl<'a> CommitState<'a> {
         let file_id = self.next_file_id;
         self.next_file_id += 1;
         file_id
+    }
+
+    pub(crate) fn table_metadata(&self, table_ref: TableRef) -> TableMetadata {
+        let table = self.catalog.table(table_ref).into_ok();
+        self.metadata
+            .table_metadata(table.parent_schema().id(), table.id())
     }
 
     pub(crate) fn table_schema(&self, table_ref: TableRef) -> crate::Schema {

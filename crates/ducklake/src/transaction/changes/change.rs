@@ -190,6 +190,9 @@ impl ChangeSet {
         }
 
         for table_ref in self.table_refs_with_schema_changes() {
+            changes
+                .schema_changed_tables
+                .insert(state.table_id(table_ref));
             executors::create_inlined_data_table(changes, state, &table_ref, dialect);
         }
 
@@ -219,16 +222,6 @@ impl ChangeSet {
     /// essentially applies to all changes that do not insert or re-arrange data.
     pub(crate) fn changes_schema(&self) -> bool {
         self.changes.iter().any(|c| c.changes_schema())
-    }
-
-    /// Obtain the IDs of all tables for which the schema changes in this change set. This includes
-    /// created and deleted tables. This information is required for the `DucklakeSchemaVersions`
-    /// table, which tracks schema changes on a per-table basis.
-    pub(crate) fn table_ids_with_schema_changes(&self, state: &mut CommitState<'_>) -> Vec<i64> {
-        self.table_refs_with_schema_changes()
-            .into_iter()
-            .map(|r| state.table_id(r))
-            .collect()
     }
 
     fn table_refs_with_schema_changes(&self) -> Vec<TableRef> {
