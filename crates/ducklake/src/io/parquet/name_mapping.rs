@@ -4,10 +4,23 @@ use arrow_schema::{DataType as ArrowType, Field, Fields, Schema};
 use parquet::arrow::PARQUET_FIELD_ID_META_KEY;
 
 use super::statistics::logical_dtype;
-use crate::{Column, DataType, DucklakeError, DucklakeResult, NameMapping};
+use crate::{
+    Column,
+    DataFileStatistics,
+    DataType,
+    DucklakeError,
+    DucklakeResult,
+    FileColumnStats,
+    NameMapping,
+    io,
+};
 
-/// Assign table field IDs to the file's Arrow schema for statistics, retaining the physical names
-/// in a catalog mapping. Arrow already handles the different physical Parquet list/map layouts.
+/// Placeholder field IDs of the file, mapped to the table's field IDs.
+type FieldIds = HashMap<i64, i64>;
+
+/// Map the columns of a file without field IDs to the table's `columns` by name, re-keying its
+/// `statistics` from the placeholder IDs of its `schema` (see [`super::read_file_statistics`]) to
+/// the table's field IDs. Arrow already handles the different physical Parquet list/map layouts.
 ///
 /// Like DuckLake, this rejects files that the table cannot be read from: columns that are unknown
 /// to the table, that match the same table column, or whose type is incompatible, as well as
@@ -15,30 +28,70 @@ use crate::{Column, DataType, DucklakeError, DucklakeResult, NameMapping};
 ///
 /// Top-level columns that name one of the `hive_partitions` of the file's path are mapped to that
 /// partition, whether or not the file contains the column.
-pub(super) fn map_by_name(
+pub(crate) fn map_statistics_by_name(
+    statistics: &mut DataFileStatistics,
     schema: &Schema,
     columns: &[&Column],
     hive_partitions: &HashMap<&str, &str>,
-) -> DucklakeResult<(Schema, Vec<NameMapping>)> {
-    let (fields, mapping) = map_fields(schema.fields(), columns, hive_partitions)?;
-    Ok((
-        Schema::new_with_metadata(fields, schema.metadata().clone()),
-        mapping,
-    ))
+) -> DucklakeResult<Vec<NameMapping>> {
+    let (mapping, field_ids) = map_by_name(schema, columns, hive_partitions)?;
+    statistics.column_stats = std::mem::take(&mut statistics.column_stats)
+        .into_iter()
+        .filter_map(|(id, stats)| Some((*field_ids.get(&id)?, stats)))
+        .collect();
+
+    // Columns that are read from Hive partitions are constant, even if they exist in the file
+    for entry in mapping.iter().filter(|entry| entry.is_hive_partition) {
+        let column = columns
+            .iter()
+            .find(|column| column.field_id == Some(entry.target_field_id))
+            .unwrap();
+        let value =
+            io::hive::parse_value(hive_partitions[entry.source_name.as_str()], &column.dtype)
+                .map_err(|err| {
+                    DucklakeError::InvalidChanges(format!(
+                        "column '{}' cannot be read from the Hive partition of the file: {err}",
+                        column.name
+                    ))
+                })?;
+        let stats = FileColumnStats {
+            size_bytes: None,
+            null_count: Some(if value.is_none() {
+                statistics.num_rows
+            } else {
+                0
+            }),
+            min_value: value.clone(),
+            max_value: value,
+            contains_nan: None,
+        };
+        statistics.column_stats.insert(entry.target_field_id, stats);
+    }
+    Ok(mapping)
+}
+
+fn map_by_name(
+    schema: &Schema,
+    columns: &[&Column],
+    hive_partitions: &HashMap<&str, &str>,
+) -> DucklakeResult<(Vec<NameMapping>, FieldIds)> {
+    let mut field_ids = HashMap::new();
+    let mapping = map_fields(schema.fields(), columns, hive_partitions, &mut field_ids)?;
+    Ok((mapping, field_ids))
 }
 
 fn map_fields(
     fields: &Fields,
     columns: &[&Column],
     hive_partitions: &HashMap<&str, &str>,
-) -> DucklakeResult<(Fields, Vec<NameMapping>)> {
+    field_ids: &mut FieldIds,
+) -> DucklakeResult<Vec<NameMapping>> {
     let hive_entry = |key: &str, column: &Column| NameMapping {
         source_name: key.into(),
         target_field_id: column.field_id.unwrap(),
         is_hive_partition: true,
         children: Vec::new(),
     };
-    let mut mapped_fields = Vec::with_capacity(fields.len());
     let mut mapping = Vec::with_capacity(fields.len());
     let mut unmapped = columns.to_vec();
     for field in fields {
@@ -55,12 +108,11 @@ fn map_fields(
             )));
         };
         let column = unmapped.swap_remove(index);
-        let (field, mut entry) = map_field(field, column)?;
+        let mut entry = map_field(field, column, field_ids)?;
         // Like in DuckLake, a Hive partition takes precedence over the file's column.
         if hive_partitions.contains_key(field.name().as_str()) {
             entry = hive_entry(field.name(), column);
         }
-        mapped_fields.push(field);
         mapping.push(entry);
     }
     unmapped.retain(|column| {
@@ -81,39 +133,34 @@ fn map_fields(
             column.name
         )));
     }
-    Ok((mapped_fields.into(), mapping))
+    Ok(mapping)
 }
 
-fn map_field(field: &Field, column: &Column) -> DucklakeResult<(Field, NameMapping)> {
-    let (dtype, children) = match (field.data_type(), &column.dtype) {
+fn map_field(
+    field: &Field,
+    column: &Column,
+    field_ids: &mut FieldIds,
+) -> DucklakeResult<NameMapping> {
+    let field_id = column.field_id.unwrap();
+    let children = match (field.data_type(), &column.dtype) {
         (ArrowType::Struct(fields), DataType::Struct(columns)) => {
             // NOTE: Hive partitions only name top-level columns.
             let columns = columns.iter().collect::<Vec<_>>();
-            let (fields, children) = map_fields(fields, &columns, &HashMap::new())?;
-            (ArrowType::Struct(fields), children)
+            map_fields(fields, &columns, &HashMap::new(), field_ids)?
         }
         (ArrowType::List(inner) | ArrowType::LargeList(inner), DataType::List(column)) => {
-            let (inner, mut entry) = map_field(inner, column)?;
+            let mut entry = map_field(inner, column, field_ids)?;
             // DuckDB's Parquet reader uses `list` for the logical element.
             entry.source_name = "list".into();
-            let dtype = match field.data_type() {
-                ArrowType::List(_) => ArrowType::List(inner.into()),
-                _ => ArrowType::LargeList(inner.into()),
-            };
-            (dtype, vec![entry])
+            vec![entry]
         }
-        (ArrowType::Map(entries, sorted), DataType::Map(key, value)) => {
+        (ArrowType::Map(entries, _), DataType::Map(key, value)) => {
             let ArrowType::Struct(fields) = entries.data_type() else {
                 unreachable!()
             };
-            let (fields, children) = map_fields(fields, &[key, value], &HashMap::new())?;
-            let entries = entries
-                .as_ref()
-                .clone()
-                .with_data_type(ArrowType::Struct(fields));
-            (ArrowType::Map(entries.into(), *sorted), children)
+            map_fields(fields, &[key, value], &HashMap::new(), field_ids)?
         }
-        (dtype, target) => {
+        (_, target) => {
             let source = logical_dtype(field)?;
             if !source.can_read_as(target) {
                 return Err(DucklakeError::InvalidChanges(format!(
@@ -121,21 +168,22 @@ fn map_field(field: &Field, column: &Column) -> DucklakeResult<(Field, NameMappi
                     field.name()
                 )));
             }
-            (dtype.clone(), Vec::new())
+            if let Some(placeholder) = field
+                .metadata()
+                .get(PARQUET_FIELD_ID_META_KEY)
+                .and_then(|id| id.parse().ok())
+            {
+                field_ids.insert(placeholder, field_id);
+            }
+            Vec::new()
         }
     };
-    let field_id = column.field_id.unwrap();
-    let mut metadata = field.metadata().clone();
-    metadata.insert(PARQUET_FIELD_ID_META_KEY, field_id.to_string());
-    Ok((
-        field.clone().with_data_type(dtype).with_metadata(metadata),
-        NameMapping {
-            source_name: field.name().clone(),
-            target_field_id: field_id,
-            is_hive_partition: false,
-            children,
-        },
-    ))
+    Ok(NameMapping {
+        source_name: field.name().clone(),
+        target_field_id: field_id,
+        is_hive_partition: false,
+        children,
+    })
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -413,22 +413,28 @@ impl<'a> Transaction<'a> {
                         if let Some(stats) = data_file.data_file.statistics.take() {
                             return Ok(stats);
                         }
-                        // NOTE: Scans parse the Hive partitions from the same location.
-                        let location = path.to_string();
-                        let hive_partitions = if data_file.data_file.hive_partitioning {
-                            io::hive::partitions(&location)
-                        } else {
-                            HashMap::new()
-                        };
-                        let (stats, mapping) = io::parquet::read_file_statistics(
+                        let (mut stats, schema) = io::parquet::read_file_statistics(
                             path.resolve()?,
                             Some(storage_options),
                             data_file.data_file.encryption_key.as_deref(),
-                            columns,
-                            &hive_partitions,
                         )
                         .await?;
-                        data_file.name_mapping = mapping.map(Arc::new);
+                        if let Some(schema) = schema {
+                            // NOTE: Scans parse the Hive partitions from the same location.
+                            let location = path.to_string();
+                            let hive_partitions = if data_file.data_file.hive_partitioning {
+                                io::hive::partitions(&location)
+                            } else {
+                                HashMap::new()
+                            };
+                            let mapping = io::parquet::map_statistics_by_name(
+                                &mut stats,
+                                &schema,
+                                columns,
+                                &hive_partitions,
+                            )?;
+                            data_file.name_mapping = Some(Arc::new(mapping));
+                        }
                         Ok::<_, DucklakeError>(stats)
                     }
                 },
