@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 
 use arrow_schema::{DataType as ArrowType, Field, Fields, Schema};
-use parquet::arrow::PARQUET_FIELD_ID_META_KEY;
 
-use super::statistics::logical_dtype;
 use crate::{
     Column,
     DataFileStatistics,
@@ -15,12 +13,13 @@ use crate::{
     io,
 };
 
-/// Placeholder field IDs of the file, mapped to the table's field IDs.
-type FieldIds = HashMap<i64, i64>;
+/// The table's field IDs of the leaf columns of the file, in the order of the columns.
+type FieldIds = Vec<i64>;
 
 /// Map the columns of a file without field IDs to the table's `columns` by name, re-keying its
-/// `statistics` from the placeholder IDs of its `schema` (see [`super::read_file_statistics`]) to
-/// the table's field IDs. Arrow already handles the different physical Parquet list/map layouts.
+/// `statistics` from the indices of the leaf columns of its `schema` (see
+/// [`super::read_file_statistics`]) to the table's field IDs. Arrow already handles the different
+/// physical Parquet list/map layouts.
 ///
 /// Like DuckLake, this rejects files that the table cannot be read from: columns that are unknown
 /// to the table, that match the same table column, or whose type is incompatible, as well as
@@ -37,7 +36,7 @@ pub(crate) fn map_statistics_by_name(
     let (mapping, field_ids) = map_by_name(schema, columns, hive_partitions)?;
     statistics.column_stats = std::mem::take(&mut statistics.column_stats)
         .into_iter()
-        .filter_map(|(id, stats)| Some((*field_ids.get(&id)?, stats)))
+        .map(|(index, stats)| (field_ids[index as usize], stats))
         .collect();
 
     // Columns that are read from Hive partitions are constant, even if they exist in the file
@@ -75,7 +74,7 @@ fn map_by_name(
     columns: &[&Column],
     hive_partitions: &HashMap<&str, &str>,
 ) -> DucklakeResult<(Vec<NameMapping>, FieldIds)> {
-    let mut field_ids = HashMap::new();
+    let mut field_ids = Vec::new();
     let mapping = map_fields(schema.fields(), columns, hive_partitions, &mut field_ids)?;
     Ok((mapping, field_ids))
 }
@@ -161,20 +160,22 @@ fn map_field(
             map_fields(fields, &[key, value], &HashMap::new(), field_ids)?
         }
         (_, target) => {
-            let source = logical_dtype(field)?;
+            // A dictionary is read just like its values.
+            let source = match field.data_type() {
+                ArrowType::Dictionary(_, values) => {
+                    Column::try_from(&field.clone().with_data_type(values.as_ref().clone()))
+                }
+                _ => Column::try_from(field),
+            }?
+            .dtype;
             if !source.can_read_as(target) {
                 return Err(DucklakeError::InvalidChanges(format!(
                     "column '{}' from the file has type {source} but the table expects {target}",
                     field.name()
                 )));
             }
-            if let Some(placeholder) = field
-                .metadata()
-                .get(PARQUET_FIELD_ID_META_KEY)
-                .and_then(|id| id.parse().ok())
-            {
-                field_ids.insert(placeholder, field_id);
-            }
+            // NOTE: Fields are visited in the order of the leaf columns.
+            field_ids.push(field_id);
             Vec::new()
         }
     };
