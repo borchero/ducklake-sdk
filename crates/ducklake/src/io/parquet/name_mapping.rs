@@ -13,17 +13,10 @@ use crate::{
     io,
 };
 
-/// The table's field IDs of the leaf columns of the file, in the order of the columns.
-type FieldIds = Vec<i64>;
-
 /// Map the columns of a file without field IDs to the table's `columns` by name, re-keying its
 /// `statistics` from the indices of the leaf columns of its `schema` (see
 /// [`super::read_file_statistics`]) to the table's field IDs. Arrow already handles the different
 /// physical Parquet list/map layouts.
-///
-/// Like DuckLake, this rejects files that the table cannot be read from: columns that are unknown
-/// to the table, that match the same table column, or whose type is incompatible, as well as
-/// files that lack a required column.
 ///
 /// Top-level columns that name one of the `hive_partitions` of the file's path are mapped to that
 /// partition, whether or not the file contains the column.
@@ -33,7 +26,9 @@ pub(crate) fn map_statistics_by_name(
     columns: &[&Column],
     hive_partitions: &HashMap<&str, &str>,
 ) -> DucklakeResult<Vec<NameMapping>> {
-    let (mapping, field_ids) = map_by_name(schema, columns, hive_partitions)?;
+    // The table's field IDs of the leaf columns of the file, in the order of the columns
+    let mut field_ids = Vec::new();
+    let mapping = map_fields(schema.fields(), columns, hive_partitions, &mut field_ids)?;
     statistics.column_stats = std::mem::take(&mut statistics.column_stats)
         .into_iter()
         .map(|(index, stats)| (field_ids[index as usize], stats))
@@ -46,20 +41,15 @@ pub(crate) fn map_statistics_by_name(
             .find(|column| column.field_id == Some(entry.target_field_id))
             .unwrap();
         let value =
-            io::hive::parse_value(hive_partitions[entry.source_name.as_str()], &column.dtype)
-                .map_err(|err| {
-                    DucklakeError::InvalidChanges(format!(
-                        "column '{}' cannot be read from the Hive partition of the file: {err}",
-                        column.name
-                    ))
-                })?;
+            io::hive::parse_value(hive_partitions[entry.source_name.as_str()], &column.dtype)?;
+        let null_count = if value.is_none() {
+            statistics.num_rows
+        } else {
+            0
+        };
         let stats = FileColumnStats {
             size_bytes: None,
-            null_count: Some(if value.is_none() {
-                statistics.num_rows
-            } else {
-                0
-            }),
+            null_count: Some(null_count),
             min_value: value.clone(),
             max_value: value,
             contains_nan: None,
@@ -69,21 +59,11 @@ pub(crate) fn map_statistics_by_name(
     Ok(mapping)
 }
 
-fn map_by_name(
-    schema: &Schema,
-    columns: &[&Column],
-    hive_partitions: &HashMap<&str, &str>,
-) -> DucklakeResult<(Vec<NameMapping>, FieldIds)> {
-    let mut field_ids = Vec::new();
-    let mapping = map_fields(schema.fields(), columns, hive_partitions, &mut field_ids)?;
-    Ok((mapping, field_ids))
-}
-
 fn map_fields(
     fields: &Fields,
     columns: &[&Column],
     hive_partitions: &HashMap<&str, &str>,
-    field_ids: &mut FieldIds,
+    field_ids: &mut Vec<i64>,
 ) -> DucklakeResult<Vec<NameMapping>> {
     let hive_entry = |key: &str, column: &Column| NameMapping {
         source_name: key.into(),
@@ -95,14 +75,10 @@ fn map_fields(
     let mut unmapped = columns.to_vec();
     for field in fields {
         let matches = |column: &&Column| column.name.eq_ignore_ascii_case(field.name());
+        // NOTE: Like in DuckLake, a table column is matched by a single column of the file.
         let Some(index) = unmapped.iter().position(matches) else {
-            let reason = if columns.iter().any(matches) {
-                "matches the same table column as another column of the file"
-            } else {
-                "does not exist in the table"
-            };
             return Err(DucklakeError::InvalidChanges(format!(
-                "column '{}' from the file {reason}",
+                "column '{}' from the file does not exist in the table",
                 field.name()
             )));
         };
@@ -114,23 +90,17 @@ fn map_fields(
         }
         mapping.push(entry);
     }
-    unmapped.retain(|column| {
-        let is_hive_partition = hive_partitions.contains_key(column.name.as_str());
-        if is_hive_partition {
+    // Columns that are missing from the file are read from a Hive partition or else as their
+    // initial default, i.e. as null without one.
+    for column in unmapped {
+        if hive_partitions.contains_key(column.name.as_str()) {
             mapping.push(hive_entry(&column.name, column));
+        } else if !column.nullable && column.initial_default.is_none() {
+            return Err(DucklakeError::InvalidChanges(format!(
+                "column '{}' is not nullable and has no default but is missing from the file",
+                column.name
+            )));
         }
-        !is_hive_partition
-    });
-    // Any other columns that are missing from the file are read as their initial default, i.e.
-    // as null without one.
-    if let Some(column) = unmapped
-        .iter()
-        .find(|column| !column.nullable && column.initial_default.is_none())
-    {
-        return Err(DucklakeError::InvalidChanges(format!(
-            "column '{}' is not nullable and has no default but is missing from the file",
-            column.name
-        )));
     }
     Ok(mapping)
 }
@@ -138,7 +108,7 @@ fn map_fields(
 fn map_field(
     field: &Field,
     column: &Column,
-    field_ids: &mut FieldIds,
+    field_ids: &mut Vec<i64>,
 ) -> DucklakeResult<NameMapping> {
     let field_id = column.field_id.unwrap();
     let children = match (field.data_type(), &column.dtype) {
@@ -211,11 +181,11 @@ mod tests {
     #[case::unknown_column(&[("required", ArrowType::Float64), ("other", ArrowType::Int64)], "does not exist")]
     #[case::duplicate_column(
         &[("required", ArrowType::Float64), ("id", ArrowType::Int64), ("ID", ArrowType::Int64)],
-        "matches the same table column"
+        "does not exist"
     )]
     #[case::incompatible_type(&[("required", ArrowType::Float64), ("id", ArrowType::Utf8)], "has type")]
     #[case::missing_required_column(&[("id", ArrowType::Int64)], "missing from the file")]
-    fn test_map_by_name_rejects_incompatible_files(
+    fn test_map_fields_rejects_incompatible_files(
         #[case] fields: &[(&str, ArrowType)],
         #[case] message: &str,
     ) {
@@ -229,11 +199,8 @@ mod tests {
         );
 
         // Act
-        let result = map_by_name(
-            &schema,
-            &columns.iter().collect::<Vec<_>>(),
-            &HashMap::new(),
-        );
+        let columns = columns.iter().collect::<Vec<_>>();
+        let result = map_fields(schema.fields(), &columns, &HashMap::new(), &mut Vec::new());
 
         // Assert
         assert!(result.is_err_and(|err| err.to_string().contains(message)));

@@ -212,7 +212,7 @@ def test_register_hive_partitions(
 @pytest.mark.parametrize(
     ("dtype", "match"),
     [
-        (dl.Int64(), "column 'part' cannot be read from the Hive partition of the file"),
+        (dl.Int64(), "cannot cast Hive partition value 'x' to int64"),
         (dl.Blob(), "Hive partitions of type blob are not supported"),
     ],
     ids=["value", "type"],
@@ -227,5 +227,5 @@ def test_write_data_files_rejects_hive_partition(
     pl.DataFrame({"id": [1]}).write_parquet(path)
 
     # Act & Assert
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(RuntimeError, match=match):
         table.write_data_files(str(path))

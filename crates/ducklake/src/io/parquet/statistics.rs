@@ -52,7 +52,7 @@ pub(crate) async fn read_file_statistics(
 
     let mut column_stats = HashMap::new();
     let parquet_schema = file_metadata.schema_descr();
-    // NOTE: Like DuckLake, this ignores any field IDs of a file that is mapped by name.
+    // NOTE: Like DuckLake, this ignores ANY field IDs of a file that is mapped by name.
     let fields = parquet_schema.root_schema().get_fields();
     let all_fields_have_ids = fields.iter().all(|field| field.get_basic_info().has_id());
 
