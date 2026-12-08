@@ -83,6 +83,9 @@ filterwarnings = [
   "ignore:'crypt' is deprecated and slated for removal:DeprecationWarning",
 ]
 markers = [
+  # NOTE: This marker is registered by pytest-codspeed but must also be declared here for
+  # environments without it since `addopts` references it.
+  "benchmark: mark a test as benchmark",
   "differential: mark a test as differential test run again the DuckDB DuckLake reference implementation",
   "skip_config: mark a test to be skipped for specific combinations of catalog database and/or storage",
 ]
