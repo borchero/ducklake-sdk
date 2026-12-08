@@ -8,8 +8,6 @@ use crate::spec::DucklakeSnapshot;
 use crate::{DucklakeResult, NameMapping, db};
 
 pub(crate) struct CommitState<'a> {
-    mapping_cache: &'a NameMappingCache,
-    original_next_file_id: i64,
     snapshot_id: i64,
     schema_version: i64,
     next_catalog_id: i64,
@@ -20,6 +18,10 @@ pub(crate) struct CommitState<'a> {
     // Map from table ID to table stats. Populated only if provided in input.
     table_stats: Option<HashMap<i64, TableStats>>,
     original_table_stats: Option<Arc<HashMap<i64, TableStats>>>,
+    mapping_cache: &'a NameMappingCache,
+    // The next file ID of the snapshot that this commit builds on: all mappings in the catalog
+    // have a smaller ID.
+    snapshot_next_file_id: i64,
 }
 
 impl<'a> CommitState<'a> {
@@ -32,7 +34,7 @@ impl<'a> CommitState<'a> {
     ) -> Self {
         Self {
             mapping_cache,
-            original_next_file_id: snapshot_info.next_file_id,
+            snapshot_next_file_id: snapshot_info.next_file_id,
             name_mappings: HashMap::new(),
             snapshot_id: snapshot_info.id + 1,
             schema_version: snapshot_info.schema_version + (schema_changed as i64),
@@ -133,7 +135,7 @@ impl<'a> CommitState<'a> {
         }
         if let Some(id) = self
             .mapping_cache
-            .find(&key, self.original_next_file_id)
+            .find(&key, self.snapshot_next_file_id)
             .await?
         {
             return Ok((id, false));

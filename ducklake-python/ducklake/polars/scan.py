@@ -129,6 +129,7 @@ def _scan_ducklake(
             frames.append(lf)
         else:
             unencrypted_files[file.mapping_id].append(file)
+
     for files in unencrypted_files.values():
         lf = _scan_unencrypted_files(table, files, schema, include_file_paths=include_file_paths)
         frames.append(lf)
@@ -228,7 +229,6 @@ def _scan_data_files(
 
     mapping = data_files[0].name_mapping
     if mapping is not None:
-        # NOTE: Polars cannot apply name mappings like DuckLake does, see `_name_mapping`.
         by_name = NameMappedScan(data_files, mapping, schema)
         result = scan(
             by_name.paths,
