@@ -2,6 +2,7 @@ use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
 use crate::DucklakeError;
+use crate::spec::DUCKDB_DIALECT;
 
 /// The result kind of a DuckLake macro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,7 +66,7 @@ impl MacroImplementation {
     /// Create a DuckDB macro implementation.
     pub fn new(sql: impl Into<String>, parameters: Vec<MacroParameter>) -> Self {
         Self {
-            dialect: "duckdb".to_string(),
+            dialect: DUCKDB_DIALECT.to_string(),
             sql: sql.into(),
             parameters,
         }

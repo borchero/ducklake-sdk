@@ -79,7 +79,7 @@ pub(super) fn parse_delete_file(
     delete_file: &DucklakeDeleteFile,
     base_path: &io::DucklakePath,
 ) -> crate::ScanDeleteFile {
-    if delete_file.format != "parquet" {
+    if delete_file.format != PARQUET_FORMAT {
         unimplemented!(
             "Encountered unsupported delete file format '{}'. Currently, only 'parquet' delete files are supported.",
             delete_file.format

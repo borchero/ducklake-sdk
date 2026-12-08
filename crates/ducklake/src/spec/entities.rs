@@ -30,9 +30,6 @@ pub(crate) struct DucklakeColumnMapping {
     pub r#type: Option<String>,
 }
 
-/// The only [`DucklakeColumnMapping::type`] in the specification.
-pub(crate) const MAP_BY_NAME: &str = "map_by_name";
-
 /// Columns can also have tags, those are defined in this table.
 #[ducklake_table]
 pub(crate) struct DucklakeColumnTag {
