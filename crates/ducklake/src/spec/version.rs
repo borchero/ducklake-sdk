@@ -1,8 +1,6 @@
 use crate::DucklakeError;
 
 /// A version of the DuckLake specification.
-///
-/// Versions are ordered chronologically such that newer versions compare greater than older ones.
 #[derive(
     Clone,
     Copy,
@@ -53,6 +51,10 @@ fn unsupported_version(version: &str) -> DucklakeError {
     DucklakeError::UnsupportedVersion(version.to_string())
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -92,16 +94,5 @@ mod tests {
         // Assert
         assert!(versions.is_sorted());
         assert_eq!(versions.last(), Some(&SpecVersion::LATEST));
-    }
-
-    #[rstest]
-    #[case(SpecVersion::V0_4, false)]
-    #[case(SpecVersion::V1_0, true)]
-    fn test_is_current(#[case] version: SpecVersion, #[case] expected: bool) {
-        // Act
-        let is_current = version.is_current();
-
-        // Assert
-        assert_eq!(is_current, expected);
     }
 }

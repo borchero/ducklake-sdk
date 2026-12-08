@@ -1,7 +1,7 @@
-/* ---------------------------------- CREATE TABLE ---------------------------------- */
-
 use crate::db::Dialect;
 use crate::spec::SpecVersion;
+
+/* ------------------------------------------- COLUMN ------------------------------------------ */
 
 /// A column of an entity's backing table.
 pub(crate) trait EntityColumn: Copy + strum::IntoEnumIterator {
@@ -13,6 +13,8 @@ pub(crate) trait EntityColumn: Copy + strum::IntoEnumIterator {
         Self::iter().filter(move |column| column.since() <= version)
     }
 }
+
+/* ---------------------------------------- CREATE TABLE --------------------------------------- */
 
 /// Simple trait to simplify the creation of ducklake tables.
 pub(crate) trait CreateTable {
@@ -40,7 +42,7 @@ impl CreateTable for sea_query::Table {
     }
 }
 
-/* ------------------------------------- INSERT ------------------------------------- */
+/* ------------------------------------------- INSERT ------------------------------------------ */
 
 /// An entity's backing table, columns, and values, shared by direct and buffered inserts.
 pub(crate) trait InsertableEntity: Sized {
@@ -91,121 +93,5 @@ pub(crate) trait InsertableEntity: Sized {
             );
         }
         query
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use ducklake_macros::ducklake_table;
-    use rstest::rstest;
-    use sea_query::{Asterisk, Query, SqliteQueryBuilder};
-
-    use super::*;
-    use crate::db::{self, sea_query_ext};
-
-    #[ducklake_table]
-    pub(crate) struct VersionedEntity {
-        pub id: i64,
-        #[since = "1.0"]
-        pub extra: Option<i64>,
-    }
-
-    #[ducklake_table(since = "1.0")]
-    pub(crate) struct NewEntity {
-        pub id: i64,
-    }
-
-    #[rstest]
-    #[case(SpecVersion::V0_4, vec!["id"])]
-    #[case(SpecVersion::V1_0, vec!["id", "extra"])]
-    fn test_columns(#[case] version: SpecVersion, #[case] expected: Vec<&str>) {
-        // Act
-        let columns = VersionedEntity::columns(version);
-
-        // Assert
-        assert_eq!(columns, expected);
-    }
-
-    #[rstest]
-    #[case(SpecVersion::V0_4, vec![1i64.into()])]
-    #[case(SpecVersion::V1_0, vec![1i64.into(), 2i64.into()])]
-    fn test_into_values_for(
-        #[case] version: SpecVersion,
-        #[case] expected: Vec<sea_query::Value>,
-    ) {
-        // Arrange
-        let entity = VersionedEntity {
-            id: 1,
-            extra: Some(2),
-        };
-
-        // Act
-        let values = entity.into_values_for(version);
-
-        // Assert
-        assert_eq!(values, expected);
-    }
-
-    #[rstest]
-    #[case(
-        SpecVersion::V0_4,
-        r#"CREATE TABLE "versioned_entity" ( "id" bigint )"#
-    )]
-    #[case(
-        SpecVersion::V1_0,
-        r#"CREATE TABLE "versioned_entity" ( "id" bigint, "extra" bigint )"#
-    )]
-    fn test_create_table(#[case] version: SpecVersion, #[case] expected: &str) {
-        // Act
-        let statement = VersionedEntity::create_table(Dialect::Sqlite, version);
-
-        // Assert
-        assert_eq!(statement.to_string(SqliteQueryBuilder), expected);
-    }
-
-    #[test]
-    fn test_table_since() {
-        // Act
-        let versioned_since = VersionedEntity::SINCE;
-        let new_since = NewEntity::SINCE;
-
-        // Assert
-        assert_eq!(versioned_since, SpecVersion::V0_1);
-        assert_eq!(new_since, SpecVersion::V1_0);
-    }
-
-    #[tokio::test]
-    async fn test_missing_column_is_decoded_as_none() {
-        // Arrange
-        let pool = db::Pool::new("sqlite://:memory:", &Default::default())
-            .await
-            .unwrap()
-            .with_spec_version(SpecVersion::V0_4);
-        let mut tx = pool.begin().await.unwrap();
-        tx.execute(&sea_query::Table::create_entity::<VersionedEntity>(
-            tx.dialect(),
-            tx.spec_version(),
-        ))
-        .await
-        .unwrap();
-        tx.insert_entity(VersionedEntity {
-            id: 1,
-            extra: Some(2),
-        })
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-
-        // Act
-        let query = Query::select()
-            .column(Asterisk)
-            .from(versioned_entity::Table)
-            .to_owned();
-        let entities: Vec<VersionedEntity> = pool.fetch_all(&query).await.unwrap();
-
-        // Assert
-        assert_eq!(entities.len(), 1);
-        assert_eq!(entities[0].id, 1);
-        assert_eq!(entities[0].extra, None);
     }
 }

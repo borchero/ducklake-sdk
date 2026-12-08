@@ -94,8 +94,7 @@ impl Transaction<'_> {
         filter: Condition,
     ) -> DucklakeResult<()> {
         let table = table.into_table_ref();
-        let version = self.spec_version;
-        let all_columns: Vec<_> = C::iter_in(version).collect();
+        let all_columns: Vec<_> = C::iter_in(self.spec_version).collect();
         self.execute_batches(&rows, self.dialect().max_rows_per_key_batch(K), |rows| {
             let select = Query::select()
                 .exprs(all_columns.iter().map(|column| {

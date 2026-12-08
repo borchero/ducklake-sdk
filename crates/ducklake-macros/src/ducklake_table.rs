@@ -37,7 +37,7 @@ fn parse_args(args: proc_macro2::TokenStream) -> syn::Result<Args> {
             if result.since.is_some() {
                 return Err(meta.error("duplicate `since`"));
             }
-            result.since = Some(spec_version(&meta.value()?.parse::<syn::LitStr>()?)?);
+            result.since = Some(spec_version(&meta.value()?.parse::<syn::LitStr>()?));
             Ok(())
         } else {
             Err(meta.error("expected `table_name = \"...\"` or `since = \"...\"`"))
@@ -48,25 +48,9 @@ fn parse_args(args: proc_macro2::TokenStream) -> syn::Result<Args> {
 }
 
 /// Translate a version literal such as `"1.1"` into the matching `SpecVersion` variant.
-fn spec_version(literal: &syn::LitStr) -> syn::Result<proc_macro2::TokenStream> {
-    let value = literal.value();
-    let error = || {
-        syn::Error::new(
-            literal.span(),
-            "expected a version of the form `major.minor`",
-        )
-    };
-    let (major, minor) = value.split_once('.').ok_or_else(error)?;
-    // NOTE: Only canonical decimal numbers are accepted such that the literal matches the version's
-    //  string representation (e.g. `+1.0` or `1.00` must not be accepted).
-    let is_component = |s: &str| {
-        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))
-    };
-    if !is_component(major) || !is_component(minor) {
-        return Err(error());
-    }
-    let variant = format_ident!("V{}_{}", major, minor);
-    Ok(quote! { crate::spec::SpecVersion::#variant })
+fn spec_version(literal: &syn::LitStr) -> proc_macro2::TokenStream {
+    let variant = format_ident!("V{}", literal.value().replace('.', "_"));
+    quote! { crate::spec::SpecVersion::#variant }
 }
 
 fn initial_spec_version() -> proc_macro2::TokenStream {
@@ -252,7 +236,7 @@ impl<'a> Field<'a> {
                             ..
                         }),
                     ..
-                }) => spec_version(literal),
+                }) => Ok(spec_version(literal)),
                 _ => Err(syn::Error::new_spanned(
                     attr,
                     "#[since] must be of the form `#[since = \"major.minor\"]`",
