@@ -60,7 +60,7 @@ fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2:
     let snake_name_str = camel_name.to_string().to_snake_case();
     let snake_name = format_ident!("{}", snake_name_str);
     let table_name = args.table_name.unwrap_or(snake_name_str);
-    let table_since = args.since.unwrap_or_else(|| spec_version("0.1"));
+    let table_since = args.since.unwrap_or_else(|| spec_version("1.0"));
 
     let syn::Data::Struct(syn::DataStruct {
         fields: syn::Fields::Named(fields),
@@ -205,7 +205,7 @@ impl<'a> Field<'a> {
             is_not_null,
             is_primary_key,
             column_type,
-            since: since.unwrap_or_else(|| spec_version("0.1")),
+            since: since.unwrap_or_else(|| spec_version("1.0")),
         }
     }
 

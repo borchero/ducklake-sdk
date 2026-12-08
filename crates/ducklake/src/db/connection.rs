@@ -37,7 +37,7 @@ macro_rules! dispatch_connection {
 
 impl Pool {
     pub(crate) async fn acquire(&self) -> DucklakeResult<Connection> {
-        Ok(match &self.inner {
+        Ok(match &self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => Connection::Postgres(pool.acquire().await?),
             #[cfg(feature = "mysql")]

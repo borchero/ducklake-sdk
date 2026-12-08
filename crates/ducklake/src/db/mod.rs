@@ -27,7 +27,7 @@ use crate::{DatabaseOptions, DucklakeError, DucklakeResult};
 /// Dispatches an operation over the concrete database backend behind a [`Pool`].
 macro_rules! dispatch_pool {
     ($self:ident, $pool:ident => $call:expr) => {
-        match &$self.inner {
+        match &$self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres($pool) => $call,
             #[cfg(feature = "mysql")]
@@ -58,9 +58,7 @@ mod batch;
 
 /// Connection pool to a dynamic database backend (Postgres, MySQL, SQLite).
 #[derive(Clone)]
-pub(crate) struct Pool {
-    inner: AnyPool,
-}
+pub(crate) struct Pool(AnyPool);
 
 #[derive(Clone)]
 enum AnyPool {
@@ -74,7 +72,7 @@ enum AnyPool {
 
 impl Pool {
     pub(crate) fn dialect(&self) -> Dialect {
-        match self.inner {
+        match self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(_) => Dialect::Postgres,
             #[cfg(feature = "mysql")]
@@ -86,7 +84,7 @@ impl Pool {
 
     /// Whether two pools connect to the same catalog database.
     pub(crate) fn is_same_catalog(&self, other: &Self) -> bool {
-        match (&self.inner, &other.inner) {
+        match (&self.0, &other.0) {
             #[cfg(feature = "postgres")]
             (AnyPool::Postgres(this), AnyPool::Postgres(other)) => {
                 let this = this.connect_options();
@@ -111,7 +109,6 @@ impl Pool {
         }
     }
 
-    /// Create a new pool for the database at the provided URL.
     pub(crate) async fn new(url: &str, options: &DatabaseOptions) -> DucklakeResult<Self> {
         let pool = if url.starts_with("postgresql://") || url.starts_with("postgres://") {
             #[cfg(feature = "postgres")]
@@ -149,7 +146,7 @@ impl Pool {
         } else {
             return Err(DucklakeError::UnsupportedDatabase(url.to_string()));
         };
-        Ok(Pool { inner: pool })
+        Ok(Pool(pool))
     }
 
     pub(crate) async fn close(&self) {
@@ -159,7 +156,7 @@ impl Pool {
     }
 
     pub(crate) async fn list_tables(&self) -> DucklakeResult<Vec<String>> {
-        let tables: Vec<(String,)> = match &self.inner {
+        let tables: Vec<(String,)> = match &self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => {
                 let sql = "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()";
@@ -183,7 +180,7 @@ impl Pool {
     }
 
     pub(crate) async fn table_exists(&self, table_name: &str) -> DucklakeResult<bool> {
-        let result: (bool,) = match &self.inner {
+        let result: (bool,) = match &self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => {
                 let sql = "SELECT to_regclass($1) IS NOT NULL";
@@ -277,7 +274,7 @@ impl Pool {
     ) -> DucklakeResult<RecordBatch> {
         let (sql, values) = query.to_sql(self.dialect());
         log_sql(sql.as_str(), Some(&values));
-        match &self.inner {
+        match &self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => {
                 let rows = sqlx::query_with(sql, values).fetch(pool);
@@ -296,7 +293,7 @@ impl Pool {
     pub(crate) async fn begin(&self) -> DucklakeResult<Transaction<'static>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
-        let tx = match &self.inner {
+        let tx = match &self.0 {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => AnyTransaction::Postgres(pool.begin_with(sql).await?),
             #[cfg(feature = "mysql")]
