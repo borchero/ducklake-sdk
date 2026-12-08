@@ -66,7 +66,7 @@ def test_read_name_mapping(
     conn.execute("ALTER TABLE test ADD added BIGINT DEFAULT 42")
     conn.execute("DELETE FROM test WHERE key = 1")
     table = ducklake.table("test")
-    expected = conn.execute("SELECT * FROM test ORDER BY key").pl()
+    expected = conn.sql("SELECT * FROM test ORDER BY key").pl()
 
     # Act
     actual = table.read_polars(include_file_paths="path").sort("key")
@@ -130,7 +130,7 @@ def test_read_by_name(
     path.parent.mkdir(exist_ok=True)
     pq.write_table(data, path)
     conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{path}')")
-    expected = conn.execute("SELECT * FROM test ORDER BY id").pl()
+    expected = conn.sql("SELECT * FROM test ORDER BY id").pl()
 
     # Act
     actual = ducklake.table("test").read_polars().sort("id")
@@ -155,7 +155,7 @@ def test_read_typed_hive_partitions(
     ducklake: dl.Ducklake, conn: duckdb.DuckDBPyConnection
 ) -> None:
     # Arrange
-    expected = conn.execute("SELECT * FROM test ORDER BY id").pl()
+    expected = conn.sql("SELECT * FROM test ORDER BY id").pl()
 
     # Act
     actual = ducklake.table("test").read_polars().sort("id")
@@ -176,7 +176,7 @@ def test_filter_hive_partitions(
     ducklake: dl.Ducklake, conn: duckdb.DuckDBPyConnection, predicate: pl.Expr, condition: str
 ) -> None:
     # Arrange
-    expected = conn.execute(f"SELECT * FROM test WHERE {condition} ORDER BY id").pl()
+    expected = conn.sql(f"SELECT * FROM test WHERE {condition} ORDER BY id").pl()
 
     # Act
     actual = ducklake.table("test").scan_polars().filter(predicate).sort("id").collect()

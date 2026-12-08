@@ -99,7 +99,7 @@ impl Ducklake {
             data_path: options.data_path,
             encrypted: options.encrypted,
         };
-        let spec_version = spec::SpecVersion::LATEST;
+        let spec_version = options.spec_version;
         spec::init_catalog(&pool, spec_version, config).await?;
 
         // Create the ducklake instance
@@ -199,7 +199,8 @@ impl Ducklake {
         let has_travel_snapshot = travel_snapshot.is_some();
 
         // Initialize the caches
-        let snapshot_cache = SnapshotCache::new(pool.clone(), conn, travel_snapshot).await?;
+        let snapshot_cache =
+            SnapshotCache::new(pool.clone(), spec_version, conn, travel_snapshot).await?;
         let metadata_cache = MetadataCache::new(pool.clone(), spec_version, conn).await?;
 
         // Determine the access mode

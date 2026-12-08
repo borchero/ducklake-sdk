@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from .options import DatabaseOptions
 
 
+# NOTE: The version of the DuckLake specification used for new catalogs is only configurable for
+#  testing. New catalogs always implement the latest version otherwise.
+_SPEC_VERSION: str | None = None
+
+
 def create(
     catalog_url: str | sa.URL,
     *,
@@ -62,6 +67,7 @@ def create(
         time_zone,
         database_options if database_options is not None else {},
         encrypted,
+        _SPEC_VERSION,
     )
     return Ducklake._from_pyducklake(pyducklake, connection_args, storage_option_set)
 
@@ -91,8 +97,12 @@ def connect(
         readonly: Whether to open the connection in read-only mode. Unlike `at`, a read-only
             connection still follows the latest snapshot for reads; it only rejects writes. Any
             attempt to make modifications will raise an exception.
-        upgrade: Whether to automatically upgrade to the latest supported catalog version if the
-            catalog database is still on an older version.
+        upgrade: Whether to upgrade the catalog database to the latest version of the DuckLake
+            specification (currently v1.1). Catalogs implementing DuckLake v1.0 or v1.1 can be
+            used without upgrading them; features that require a newer version of the
+            specification are unavailable for older catalogs. Catalogs implementing a version
+            older than v1.0 must be upgraded. Upgrades are irreversible: make sure that all
+            clients of the catalog (e.g. DuckDB) support the latest version before upgrading.
         storage_options: Optional dictionary of storage options. These may be provided to connect
             to cloud storage services. If not provided, storage options will be inferred from
             environment variables.

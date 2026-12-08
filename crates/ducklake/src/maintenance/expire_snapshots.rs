@@ -17,7 +17,7 @@ use sea_query::{
 };
 
 use super::DryRun;
-use super::utils::LookupTableHandle;
+use super::utils::{LookupTableHandle, ensure_no_nested_schemas};
 use crate::catalog::Catalog;
 use crate::ducklake::SnapshotAccess;
 use crate::spec::*;
@@ -85,6 +85,8 @@ impl Ducklake {
         filter: SnapshotFilter,
         dry_run: DryRun,
     ) -> DucklakeResult<Vec<SnapshotMetadata>> {
+        ensure_no_nested_schemas(self.conn.pool(), self.conn.spec_version()).await?;
+
         // NOTE: We must fetch the catalog before we start the transaction as we could otherwise
         //  deadlock if there's only one connection in the connection pool.
         let catalog = if matches!(dry_run, DryRun::No) {
@@ -163,7 +165,7 @@ async fn expire_snapshots(
     //   tables with expired catalog objects. Generally, it is easier to delete from these tables
     //   as we don't need to keep versions around (as for tables) or simply anti-join against
     //   other tables.
-    delete_expired_catalog_objects(tx).await?;
+    delete_expired_catalog_objects(tx, spec_version).await?;
 
     table_ids.drop(tx).await?;
     Ok(())
@@ -506,7 +508,10 @@ fn build_deletion_file_path(
 
 /* -------------------------------------- METADATA TABLES -------------------------------------- */
 
-async fn delete_expired_catalog_objects(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
+async fn delete_expired_catalog_objects(
+    tx: &mut db::Transaction<'_>,
+    spec_version: SpecVersion,
+) -> DucklakeResult<()> {
     macro_rules! delete_from_catalog_table(
         ($table:ident) => {{
             let query = Query::delete()
@@ -553,11 +558,14 @@ async fn delete_expired_catalog_objects(tx: &mut db::Transaction<'_>) -> Ducklak
     // First, we delete from catalog tables
     delete_from_catalog_table!(ducklake_schema);
     delete_from_catalog_table!(ducklake_tag);
+    if spec_version >= SpecVersion::V1_1 {
+        delete_from_catalog_table!(ducklake_view_column_tag);
+    }
     delete_from_catalog_table!(ducklake_macro);
     delete_from_catalog_table!(ducklake_view);
 
-    // Then, we delete from dependent tables
-    delete_from_dependent_table!(ducklake_snapshot_changes, ducklake_snapshot, SnapshotId);
+    // Then, we delete from dependent tables. NOTE: The changes of expired snapshots are retained,
+    //  such that a transaction that started before the snapshots still detects conflicts.
     delete_from_dependent_table!(ducklake_name_mapping, ducklake_column_mapping, MappingId);
     delete_from_dependent_table!(ducklake_macro_impl, ducklake_macro, MacroId);
     delete_from_dependent_table!(ducklake_macro_parameters, ducklake_macro, MacroId);

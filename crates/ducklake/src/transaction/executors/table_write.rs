@@ -64,6 +64,7 @@ pub(crate) async fn write_table_data(
             encryption_key: data_file.encryption_key.clone(),
             mapping_id,
             partial_max: None,
+            row_group_count: data_file.num_row_groups.map(|c| c as i64),
         };
         files.data_files.push(ducklake_data_file);
 
@@ -82,6 +83,7 @@ pub(crate) async fn write_table_data(
                 footer_size: delete_file.footer_size_bytes.map(|size| size as i64),
                 encryption_key: delete_file.encryption_key.clone(),
                 partial_max: None,
+                row_group_count: delete_file.num_row_groups.map(|c| c as i64),
             });
         }
 
@@ -124,6 +126,8 @@ pub(crate) async fn write_table_data(
                 max_value: stats.max_value.as_ref().map(|v| v.to_string()),
                 contains_nan: stats.contains_nan,
                 extra_stats: None, // TODO: Support extra stats
+                min_is_exact: None,
+                max_is_exact: None,
             };
             files.column_stats.push(ducklake_column_stat);
         }
@@ -229,21 +233,17 @@ pub(crate) async fn write_table_inline_data(
         let end_snapshot = std::iter::repeat_n(Option::<i64>::None, num_rows);
 
         let mut fields = batch.schema().fields().to_vec();
-        fields.push(Arc::new(ArrowField::new(
-            "row_id",
-            ArrowDataType::Int64,
-            true,
-        )));
-        fields.push(Arc::new(ArrowField::new(
-            "begin_snapshot",
-            ArrowDataType::Int64,
-            true,
-        )));
-        fields.push(Arc::new(ArrowField::new(
-            "end_snapshot",
-            ArrowDataType::Int64,
-            true,
-        )));
+        for column in [
+            ducklake_inlined_data::Column::RowId,
+            ducklake_inlined_data::Column::BeginSnapshot,
+            ducklake_inlined_data::Column::EndSnapshot,
+        ] {
+            fields.push(Arc::new(ArrowField::new(
+                DucklakeInlinedData::column_name(column, state.spec_version()),
+                ArrowDataType::Int64,
+                true,
+            )));
+        }
         let new_schema = Arc::new(ArrowSchema::new(fields));
 
         let mut columns = batch.columns().to_vec();

@@ -7,6 +7,7 @@ use itertools::EitherOrBoth;
 
 use super::changes::Change;
 use super::{CommitDataFile, CommitInlineData, IfExistsStrategy, Transaction};
+use crate::spec::{DucklakeInlinedData, SpecVersion};
 use crate::{
     Column,
     ColumnName,
@@ -167,6 +168,16 @@ impl<'a> Transaction<'a> {
         // return the existing table
         if matches!(if_exists, IfExistsStrategy::Skip) && self.catalog().table(&name).is_ok() {
             return Ok(TransactionTable::new(self, name));
+        }
+
+        // Ensure that no column clashes with the internal columns of inlined data tables
+        let schema_id = self
+            .catalog()
+            .schema(&name.schema)
+            .ok()
+            .and_then(|schema| schema.id());
+        for column in &columns {
+            self.ensure_column_name_not_reserved(&column.name, schema_id, None)?;
         }
 
         // Prepare the path
@@ -453,6 +464,7 @@ impl<'a> Transaction<'a> {
                     num_rows: stats.num_rows,
                     file_size_bytes: stats.file_size_bytes,
                     footer_size_bytes: stats.footer_size_bytes,
+                    num_row_groups: stats.num_row_groups,
                     partition_values: if data_file.partition_values.is_some() {
                         data_file.partition_values
                     } else {
@@ -507,6 +519,7 @@ impl<'a> Transaction<'a> {
                                 num_deletes: delete_file.num_deletes,
                                 file_size_bytes: delete_file.file_size_bytes,
                                 footer_size_bytes: delete_file.footer_size_bytes,
+                                num_row_groups: delete_file.num_row_groups,
                             })
                         })
                         .collect::<DucklakeResult<_>>()?,
@@ -705,6 +718,9 @@ impl<'a> Transaction<'a> {
         column: Column,
         parent_path: &ColumnName,
     ) -> DucklakeResult<()> {
+        if parent_path.as_ref().is_empty() {
+            self.ensure_table_column_name_not_reserved(table_name, &column.name)?;
+        }
         let mut table = Arc::make_mut(&mut self.catalog).table_mut(table_name)?;
         table.ensure_next_column_id(&self.pool).await?;
         let (parent_column_ref, column_refs) =
@@ -730,6 +746,50 @@ impl<'a> Transaction<'a> {
             self.changes.push(Change::RemoveTableColumn { column_ref });
         }
         Ok(())
+    }
+}
+
+/* ------------------------------------- RESERVED COLUMNS ------------------------------------- */
+
+impl Transaction<'_> {
+    /// Ensure that the name of a new top-level column of the provided table does not clash with
+    /// the internal columns of inlined data tables.
+    fn ensure_table_column_name_not_reserved(
+        &self,
+        table_name: &QualifiedName,
+        name: &str,
+    ) -> DucklakeResult<()> {
+        let table = self.catalog().table(table_name)?;
+        self.ensure_column_name_not_reserved(name, table.parent_schema().id(), table.id())
+    }
+
+    /// Ensure that the name of a new top-level column of a table in the provided schema does not
+    /// clash with the internal columns of inlined data tables.
+    fn ensure_column_name_not_reserved(
+        &self,
+        name: &str,
+        schema_id: Option<i64>,
+        table_id: Option<i64>,
+    ) -> DucklakeResult<()> {
+        let version = self.spec_version;
+        if !DucklakeInlinedData::is_reserved_column_name(name, version) {
+            return Ok(());
+        }
+        if version >= SpecVersion::V1_1 {
+            return Err(DucklakeError::InvalidColumnName {
+                name: name.to_string(),
+                reason: "names starting with '_ducklake_' are reserved for internal use",
+            });
+        }
+        // NOTE: Before DuckLake v1.1, the names are only reserved if data inlining is enabled
+        let metadata = self.metadata.table_metadata(schema_id, table_id);
+        if metadata.data_inlining_row_limit == 0 {
+            return Ok(());
+        }
+        Err(DucklakeError::InvalidColumnName {
+            name: name.to_string(),
+            reason: "the name is reserved for internal use while data inlining is enabled, disable data inlining by setting 'data_inlining_row_limit' to 0 or upgrade the catalog",
+        })
     }
 }
 
@@ -803,6 +863,9 @@ impl<'a> Transaction<'a> {
     ) -> DucklakeResult<()> {
         if column.0.last().unwrap() == new_name {
             return Ok(());
+        }
+        if column.0.len() == 1 {
+            self.ensure_table_column_name_not_reserved(table_name, new_name)?;
         }
 
         let mut table = self.catalog_mut().table_mut(table_name)?;

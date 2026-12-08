@@ -21,6 +21,8 @@ impl FromPyObject<'_, '_> for Wrap<WriteDataFile> {
                 statistics_obj.getattr("file_size_bytes")?.extract()?;
             let footer_size_bytes: Option<usize> =
                 statistics_obj.getattr("footer_size_bytes")?.extract()?;
+            let num_row_groups: Option<usize> =
+                statistics_obj.getattr("num_row_groups")?.extract()?;
             let column_stats_dict: Bound<'_, PyDict> = statistics_obj
                 .getattr("column_stats")?
                 .to_owned()
@@ -37,6 +39,7 @@ impl FromPyObject<'_, '_> for Wrap<WriteDataFile> {
                 num_rows,
                 file_size_bytes,
                 footer_size_bytes,
+                num_row_groups,
                 column_stats,
             })
         };

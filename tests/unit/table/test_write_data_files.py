@@ -184,7 +184,7 @@ def test_register_hive_partitions(
     # Arrange
     table = ducklake.create_table("test", {"id": dl.Int64(), "part": dl.Varchar()})
     files = []
-    for i, directory in enumerate(["part=a%20b", "part=NULL", "part=c"]):
+    for i, directory in enumerate(["part=a%20b", "part=__HIVE_DEFAULT_PARTITION__", "part=c"]):
         path = tmp_path / directory / "data.parquet"
         path.parent.mkdir()
         data = pl.DataFrame({"id": [i]})

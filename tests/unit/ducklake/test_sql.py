@@ -128,7 +128,7 @@ def test_scan_duckdb_uses_connection_time_zone(
         table.sink_polars(pl.LazyFrame({"x": series}))
 
         # Act
-        result = table.scan_duckdb().project("x::VARCHAR").fetchone()
+        result = table.scan_duckdb().project("x::VARCHAR").fetchall()
 
         # Assert
-        assert result == ("2024-07-01 14:00:00+02",)
+        assert result == [("2024-07-01 14:00:00+02",)]

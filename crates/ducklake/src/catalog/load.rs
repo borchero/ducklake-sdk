@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use itertools::Itertools;
 use sea_query::{Asterisk, ExprTrait, Query};
@@ -141,6 +141,42 @@ impl Catalog {
             pool.fetch_all(&sort_infos_query),
             pool.fetch_all(&sort_expressions_query),
         )?;
+
+        // NOTE: Nested schemas (introduced in DuckLake v1.1) are not supported yet. They are
+        //  hidden along with all of their contents.
+        let nested_schemas: HashSet<i64> = fetched_schemas
+            .iter()
+            .filter(|schema| schema.parent_schema_id.is_some())
+            .map(|schema| schema.schema_id)
+            .collect();
+        let (fetched_schemas, fetched_tables, fetched_views, fetched_macros) =
+            if nested_schemas.is_empty() {
+                (
+                    fetched_schemas,
+                    fetched_tables,
+                    fetched_views,
+                    fetched_macros,
+                )
+            } else {
+                (
+                    fetched_schemas
+                        .into_iter()
+                        .filter(|schema| !nested_schemas.contains(&schema.schema_id))
+                        .collect(),
+                    fetched_tables
+                        .into_iter()
+                        .filter(|table| !nested_schemas.contains(&table.schema_id))
+                        .collect(),
+                    fetched_views
+                        .into_iter()
+                        .filter(|view| !nested_schemas.contains(&view.schema_id))
+                        .collect(),
+                    fetched_macros
+                        .into_iter()
+                        .filter(|macro_| !nested_schemas.contains(&macro_.schema_id))
+                        .collect(),
+                )
+            };
 
         // Group all relevant data by the keys we need to filter by below. This avoids a bunch
         // of linear searches and memcopies later on.

@@ -32,6 +32,7 @@ mod v0_2;
 mod v0_3;
 mod v0_4;
 mod v1_0;
+mod v1_1;
 
 async fn upgrade(conn: &mut db::Connection, version: SpecVersion) -> DucklakeResult<()> {
     let mut tx = conn.begin().await?;
@@ -41,6 +42,7 @@ async fn upgrade(conn: &mut db::Connection, version: SpecVersion) -> DucklakeRes
         SpecVersion::V0_3 => v0_3::upgrade(&mut tx).await?,
         SpecVersion::V0_4 => v0_4::upgrade(&mut tx).await?,
         SpecVersion::V1_0 => v1_0::upgrade(&mut tx).await?,
+        SpecVersion::V1_1 => v1_1::upgrade(&mut tx).await?,
     }
     set_version(&mut tx, version).await?;
     tx.commit().await?;

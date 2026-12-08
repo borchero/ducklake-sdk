@@ -65,7 +65,7 @@ jobs:
 
   unit-tests-py:
     name: |
-      Unit Tests (${{ matrix.python-version }} - ${{ matrix.database }} - ${{ matrix.storage }})
+      Unit Tests (${{ matrix.python-version }} - ${{ matrix.database }} - ${{ matrix.storage }} - v${{ matrix.spec-version || '1.1' }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,7 +76,21 @@ jobs:
         python-version: [py314]
         database: [sqlite, postgres, mysql]
         storage: [local, s3, gcs, azure]
+        spec-version: ["1.1"]
         include:
+          # Exercise catalogs implementing older versions of the DuckLake specification.
+          - python-version: py314
+            database: sqlite
+            storage: local
+            spec-version: "1.0"
+          - python-version: py314
+            database: postgres
+            storage: local
+            spec-version: "1.0"
+          - python-version: py314
+            database: mysql
+            storage: local
+            spec-version: "1.0"
           - python-version: py313
             database: sqlite
             storage: local
@@ -147,7 +161,9 @@ jobs:
             -v ./dev/gcs-proxy.nginx.conf:/etc/nginx/conf.d/default.conf:ro \
             nginx:latest
       - name: Run tests with coverage
-        run: pixi run test-py-coverage -v --catalog ${{ matrix.database }} --storage ${{ matrix.storage }}
+        run: |
+          pixi run test-py-coverage -v --catalog ${{ matrix.database }} --storage ${{ matrix.storage }} \
+            --spec-version ${{ matrix.spec-version || '1.1' }}
         env:
           AWS_ENDPOINT_URL: http://localhost:9000
           AWS_ACCESS_KEY_ID: rustfsadmin

@@ -1,18 +1,19 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use sea_query::{Asterisk, ExprTrait, Query};
+use sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 
 use super::catalog::{CatalogCache, LazyCatalog};
 use super::table_stats::{LazyTableStats, TableStatsCache};
 use crate::caches::{NameMappingCache, TableStats};
 use crate::catalog::Catalog;
 use crate::spec::*;
-use crate::{DucklakeResult, db};
+use crate::{DucklakeError, DucklakeResult, db};
 
 #[derive(Clone)]
 pub(crate) struct SnapshotCache {
     pool: db::Pool,
+    spec_version: SpecVersion,
     catalog_cache: CatalogCache,
     table_stats_cache: TableStatsCache,
     name_mappings: NameMappingCache,
@@ -22,6 +23,7 @@ pub(crate) struct SnapshotCache {
 impl SnapshotCache {
     pub(crate) async fn new(
         pool: db::Pool,
+        spec_version: SpecVersion,
         conn: &mut db::Connection,
         snapshot_info: Option<SnapshotInfo>,
     ) -> DucklakeResult<Self> {
@@ -29,7 +31,7 @@ impl SnapshotCache {
         let table_stats_cache = TableStatsCache::new(pool.clone());
         let snapshot_info = match snapshot_info {
             Some(snapshot_info) => snapshot_info,
-            None => SnapshotInfo::load_latest(conn).await?,
+            None => SnapshotInfo::load_latest(conn, spec_version).await?,
         };
         let current = Arc::new(Snapshot::new(
             snapshot_info,
@@ -39,6 +41,7 @@ impl SnapshotCache {
         let cache = Self {
             name_mappings: NameMappingCache::new(pool.clone()),
             pool,
+            spec_version,
             catalog_cache,
             table_stats_cache,
             current: Arc::new(RwLock::new(current)),
@@ -49,7 +52,8 @@ impl SnapshotCache {
     /* ------------------------------------------ GET ------------------------------------------ */
 
     pub(crate) async fn get_latest(&self) -> DucklakeResult<Arc<Snapshot>> {
-        let snapshot_info = SnapshotInfo::load_latest(&mut self.pool.acquire().await?).await?;
+        let mut conn = self.pool.acquire().await?;
+        let snapshot_info = SnapshotInfo::load_latest(&mut conn, self.spec_version).await?;
         let snapshot = self.insert_snapshot(snapshot_info);
         Ok(snapshot)
     }
@@ -177,10 +181,35 @@ pub(crate) struct SnapshotInfo {
 }
 
 impl SnapshotInfo {
-    async fn load_latest(conn: &mut db::Connection) -> DucklakeResult<Self> {
-        // Read the latest snapshot
+    async fn load_latest(
+        conn: &mut db::Connection,
+        spec_version: SpecVersion,
+    ) -> DucklakeResult<Self> {
+        #[derive(sqlx::FromRow)]
+        struct LatestSnapshot {
+            #[sqlx(flatten)]
+            snapshot: DucklakeSnapshot,
+            catalog_version: Option<String>,
+        }
+
+        // Read the latest snapshot along with the catalog version. The version allows detecting
+        // that the catalog was upgraded by another connection without an additional query.
+        let catalog_version = Query::select()
+            .expr(ducklake_metadata::Column::Value.col().max())
+            .from(ducklake_metadata::Table)
+            .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
+            .to_owned();
         let query = Query::select()
             .column(Asterisk)
+            .expr_as(
+                Expr::SubQuery(
+                    None,
+                    Box::new(sea_query::SubQueryStatement::SelectStatement(
+                        catalog_version,
+                    )),
+                ),
+                Alias::new("catalog_version"),
+            )
             .from(ducklake_snapshot::Table)
             .order_by(
                 ducklake_snapshot::Column::SnapshotId,
@@ -188,10 +217,18 @@ impl SnapshotInfo {
             )
             .limit(1)
             .to_owned();
-        let snapshot: DucklakeSnapshot = conn.fetch_one(&query).await?;
+        let latest: LatestSnapshot = conn.fetch_one(&query).await?;
+        if let Some(catalog_version) = latest.catalog_version
+            && catalog_version != spec_version.as_str()
+        {
+            return Err(DucklakeError::CatalogVersionChanged {
+                current: spec_version.to_string(),
+                new: catalog_version,
+            });
+        }
 
         // Translate into snapshot struct
-        Ok(snapshot.into())
+        Ok(latest.snapshot.into())
     }
 
     pub(crate) async fn load_for_id(
@@ -328,7 +365,9 @@ mod tests {
         .await
         .unwrap();
         let mut conn = pool.acquire().await.unwrap();
-        SnapshotCache::new(pool, &mut conn, None).await.unwrap()
+        SnapshotCache::new(pool, crate::spec::SpecVersion::LATEST, &mut conn, None)
+            .await
+            .unwrap()
     }
 
     #[rstest::rstest]

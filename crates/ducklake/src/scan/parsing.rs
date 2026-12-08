@@ -41,6 +41,7 @@ pub(super) fn parse_data_file(
         num_rows: data_file.record_count as usize,
         file_size_bytes: data_file.file_size_bytes.map(|s| s as usize),
         footer_size_bytes: data_file.footer_size.map(|s| s as usize),
+        num_row_groups: data_file.row_group_count.map(|c| c as usize),
         column_stats,
     };
     Ok((path, statistics, hive_partition_values))
@@ -92,6 +93,7 @@ pub(super) fn parse_delete_file(
         num_deletes: delete_file.delete_count.unwrap_or_default() as usize,
         file_size_bytes: delete_file.file_size_bytes.map(|s| s as usize),
         footer_size_bytes: delete_file.footer_size.map(|s| s as usize),
+        num_row_groups: delete_file.row_group_count.map(|c| c as usize),
     }
 }
 
@@ -129,6 +131,7 @@ mod tests {
             encryption_key: None,
             mapping_id: None,
             partial_max: None,
+            row_group_count: None,
         }
     }
 
@@ -152,6 +155,7 @@ mod tests {
             footer_size: Some(32),
             encryption_key: None,
             partial_max: None,
+            row_group_count: None,
         }
     }
 
@@ -172,6 +176,8 @@ mod tests {
             max_value: max.map(String::from),
             contains_nan: None,
             extra_stats: None,
+            min_is_exact: None,
+            max_is_exact: None,
         }
     }
 

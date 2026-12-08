@@ -24,11 +24,13 @@ pub(crate) enum SpecVersion {
     V0_4,
     #[strum(serialize = "1.0")]
     V1_0,
+    #[strum(serialize = "1.1")]
+    V1_1,
 }
 
 impl SpecVersion {
     /// The most recent version of the specification. New catalogs are created with this version.
-    pub(crate) const LATEST: Self = Self::V1_0;
+    pub(crate) const LATEST: Self = Self::V1_1;
 
     /// The oldest version of the specification that can be used without upgrading the catalog.
     pub(crate) const MIN_CURRENT: Self = Self::V1_0;
@@ -91,5 +93,17 @@ mod tests {
         // Assert
         assert!(versions.is_sorted());
         assert_eq!(versions.last(), Some(&SpecVersion::LATEST));
+    }
+
+    #[rstest]
+    #[case(SpecVersion::V0_4, false)]
+    #[case(SpecVersion::V1_0, true)]
+    #[case(SpecVersion::V1_1, true)]
+    fn test_is_current(#[case] version: SpecVersion, #[case] expected: bool) {
+        // Act
+        let is_current = version.is_current();
+
+        // Assert
+        assert_eq!(is_current, expected);
     }
 }

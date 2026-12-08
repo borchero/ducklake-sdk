@@ -37,6 +37,7 @@ def create(
     time_zone: str,
     database_options: DatabaseOptions,
     encrypted: bool,
+    spec_version: str | None = None,
 ) -> PyDucklake: ...
 def connect(
     url: str,

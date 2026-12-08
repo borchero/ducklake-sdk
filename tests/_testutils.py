@@ -128,7 +128,15 @@ _IGNORED_COLUMNS: dict[str, list[str]] = {
     "ducklake_schema": ["schema_uuid"],
     "ducklake_table": ["table_uuid"],
     "ducklake_data_file": ["path", "file_order", "file_size_bytes", "footer_size"],
-    "ducklake_file_column_stats": ["column_size_bytes", "value_count"],
+    # NOTE: The SDK does not (yet) record whether min/max statistics are exact and leaves the
+    #  `{min,max}_is_exact` columns empty, i.e. marks the exactness of bounds as unknown.
+    "ducklake_file_column_stats": [
+        "column_size_bytes",
+        "value_count",
+        "min_is_exact",
+        "max_is_exact",
+    ],
+    "ducklake_table_column_stats": ["min_is_exact", "max_is_exact"],
     "ducklake_table_stats": ["file_size_bytes"],
     "ducklake_files_scheduled_for_deletion": ["path", "schedule_start"],
 }
@@ -145,6 +153,7 @@ def assert_ducklake_catalogs_equal(
     actual: sa.Engine | str,
     *,
     extra_ignored_columns: dict[str, list[str]] | None = None,
+    ignored_column_types: dict[str, list[str]] | None = None,
 ) -> None:
     """Assert that the catalog databases of two DuckLakes are equivalent.
 
@@ -170,7 +179,11 @@ def assert_ducklake_catalogs_equal(
         for table_name in expected_tables:
             expected_table = expected_metadata.tables[table_name]
             actual_table = actual_metadata.tables[table_name]
-            _assert_table_schemas_equal(expected_table, actual_table)
+            _assert_table_schemas_equal(
+                expected_table,
+                actual_table,
+                ignored_column_types=(ignored_column_types or {}).get(table_name, []),
+            )
             _assert_table_contents_equal(
                 expected_engine,
                 actual_engine,
@@ -196,8 +209,13 @@ def _get_engine(conn: sa.Engine | str) -> Generator[sa.Engine]:
             engine.dispose()
 
 
-def _assert_table_schemas_equal(expected: sa.Table, actual: sa.Table) -> None:
-    """Assert that two tables have the same column schema and primary key."""
+def _assert_table_schemas_equal(
+    expected: sa.Table, actual: sa.Table, ignored_column_types: list[str]
+) -> None:
+    """Assert that two tables have the same column schema and primary key.
+
+    The types of columns listed in `ignored_column_types` are not compared.
+    """
     expected_cols = list(expected.columns)
     actual_cols = list(actual.columns)
     assert len(expected_cols) == len(actual_cols), (
@@ -217,6 +235,8 @@ def _assert_table_schemas_equal(expected: sa.Table, actual: sa.Table) -> None:
         )
         # Compare types via their generic Python representation to tolerate dialect-specific
         # type subclasses.
+        if expected_col.name in ignored_column_types:
+            continue
         expected_type = expected_col.type.as_generic()
         actual_type = actual_col.type.as_generic()
         assert type(expected_type) is type(actual_type), (

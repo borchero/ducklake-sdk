@@ -15,6 +15,18 @@ pub enum DucklakeError {
         "the catalog version is outdated (current: {0}, expected: {1}) and automatic upgrades disabled"
     )]
     OutdatedVersion(String, String),
+    #[error(
+        "the catalog was upgraded from version {current} to {new} by another connection, reconnect to use the new version"
+    )]
+    CatalogVersionChanged { current: String, new: String },
+    #[error(
+        "the catalog implements version {version} of the DuckLake specification which does not support {feature}, connect with automatic upgrades enabled to upgrade the catalog"
+    )]
+    UnsupportedByVersion { version: String, feature: String },
+    #[error("the catalog contains nested schemas which are not supported yet")]
+    NestedSchemasUnsupported,
+    #[error("failed to upgrade the catalog to version {version}: {reason}")]
+    UpgradeFailed { version: String, reason: String },
     #[error("{entity} with name '{name}' already exists")]
     AlreadyExists { entity: &'static str, name: String },
     #[error("{entity} with name '{name}' does not exist")]

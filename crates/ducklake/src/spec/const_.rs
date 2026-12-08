@@ -15,3 +15,7 @@ pub(crate) const EXPRESSION_DEFAULT: &str = "expression";
 
 /// The SQL dialect of DuckDB, used for views, macros, sort expressions and default values.
 pub(crate) const DUCKDB_DIALECT: &str = "duckdb";
+
+/// The prefix of the names of the internal columns of inlined data tables. Starting with DuckLake
+/// v1.1, names of user columns must not start with this prefix.
+pub(crate) const INLINED_COLUMN_PREFIX: &str = "_ducklake_";

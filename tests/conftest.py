@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,19 +28,29 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="local",
         help="The storage backend to run tests against.",
     )
+    parser.addoption(
+        "--spec-version",
+        choices=["1.0", "1.1"],
+        default="1.1",
+        help="The version of the DuckLake specification that new catalogs implement.",
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     catalog = config.getoption("--catalog")
     storage = config.getoption("--storage")
+    spec_version = config.getoption("--spec-version")
     for item in items:
         # Skip tests based on `skip_config`
         for marker in item.iter_markers():
             if marker.name == "skip_config":
                 skip_catalog = marker.kwargs.get("catalog")
                 skip_storage = marker.kwargs.get("storage")
-                if (skip_catalog is None or skip_catalog == catalog) and (
-                    skip_storage is None or skip_storage == storage
+                skip_spec_version = marker.kwargs.get("spec_version")
+                if (
+                    (skip_catalog is None or skip_catalog == catalog)
+                    and (skip_storage is None or skip_storage == storage)
+                    and (skip_spec_version is None or skip_spec_version == spec_version)
                 ):
                     reason = marker.kwargs.get("reason", "skipped by skip_config marker")
                     item.add_marker(pytest.mark.skip(reason=reason))
@@ -52,6 +63,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 # ------------------------------------------- CATALOG ------------------------------------------- #
+
+
+@pytest.fixture(scope="session")
+def spec_version(request: pytest.FixtureRequest) -> str:
+    return request.config.getoption("--spec-version")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _create_with_spec_version(spec_version: str) -> Iterator[None]:
+    # NOTE: `ducklake.connect` refers to the function, not the module.
+    module = importlib.import_module("ducklake.connect")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(module, "_SPEC_VERSION", spec_version)
+        yield
 
 
 @pytest.fixture(scope="session")

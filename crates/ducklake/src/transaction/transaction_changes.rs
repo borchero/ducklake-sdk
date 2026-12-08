@@ -2,7 +2,18 @@ use std::collections::{HashMap, HashSet};
 
 use arrow_array::RecordBatch;
 use itertools::Itertools;
-use sea_query::{Asterisk, ColumnDef, Condition, Expr, ExprTrait, IntoIden, Query, Table, Value};
+use sea_query::{
+    Alias,
+    Asterisk,
+    ColumnDef,
+    Condition,
+    Expr,
+    ExprTrait,
+    IntoIden,
+    Query,
+    Table,
+    Value,
+};
 
 use crate::db::sea_query_ext::{CreateTable, EntityColumn, InsertableEntity};
 use crate::spec::*;
@@ -120,6 +131,9 @@ impl TransactionChanges {
         );
         retire!(ducklake_schema, SchemaId, self.dropped_schemas.iter());
         retire!(ducklake_view, ViewId, self.dropped_views.iter());
+        if spec_version >= SpecVersion::V1_1 {
+            retire!(ducklake_view_column_tag, ViewId, self.dropped_views.iter());
+        }
         retire!(ducklake_macro, MacroId, self.dropped_macros.iter());
         retire!(ducklake_column, TableId, self.dropped_tables.iter());
         retire!(ducklake_column_tag, TableId, self.dropped_tables.iter());
@@ -410,7 +424,10 @@ async fn persist_inline_data(
         let mut query = Table::create();
         query.table(name.clone());
         for column in ducklake_inlined_data::Column::iter_in(spec_version) {
-            query.col(ColumnDef::new_with_type(column, dialect.column_type_i64()));
+            query.col(ColumnDef::new_with_type(
+                Alias::new(DucklakeInlinedData::column_name(column, spec_version)),
+                dialect.column_type_i64(),
+            ));
         }
         for (column, info) in schema.columns {
             query.col(ColumnDef::new_with_type(
@@ -548,6 +565,8 @@ async fn persist_statistics(
                 min_value: stats.min_value().map(ToString::to_string),
                 max_value: stats.max_value().map(ToString::to_string),
                 extra_stats: None,
+                min_is_exact: None,
+                max_is_exact: None,
             };
             if stats.is_persisted() {
                 updated_columns.push((
@@ -581,17 +600,55 @@ async fn persist_statistics(
     )
     .await?;
     use ducklake_table_column_stats::Column as StatsColumn;
-    tx.update_rows(
-        ducklake_table_column_stats::Table,
-        [StatsColumn::TableId, StatsColumn::ColumnId],
-        [
-            StatsColumn::ContainsNull,
-            StatsColumn::ContainsNan,
-            StatsColumn::MinValue,
-            StatsColumn::MaxValue,
-        ],
-        updated_columns,
-    )
-    .await?;
+    if state.spec_version() >= SpecVersion::V1_1 {
+        // NOTE: The bounds of the table may have been exact before. As the merged bounds are not
+        //  known to be exact, exactness is reset.
+        let updated_columns = updated_columns
+            .into_iter()
+            .map(
+                |(keys, [contains_null, contains_nan, min_value, max_value])| {
+                    let unknown = Value::Bool(None);
+                    (
+                        keys,
+                        [
+                            contains_null,
+                            contains_nan,
+                            min_value,
+                            max_value,
+                            unknown.clone(),
+                            unknown,
+                        ],
+                    )
+                },
+            )
+            .collect();
+        tx.update_rows(
+            ducklake_table_column_stats::Table,
+            [StatsColumn::TableId, StatsColumn::ColumnId],
+            [
+                StatsColumn::ContainsNull,
+                StatsColumn::ContainsNan,
+                StatsColumn::MinValue,
+                StatsColumn::MaxValue,
+                StatsColumn::MinIsExact,
+                StatsColumn::MaxIsExact,
+            ],
+            updated_columns,
+        )
+        .await?;
+    } else {
+        tx.update_rows(
+            ducklake_table_column_stats::Table,
+            [StatsColumn::TableId, StatsColumn::ColumnId],
+            [
+                StatsColumn::ContainsNull,
+                StatsColumn::ContainsNan,
+                StatsColumn::MinValue,
+                StatsColumn::MaxValue,
+            ],
+            updated_columns,
+        )
+        .await?;
+    }
     Ok(())
 }

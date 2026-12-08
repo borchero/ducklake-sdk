@@ -45,7 +45,15 @@ impl Ducklake {
         let ids: Vec<_> = tables.iter().map(|table| table.id).collect();
         let mut statistics = HashMap::new();
         for batch in ids.chunks(BATCH_SIZE) {
-            statistics.extend(load_statistics(self.conn.pool(), batch, snapshot.info().id).await?);
+            statistics.extend(
+                load_statistics(
+                    self.conn.pool(),
+                    self.conn.spec_version(),
+                    batch,
+                    snapshot.info().id,
+                )
+                .await?,
+            );
         }
         Ok(tables
             .into_iter()
@@ -70,6 +78,7 @@ fn sum_i64(pool: &db::Pool, expression: Expr) -> Expr {
 
 async fn load_statistics(
     pool: &db::Pool,
+    spec_version: SpecVersion,
     ids: &[i64],
     snapshot_id: i64,
 ) -> DucklakeResult<HashMap<i64, TableStatistics>> {
@@ -163,6 +172,8 @@ async fn load_statistics(
     for (id, count) in deletes {
         stats.get_mut(&id).unwrap().num_deleted_rows = count.unwrap_or_default();
     }
+    let inlined_column =
+        |column| Expr::col(DucklakeInlinedData::column_name(column, spec_version));
     let inline_counts: Vec<_> = inline
         .into_iter()
         .map(|table| {
@@ -171,8 +182,8 @@ async fn load_statistics(
                 .expr(Expr::col(Asterisk).count())
                 .from(table.table_name)
                 .filter_for_snapshot(
-                    Expr::col("begin_snapshot"),
-                    Expr::col("end_snapshot"),
+                    inlined_column(ducklake_inlined_data::Column::BeginSnapshot),
+                    inlined_column(ducklake_inlined_data::Column::EndSnapshot),
                     snapshot_id,
                 )
                 .to_owned()

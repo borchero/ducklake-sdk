@@ -71,12 +71,15 @@ pub(crate) fn partition_values(
         .collect()
 }
 
+/// The name of the Hive partition that holds rows whose partition value is null.
+pub(crate) const HIVE_DEFAULT_PARTITION: &str = "__HIVE_DEFAULT_PARTITION__";
+
 /// Parse the value of a Hive partition. Nulls and escapes are treated like DuckDB treats them, but
 /// the value itself must follow the catalog's encoding of values. This is stricter than DuckDB's
 /// casts, which e.g. also read `t` as a boolean or `1.0` as an integer.
 pub(crate) fn parse_value(value: &str, dtype: &DataType) -> DucklakeResult<Option<Value>> {
-    // NOTE: Nulls are identified prior to unescaping, i.e. an escaped `NULL` is a string.
-    if value == "__HIVE_DEFAULT_PARTITION__" || value.eq_ignore_ascii_case("NULL") {
+    // NOTE: Like DuckDB (>= 2.0), only the default partition denotes null, i.e. `NULL` is a string.
+    if value == HIVE_DEFAULT_PARTITION {
         return Ok(None);
     }
     let value = percent_decode_str(value)
@@ -136,6 +139,32 @@ mod tests {
 
         // Assert
         assert_eq!(result, expected);
+    }
+
+    #[rstest]
+    #[case("__HIVE_DEFAULT_PARTITION__", DataType::Int64, None)]
+    #[case("__HIVE_DEFAULT_PARTITION__", DataType::Varchar, None)]
+    #[case("NULL", DataType::Varchar, Some(Value::Varchar("NULL".to_string())))]
+    #[case("%4EULL", DataType::Varchar, Some(Value::Varchar("NULL".to_string())))]
+    fn test_parse_null_value(
+        #[case] value: &str,
+        #[case] dtype: DataType,
+        #[case] expected: Option<Value>,
+    ) {
+        // Act
+        let result = parse_value(value, &dtype).unwrap();
+
+        // Assert
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn test_parse_null_string_rejects_non_string_types() {
+        // Act
+        let result = parse_value("NULL", &DataType::Int64);
+
+        // Assert
+        assert!(result.is_err());
     }
 
     #[test]

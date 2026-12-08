@@ -1,3 +1,4 @@
+import importlib
 import os
 import subprocess
 import tempfile
@@ -5,13 +6,16 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
+import polars as pl
 import pytest
 import sqlalchemy as sa
 from _testutils import assert_ducklake_catalogs_equal, make_catalog_url, make_storage_path
+from polars.testing import assert_frame_equal
 
 import ducklake as dl
 import ducklake.exceptions as dlexc
 from ducklake.connect import _sanitize_url
+from ducklake.ducklake import _make_duckdb_connection
 
 
 def test_create_connect(catalog_url: str, storage_path: str) -> None:
@@ -203,12 +207,15 @@ SNAPSHOTS_PATH = Path(__file__).parent.parent.parent / "_snapshots"
 @pytest.fixture(scope="module")
 def catalog_latest(catalog: str, storage: str) -> Iterator[str]:
     with (
+        # NOTE: Upgrades always target the latest version, regardless of the `--spec-version`.
+        pytest.MonkeyPatch.context() as mp,
         tempfile.TemporaryDirectory() as tmpdir,
         make_catalog_url(catalog, Path(tmpdir)) as catalog_url,
         make_storage_path(storage, Path(tmpdir)) as storage_path,
-        dl.create(catalog_url, data_path=storage_path),
     ):
-        yield catalog_url
+        mp.setattr(importlib.import_module("ducklake.connect"), "_SPEC_VERSION", None)
+        with dl.create(catalog_url, data_path=storage_path):
+            yield catalog_url
 
 
 def test_upgrade_v01(catalog: str, catalog_url: str, catalog_latest: str) -> None:
@@ -260,6 +267,44 @@ def test_upgrade_v04(catalog: str, catalog_url: str, catalog_latest: str) -> Non
     with dl.connect(catalog_url, upgrade=True):
         # Assert
         assert_ducklake_catalogs_equal(catalog_latest, catalog_url)
+
+
+@pytest.mark.differential
+def test_upgrade_v10(catalog: str, catalog_url: str, tmp_path: Path) -> None:
+    # Arrange
+    _load_snapshot(catalog, catalog_url, version="v1.0")
+    with make_catalog_url(catalog, tmp_path) as reference_url:
+        _load_snapshot(catalog, reference_url, version="v1.0")
+
+        # Act
+        with dl.connect(catalog_url, upgrade=True) as ducklake:
+            inlined = ducklake.table("inlined").read_polars()
+            nested = ducklake.table("nested").read_polars()
+        reference = _make_duckdb_connection(
+            _sanitize_url(reference_url), attach_options=["AUTOMATIC_MIGRATION"]
+        )
+        reference.close()
+
+        # Assert
+        assert_ducklake_catalogs_equal(
+            reference_url,
+            catalog_url,
+            # NOTE: SQLite has no boolean type: DuckDB uses `BOOLEAN` when adding columns in
+            #  migrations but `BIGINT` when creating new catalogs (which the SDK does for both).
+            ignored_column_types=(
+                dict.fromkeys(
+                    ["ducklake_file_column_stats", "ducklake_table_column_stats"],
+                    ["min_is_exact", "max_is_exact"],
+                )
+                if catalog == "sqlite"
+                else None
+            ),
+        )
+    assert_frame_equal(
+        inlined.sort("id"),
+        pl.DataFrame({"id": [1, 3], "name": ["a", "c"], "value": [None, 1.5]}),
+    )
+    assert nested.to_dicts() == [{"id": 1, "s": {"a": 1, "c": 2}}]
 
 
 # -------------------------------------------- UTILS -------------------------------------------- #

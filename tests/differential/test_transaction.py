@@ -30,7 +30,12 @@ def test_match_reference_table_double_rename_and_alter(
     )
 
     # Assert
-    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+    # NOTE: DuckDB (>= 2.0) also reports the intermediate table name as created.
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns={"ducklake_snapshot_changes": ["changes_made"]},
+    )
 
 
 @pytest.mark.differential
