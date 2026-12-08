@@ -315,6 +315,29 @@ def test_upgrade_v10(catalog: str, catalog_url: str, tmp_path: Path) -> None:
     assert nested.to_dicts() == [{"id": 1, "s": {"a": 1, "c": 2}}]
 
 
+@pytest.mark.differential
+def test_upgrade_v10_keeps_cleared_bounds_unknown(
+    catalog: str, catalog_url: str, catalog_engine: sa.Engine
+) -> None:
+    # Arrange
+    _load_snapshot(catalog, catalog_url, version="v1.0")
+
+    # Act
+    with dl.connect(catalog_url, upgrade=True) as ducklake:
+        ducklake.table("retyped").write_polars(pl.DataFrame({"f": [1.0, 2.0]}))
+
+    # Assert
+    with catalog_engine.connect() as conn:
+        bounds = conn.execute(
+            sa.text(
+                "SELECT s.min_value, s.max_value FROM ducklake_table_column_stats s "
+                "JOIN ducklake_table t ON t.table_id = s.table_id "
+                "WHERE t.table_name = 'retyped' AND t.end_snapshot IS NULL"
+            )
+        ).all()
+    assert [tuple(row) for row in bounds] == [(None, None)]
+
+
 # -------------------------------------------- UTILS -------------------------------------------- #
 
 

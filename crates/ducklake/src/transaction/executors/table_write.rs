@@ -299,8 +299,10 @@ async fn update_table_stats_from_file(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
-        stats.update_min_value(column_stats.min_value.as_ref());
-        stats.update_max_value(column_stats.max_value.as_ref());
+        stats.update_bounds(
+            column_stats.min_value.as_ref(),
+            column_stats.max_value.as_ref(),
+        );
     }
     Ok(())
 }
@@ -320,8 +322,10 @@ async fn update_table_stats_from_inline_data(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
-        stats.update_min_value(column_stats.min_value.as_ref());
-        stats.update_max_value(column_stats.max_value.as_ref());
+        stats.update_bounds(
+            column_stats.min_value.as_ref(),
+            column_stats.max_value.as_ref(),
+        );
     }
     Ok(())
 }

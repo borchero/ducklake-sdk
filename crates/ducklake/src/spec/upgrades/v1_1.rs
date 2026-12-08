@@ -390,32 +390,33 @@ async fn clear_retyped_bounds(tx: &mut db::Transaction<'_>) -> DucklakeResult<()
         .collect();
 
     // Clear the bounds of files which were recorded in a different type
-    let has_type = |types: &[&str]| {
-        Expr::exists(
-            Query::select()
-                .expr(Expr::val(1))
-                .from_as("ducklake_column", "col")
-                .and_where(Expr::col(("col", "table_id")).equals(("stats", "table_id")))
-                .and_where(Expr::col(("col", "column_id")).equals(("stats", "column_id")))
-                .and_where(Expr::col(("col", "column_type")).is_in(types.iter().copied()))
-                .to_owned(),
-        )
+    // NOTE: The subqueries are uncorrelated such that databases evaluate them once rather than
+    //  scanning the (unindexed) column table for every row of the file statistics.
+    let stats_column = || {
+        Expr::tuple([
+            Expr::col(("stats", "table_id")),
+            Expr::col(("stats", "column_id")),
+        ])
     };
-    let retyped = Expr::exists(
+    let columns_where = |condition: Expr| {
         Query::select()
-            .expr(Expr::val(1))
-            .from_as("ducklake_column", "col")
-            .and_where(Expr::col(("col", "table_id")).equals(("stats", "table_id")))
-            .and_where(Expr::col(("col", "column_id")).equals(("stats", "column_id")))
-            .and_where(Expr::col(("col", "column_type")).ne(FLOAT_TYPE))
-            .to_owned(),
-    );
-    let added_file = Expr::exists(
+            .columns(["table_id", "column_id"])
+            .from("ducklake_column")
+            .and_where(condition)
+            .to_owned()
+    };
+    let has_type = |types: &[&str]| {
+        stats_column().in_subquery(columns_where(
+            Expr::col("column_type").is_in(types.iter().copied()),
+        ))
+    };
+    let retyped =
+        stats_column().in_subquery(columns_where(Expr::col("column_type").ne(FLOAT_TYPE)));
+    let added_file = Expr::col(("stats", "data_file_id")).in_subquery(
         Query::select()
-            .expr(Expr::val(1))
-            .from_as("ducklake_data_file", "added")
-            .and_where(Expr::col(("added", "data_file_id")).equals(("stats", "data_file_id")))
-            .and_where(Expr::col(("added", "mapping_id")).is_not_null())
+            .column("data_file_id")
+            .from("ducklake_data_file")
+            .and_where(Expr::col("mapping_id").is_not_null())
             .to_owned(),
     );
     let mut all_types = vec![FLOAT_TYPE, TIMESTAMPTZ_TYPE];
