@@ -148,6 +148,9 @@ def test_data_file_model_reprs() -> None:
         statistics,
         [delete_file],
         None,
+        mapping_id=7,
+        name_mapping=[dl.NameMapping("country", 2, is_hive_partition=True)],
+        hive_partition_values={2: "DE"},
     )
     scan_result = dl.ScanResult([scan_data_file], [])
 
@@ -167,6 +170,6 @@ def test_data_file_model_reprs() -> None:
         "statistics": "DataFileStatistics(num_rows=10, file_size_bytes=100, footer_size_bytes=20, column_stats={1: ColumnStats(size_bytes=8, min_value=1, max_value=9, null_count=0, contains_nan=False)})",
         "delete_file": "DeleteFile(path='delete/file.parquet', num_deletes=3, file_size_bytes=50, footer_size_bytes=12)",
         "write_data_file": "WriteDataFile(path='data/file.parquet', statistics=DataFileStatistics(num_rows=10, file_size_bytes=100, footer_size_bytes=20, column_stats={1: ColumnStats(size_bytes=8, min_value=1, max_value=9, null_count=0, contains_nan=False)}), partition_values={'country': 'DE'})",
-        "scan_data_file": "ScanDataFile(path='data/file.parquet', statistics=DataFileStatistics(num_rows=10, file_size_bytes=100, footer_size_bytes=20, column_stats={1: ColumnStats(size_bytes=8, min_value=1, max_value=9, null_count=0, contains_nan=False)}), delete_files=[DeleteFile(path='delete/file.parquet', num_deletes=3, file_size_bytes=50, footer_size_bytes=12)], inline_deletes=None)",
-        "scan_result": "ScanResult(data_files=[ScanDataFile(path='data/file.parquet', statistics=DataFileStatistics(num_rows=10, file_size_bytes=100, footer_size_bytes=20, column_stats={1: ColumnStats(size_bytes=8, min_value=1, max_value=9, null_count=0, contains_nan=False)}), delete_files=[DeleteFile(path='delete/file.parquet', num_deletes=3, file_size_bytes=50, footer_size_bytes=12)], inline_deletes=None)], inline_data=[])",
+        "scan_data_file": "ScanDataFile(path='data/file.parquet', statistics=DataFileStatistics(num_rows=10, file_size_bytes=100, footer_size_bytes=20, column_stats={1: ColumnStats(size_bytes=8, min_value=1, max_value=9, null_count=0, contains_nan=False)}), delete_files=[DeleteFile(path='delete/file.parquet', num_deletes=3, file_size_bytes=50, footer_size_bytes=12)], inline_deletes=None, mapping_id=7, name_mapping=[NameMapping(source_name='country', target_field_id=2, is_hive_partition=True, children=[])], hive_partition_values={2: 'DE'})",
+        "scan_result": "ScanResult(data_files=[ScanDataFile(path='data/file.parquet', statistics=DataFileStatistics(num_rows=10, file_size_bytes=100, footer_size_bytes=20, column_stats={1: ColumnStats(size_bytes=8, min_value=1, max_value=9, null_count=0, contains_nan=False)}), delete_files=[DeleteFile(path='delete/file.parquet', num_deletes=3, file_size_bytes=50, footer_size_bytes=12)], inline_deletes=None, mapping_id=7, name_mapping=[NameMapping(source_name='country', target_field_id=2, is_hive_partition=True, children=[])], hive_partition_values={2: 'DE'})], inline_data=[])",
     }

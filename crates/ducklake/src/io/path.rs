@@ -12,6 +12,7 @@ use object_store::azure::{AzureConfigKey, MicrosoftAzureBuilder};
 use object_store::gcp::{GoogleCloudStorageBuilder, GoogleConfigKey};
 use object_store::local::LocalFileSystem;
 use object_store::path::Path as ObjectStorePath;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use url::Url;
 
 use crate::{DucklakeError, DucklakeResult};
@@ -31,11 +32,8 @@ impl DucklakePath {
         if is_relative {
             DucklakePath::Relative(path.to_string())
         } else {
-            // An absolute local filesystem path must be converted to a `file://` URL directly.
-            // This must happen before `Url::parse`, as on Windows the drive letter of a path such
-            // as `C:\data` would otherwise be interpreted as a URL scheme (`c`).
-            if std::path::Path::new(path).is_absolute() {
-                return DucklakePath::Absolute(Url::from_file_path(path).unwrap());
+            if let Some(url) = local_url(path) {
+                return DucklakePath::Absolute(url);
             }
             let url = match Url::parse(path) {
                 Ok(url) => url,
@@ -49,6 +47,13 @@ impl DucklakePath {
         use DucklakePath::*;
         match (self, other) {
             (_, Absolute(other)) => Absolute(other.clone()),
+            (Absolute(base), Relative(other)) if base.scheme() == "file" => {
+                // NOTE: Local paths are literal, i.e. they must not be read as URL references,
+                //  whose escapes, queries and fragments have a meaning.
+                const LITERALS: &AsciiSet = &CONTROLS.add(b'%').add(b'?').add(b'#');
+                let other = utf8_percent_encode(other, LITERALS).to_string();
+                Absolute(base.join(&other).unwrap())
+            }
             (Absolute(base), Relative(other)) => Absolute(base.join(other).unwrap()),
             (Relative(base), Relative(other)) => {
                 assert!(base.ends_with("/"));
@@ -88,13 +93,6 @@ impl DucklakePath {
         }
     }
 
-    pub(crate) fn as_str(&self) -> &str {
-        match self {
-            DucklakePath::Absolute(url) => url.as_str(),
-            DucklakePath::Relative(path) => path.as_str(),
-        }
-    }
-
     pub(crate) fn resolve(&self) -> DucklakeResult<Path> {
         let url = match self {
             DucklakePath::Absolute(url) => url.clone(),
@@ -121,11 +119,8 @@ impl FromStr for DucklakePath {
     type Err = url::ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // An absolute local filesystem path must be converted to a `file://` URL directly. This
-        // must happen before `Url::parse`, as on Windows the drive letter of a path such as
-        // `C:\data` would otherwise be interpreted as a URL scheme (`c`).
-        if std::path::Path::new(s).is_absolute() {
-            return Ok(DucklakePath::Absolute(Url::from_file_path(s).unwrap()));
+        if let Some(url) = local_url(s) {
+            return Ok(DucklakePath::Absolute(url));
         }
         match Url::parse(s) {
             Ok(url) => Ok(DucklakePath::Absolute(url)),
@@ -137,13 +132,48 @@ impl FromStr for DucklakePath {
     }
 }
 
+/// Paths are displayed like other DuckLake clients spell them: local paths in their native form
+/// without URL escaping, all other paths verbatim. On Windows, local paths are separated by `/`,
+/// which Windows accepts just like `\` and which tools such as Polars report paths with.
 impl Display for DucklakePath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            DucklakePath::Absolute(url) if url.scheme() == "file" => match url.to_file_path() {
+                Ok(path) => {
+                    let path = path.to_string_lossy();
+                    write!(f, "{}", path.replace(std::path::MAIN_SEPARATOR, "/"))
+                }
+                // On Unix, remote hosts have no native local path.
+                Err(()) => write!(f, "{}", url),
+            },
             DucklakePath::Absolute(url) => write!(f, "{}", url),
             DucklakePath::Relative(path) => write!(f, "{}", path),
         }
     }
+}
+
+/// The URL of an absolute local path, or `None` if `path` is not one.
+fn local_url(path: &str) -> Option<Url> {
+    // Like DuckDB, read a `file:` URL of the local host as the path after its prefix, as is.
+    let path = ["file://localhost", "file://", "file:"]
+        .into_iter()
+        .find_map(|prefix| path.strip_prefix(prefix))
+        .filter(|path| path.starts_with('/') && !path.starts_with("//"))
+        // Windows paths are rooted at a drive letter rather than a slash.
+        .map(|path| if cfg!(windows) { &path[1..] } else { path })
+        .unwrap_or(path);
+    // NOTE: This must happen before `Url::parse`, as on Windows the drive letter of a path such
+    //  as `C:\data` would otherwise be interpreted as a URL scheme (`c`).
+    if !std::path::Path::new(path).is_absolute() {
+        return None;
+    }
+    // A trailing separator marks a directory, which paths are joined to rather than replace.
+    let url = if path.ends_with(std::path::is_separator) {
+        Url::from_directory_path(path)
+    } else {
+        Url::from_file_path(path)
+    };
+    Some(url.unwrap())
 }
 
 /* ------------------------------------------ IO PATH ------------------------------------------ */
@@ -394,21 +424,25 @@ mod tests {
     // they are rooted at a drive letter. In particular, a Windows drive-lettered path must not be
     // misinterpreted as a URL whose scheme is the drive letter.
     #[cfg(unix)]
-    #[test]
-    fn test_from_str_absolute_local_path() {
-        assert_eq!(
-            "/absolute/path".parse::<DucklakePath>().unwrap(),
-            absolute("file:///absolute/path")
-        );
+    #[rstest]
+    #[case("/absolute/path", absolute("file:///absolute/path"))]
+    #[case("/absolute/directory/", absolute("file:///absolute/directory/"))]
+    #[case("file:/absolute/path", absolute("file:///absolute/path"))]
+    #[case("file://localhost/absolute/path", absolute("file:///absolute/path"))]
+    // The path of a local URL is literal
+    #[case("file:///absolute/a%20b", absolute("file:///absolute/a%2520b"))]
+    fn test_from_str_absolute_local_path(#[case] input: &str, #[case] expected: DucklakePath) {
+        assert_eq!(input.parse::<DucklakePath>().unwrap(), expected);
     }
 
     #[cfg(windows)]
-    #[test]
-    fn test_from_str_absolute_local_path() {
-        assert_eq!(
-            "C:\\data\\path".parse::<DucklakePath>().unwrap(),
-            absolute("file:///C:/data/path")
-        );
+    #[rstest]
+    #[case("C:\\data\\path", absolute("file:///C:/data/path"))]
+    #[case("C:/data/path", absolute("file:///C:/data/path"))]
+    #[case("C:/data/directory/", absolute("file:///C:/data/directory/"))]
+    #[case("//server/share/x.parquet", absolute("file://server/share/x.parquet"))]
+    fn test_from_str_absolute_local_path(#[case] input: &str, #[case] expected: DucklakePath) {
+        assert_eq!(input.parse::<DucklakePath>().unwrap(), expected);
     }
 
     #[cfg(windows)]
@@ -446,6 +480,17 @@ mod tests {
         absolute("file:///data/"),
         relative("x.parquet"),
         absolute("file:///data/x.parquet")
+    )]
+    // Local paths are joined literally, whereas escapes are retained in any other path
+    #[case(
+        absolute("file:///data/"),
+        relative("a%20b/x#y.parquet"),
+        absolute("file:///data/a%2520b/x%23y.parquet")
+    )]
+    #[case(
+        absolute("s3://bucket/"),
+        relative("a%20b/x.parquet"),
+        absolute("s3://bucket/a%20b/x.parquet")
     )]
     // Joining with an absolute path returns the absolute path
     #[case(relative("foo/"), absolute("s3://bucket/"), absolute("s3://bucket/"))]
@@ -491,16 +536,21 @@ mod tests {
     }
 
     #[rstest]
-    #[case(relative("foo/"), "foo/")]
-    #[case(relative(""), "")]
-    #[case(absolute("s3://bucket/prefix/"), "s3://bucket/prefix/")]
-    fn test_as_str(#[case] path: DucklakePath, #[case] expected: &str) {
-        assert_eq!(path.as_str(), expected);
-    }
-
-    #[rstest]
-    #[case(relative("foo/"), "foo/")]
-    #[case(absolute("s3://bucket/prefix/"), "s3://bucket/prefix/")]
+    #[case(relative("a%20b/"), "a%20b/")]
+    #[case(absolute("s3://bucket/a%20b/"), "s3://bucket/a%20b/")]
+    #[cfg_attr(not(windows), case(absolute("file:///tmp/a%20b/"), "/tmp/a b/"))]
+    #[cfg_attr(windows, case(absolute("file:///C:/a%20b/"), "C:/a b/"))]
+    #[cfg_attr(
+        not(windows),
+        case(
+            absolute("file://server/share/x.parquet"),
+            "file://server/share/x.parquet"
+        )
+    )]
+    #[cfg_attr(
+        windows,
+        case(absolute("file://server/share/x.parquet"), "//server/share/x.parquet")
+    )]
     fn test_display(#[case] path: DucklakePath, #[case] expected: &str) {
         assert_eq!(path.to_string(), expected);
     }

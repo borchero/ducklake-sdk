@@ -95,8 +95,8 @@ def test_ducklake_repr(url: str, expected: str) -> None:
 
 
 def test_data_path(catalog: str, tmp_path: Path) -> None:
-    # The data path is normalized on creation into a `file://` URL, which is only deterministic
-    # for a known local path, so this assertion is restricted to the SQLite catalog.
+    # The data path is normalized on creation into a directory, which is only deterministic for a
+    # known local path, so this assertion is restricted to the SQLite catalog.
     if catalog != "sqlite":
         pytest.skip("The data path assertion is only run against the SQLite catalog.")
 
@@ -107,7 +107,7 @@ def test_data_path(catalog: str, tmp_path: Path) -> None:
     # Act
     with dl.create(catalog_url, data_path=str(data_path)) as lake:
         # Assert
-        assert lake.metadata["data_path"] == data_path.as_uri() + "/"
+        assert lake.metadata["data_path"] == f"{data_path.as_posix()}/"
 
 
 # ----------------------------------------------------------------------------------------------- #

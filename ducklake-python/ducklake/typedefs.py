@@ -578,6 +578,10 @@ Value: TypeAlias = Union[
 class WriteDataFile:
     """A new data file to be registered with a table.
 
+    Without `statistics`, registration reads the Parquet footer and maps columns by name
+    unless all top-level columns have field IDs. Files with supplied statistics must contain table
+    field IDs.
+
     For encrypted files, supply the base64-encoded catalog encryption key.
     """
 
@@ -588,11 +592,13 @@ class WriteDataFile:
         statistics: DataFileStatistics | None = None,
         partition_values: Mapping[str, Value] | None = None,
         encryption_key: str | None = None,
+        hive_partitioning: bool = True,
     ) -> None:
         self.path = path
         self.statistics = statistics
         self.partition_values = dict(partition_values) if partition_values else {}
         self.encryption_key = encryption_key
+        self.hive_partitioning = hive_partitioning
 
     def __repr__(self) -> str:
         return (
@@ -703,8 +709,47 @@ class DeleteFile:
         )
 
 
+class NameMapping:
+    """A physical field or Hive partition key mapped to a stable table field ID."""
+
+    def __init__(
+        self,
+        source_name: str,
+        target_field_id: int,
+        *,
+        is_hive_partition: bool = False,
+        children: list[NameMapping] | None = None,
+    ) -> None:
+        self.source_name = source_name
+        self.target_field_id = target_field_id
+        self.is_hive_partition = is_hive_partition
+        self.children = children if children is not None else []
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, NameMapping):
+            return False
+        return (
+            self.source_name == other.source_name
+            and self.target_field_id == other.target_field_id
+            and self.is_hive_partition == other.is_hive_partition
+            and self.children == other.children
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"NameMapping(source_name={self.source_name!r}, "
+            f"target_field_id={self.target_field_id}, "
+            f"is_hive_partition={self.is_hive_partition}, children={self.children!r})"
+        )
+
+
 class ScanDataFile:
-    """A data file with its associated delete files from a scan."""
+    """A data file with its associated delete files from a scan.
+
+    When present, `name_mapping` maps physical names to table field IDs, overriding any field
+    IDs in the file. Fields that the mapping reads from Hive partitions in the file's path have
+    constant values in `hive_partition_values`.
+    """
 
     def __init__(
         self,
@@ -714,19 +759,28 @@ class ScanDataFile:
         inline_deletes: ArrowArrayExportable | None,
         *,
         encryption_key: str | None = None,
+        mapping_id: int | None = None,
+        name_mapping: list[NameMapping] | None = None,
+        hive_partition_values: dict[int, Value | None] | None = None,
     ) -> None:
         self.path = path
         self.encryption_key = encryption_key
         self.statistics = statistics
         self.delete_files = delete_files
         self.inline_deletes = inline_deletes
+        self.mapping_id = mapping_id
+        self.name_mapping = name_mapping
+        self.hive_partition_values = hive_partition_values or {}
 
     def __repr__(self) -> str:
         return (
             f"ScanDataFile(path={self.path!r}, "
             f"statistics={self.statistics!r}, "
             f"delete_files={self.delete_files!r}, "
-            f"inline_deletes={self.inline_deletes!r})"
+            f"inline_deletes={self.inline_deletes!r}, "
+            f"mapping_id={self.mapping_id!r}, "
+            f"name_mapping={self.name_mapping!r}, "
+            f"hive_partition_values={self.hive_partition_values!r})"
         )
 
 

@@ -60,6 +60,7 @@ impl FromPyObject<'_, '_> for Wrap<WriteDataFile> {
             encryption_key: ob.getattr("encryption_key")?.extract()?,
             statistics,
             partition_values,
+            hive_partitioning: ob.getattr("hive_partitioning")?.extract()?,
         }))
     }
 }

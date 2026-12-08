@@ -42,8 +42,9 @@ str_literal!(Uuid);
 impl Literal for bool {
     fn parse(s: &str) -> DucklakeResult<Self> {
         match s.to_ascii_lowercase().as_str() {
-            "1" => Ok(true),
-            "0" => Ok(false),
+            // DuckDB also writes `true`/`false`, e.g. in the statistics of Hive partitions.
+            "1" | "true" => Ok(true),
+            "0" | "false" => Ok(false),
             _ => Err(DucklakeError::Parsing(s.to_string())),
         }
     }
@@ -89,6 +90,13 @@ mod tests {
         let parsed = <bool as Literal>::parse(input).unwrap();
         assert_eq!(parsed, expected);
         assert_eq!(parsed.format(), input);
+    }
+
+    #[rstest]
+    #[case("true", true)]
+    #[case("FALSE", false)]
+    fn test_bool_parse_words(#[case] input: &str, #[case] expected: bool) {
+        assert_eq!(<bool as Literal>::parse(input).unwrap(), expected);
     }
 
     #[rstest]

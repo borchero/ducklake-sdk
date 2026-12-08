@@ -2,10 +2,17 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::caches::{Metadata, SnapshotInfo, TableMetadata, TableStats};
+use crate::caches::{
+    Metadata,
+    NameMappingCache,
+    NameMappingKey,
+    SnapshotInfo,
+    TableMetadata,
+    TableStats,
+};
 use crate::catalog::{Catalog, ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
 use crate::spec::DucklakeSnapshot;
-use crate::{DucklakeResult, db};
+use crate::{DucklakeResult, NameMapping, db};
 
 pub(crate) struct CommitState<'a> {
     snapshot_id: i64,
@@ -14,13 +21,20 @@ pub(crate) struct CommitState<'a> {
     next_file_id: i64,
     catalog: Cow<'a, Catalog>,
     metadata: &'a Metadata,
+    // New mappings of this commit.
+    name_mappings: HashMap<NameMappingKey, i64>,
     // Map from table ID to table stats. Populated only if provided in input.
     table_stats: Option<HashMap<i64, TableStats>>,
     original_table_stats: Option<Arc<HashMap<i64, TableStats>>>,
+    mapping_cache: &'a NameMappingCache,
+    // The next file ID of the snapshot that this commit builds on: all mappings in the catalog
+    // have a smaller ID.
+    snapshot_next_file_id: i64,
 }
 
 impl<'a> CommitState<'a> {
     pub(crate) fn new(
+        mapping_cache: &'a NameMappingCache,
         snapshot_info: &SnapshotInfo,
         catalog: Cow<'a, Catalog>,
         metadata: &'a Metadata,
@@ -28,6 +42,9 @@ impl<'a> CommitState<'a> {
         table_stats: Option<Arc<HashMap<i64, TableStats>>>,
     ) -> Self {
         Self {
+            mapping_cache,
+            snapshot_next_file_id: snapshot_info.next_file_id,
+            name_mappings: HashMap::new(),
             snapshot_id: snapshot_info.id + 1,
             schema_version: snapshot_info.schema_version + (schema_changed as i64),
             next_catalog_id: snapshot_info.next_catalog_id,
@@ -114,6 +131,29 @@ impl<'a> CommitState<'a> {
     /// transaction may replace the sort configuration more than once before committing.
     pub(crate) fn sort_info_id(&mut self) -> i64 {
         self.catalog_id()
+    }
+
+    /// Reuse a compatible mapping from the catalog or this commit; report whether it is new.
+    pub(crate) async fn name_mapping_id(
+        &mut self,
+        table_id: i64,
+        mapping: &[NameMapping],
+    ) -> DucklakeResult<(i64, bool)> {
+        let key = NameMappingKey::new(table_id, mapping.to_vec());
+        if let Some(id) = self.name_mappings.get(&key) {
+            return Ok((*id, false));
+        }
+        if let Some(id) = self
+            .mapping_cache
+            .find(&key, self.snapshot_next_file_id)
+            .await?
+        {
+            return Ok((id, false));
+        }
+        // NOTE: Mapping IDs share the file ID sequence.
+        let id = self.file_id();
+        self.name_mappings.insert(key, id);
+        Ok((id, true))
     }
 
     pub(crate) fn column_stats_changed(&self, table_id: i64, column_id: i64) -> bool {

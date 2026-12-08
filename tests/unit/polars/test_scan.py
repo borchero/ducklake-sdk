@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from threading import Barrier
 from typing import TYPE_CHECKING
 
@@ -15,10 +16,28 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 
-def test_scan_single_file(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
+@pytest.mark.parametrize(
+    ("schema", "lf"),
+    [
+        (
+            {"x": dl.Int64(), "y": dl.Varchar()},
+            pl.LazyFrame({"x": range(100), "y": ["foo"] * 100}),
+        ),
+        (
+            {"x": dl.Uuid()},
+            pl.LazyFrame({"x": [uuid.UUID(int=1).bytes, None]}, schema={"x": pl.Binary}),
+        ),
+    ],
+    ids=["primitives", "uuid"],
+)
+def test_scan_single_file(
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
+    schema: dict[str, dl.DataType],
+    lf: pl.LazyFrame,
+) -> None:
     # Arrange
-    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64(), "y": dl.Varchar()})
-    lf = pl.LazyFrame({"x": range(100), "y": ["foo"] * 100})
+    table = shared_ducklake.create_table(random_table_name, schema)
     table.sink_polars(lf)
 
     # Act

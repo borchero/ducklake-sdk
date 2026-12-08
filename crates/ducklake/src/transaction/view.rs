@@ -1,5 +1,6 @@
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
+use crate::spec::DUCKDB_DIALECT;
 use crate::{DucklakeError, DucklakeResult, QualifiedName, Tags, ViewInfo, view};
 
 /* --------------------------------------------------------------------------------------------- */
@@ -29,12 +30,12 @@ impl<'a> Transaction<'a> {
         }
 
         // Validate that the provided SQL is a single SELECT query and normalize it
-        let statement = view::parse_select_query(&sql, "duckdb")?;
+        let statement = view::parse_select_query(&sql, DUCKDB_DIALECT)?;
         let sql = format!("{statement:#}");
 
         // Insert the view into the catalog
         let tags = tags.unwrap_or_default();
-        let dialect = "duckdb".to_string();
+        let dialect = DUCKDB_DIALECT.to_string();
         let info = ViewInfo {
             name: name.clone(),
             sql: sql.clone(),

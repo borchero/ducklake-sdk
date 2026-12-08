@@ -16,4 +16,7 @@ pub struct WriteDataFile {
     /// The partition values associated with the data file. Ignored if the table is not
     /// partitioned.
     pub partition_values: Option<IndexMap<String, Option<Value>>>,
+    /// Whether columns that name a Hive partition in the path of the data file are read from
+    /// there. Only applies to files without statistics whose columns are mapped by name.
+    pub hive_partitioning: bool,
 }

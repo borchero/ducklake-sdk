@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-use ducklake::{DataFileStatistics, ScanDataFile, ScanDeleteFile, ScanResult};
+use ducklake::{DataFileStatistics, NameMapping, ScanDataFile, ScanDeleteFile, ScanResult};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use pyo3_arrow::PyArray as ArrowPyArray;
@@ -41,32 +43,66 @@ impl<'py> IntoPyObject<'py> for Wrap<ScanDeleteFile> {
     }
 }
 
-impl<'py> IntoPyObject<'py> for Wrap<ScanDataFile> {
+/// Convert a data file whose name mapping has already been converted to `name_mapping`.
+fn data_file_into_pyobject<'py>(
+    py: Python<'py>,
+    file: ScanDataFile,
+    name_mapping: Option<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let dl = ducklake_module(py).bind(py);
+    let cls = dl.getattr("ScanDataFile")?;
+    let statistics = statistics_into_pyobject(py, file.statistics)?;
+    let delete_files: Vec<_> = file
+        .delete_files
+        .into_iter()
+        .map(|df| Wrap(df).into_pyobject(py))
+        .collect::<Result<_, _>>()?;
+    let inline_deletes = file
+        .inline_deletes
+        .as_ref()
+        .map(|array| ArrowPyArray::from_array_ref(array.clone()));
+    let hive_partition_values: HashMap<_, _> = file
+        .hive_partition_values
+        .into_iter()
+        .map(|(field_id, value)| (field_id, value.map(Wrap)))
+        .collect();
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("encryption_key", file.encryption_key)?;
+    kwargs.set_item("mapping_id", file.mapping_id)?;
+    kwargs.set_item("name_mapping", name_mapping)?;
+    kwargs.set_item("hive_partition_values", hive_partition_values)?;
+    cls.call(
+        (file.path, statistics, delete_files, inline_deletes),
+        Some(&kwargs),
+    )
+}
+
+fn name_mapping_into_pyobject<'py>(
+    py: Python<'py>,
+    mapping: &[NameMapping],
+) -> PyResult<Bound<'py, PyAny>> {
+    mapping
+        .iter()
+        .map(Wrap)
+        .collect::<Vec<_>>()
+        .into_pyobject(py)
+}
+
+impl<'py> IntoPyObject<'py> for Wrap<&NameMapping> {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let dl = ducklake_module(py).bind(py);
-        let cls = dl.getattr("ScanDataFile")?;
-        let statistics = statistics_into_pyobject(py, self.0.statistics)?;
-        let delete_files: Vec<_> = self
-            .0
-            .delete_files
-            .into_iter()
-            .map(|df| Wrap(df).into_pyobject(py))
-            .collect::<Result<_, _>>()?;
-        let inline_deletes = self
-            .0
-            .inline_deletes
-            .as_ref()
-            .map(|array| ArrowPyArray::from_array_ref(array.clone()));
+        let cls = dl.getattr("NameMapping")?;
         let kwargs = PyDict::new(py);
-        kwargs.set_item("encryption_key", self.0.encryption_key)?;
-        cls.call(
-            (self.0.path, statistics, delete_files, inline_deletes),
-            Some(&kwargs),
-        )
+        kwargs.set_item("is_hive_partition", self.0.is_hive_partition)?;
+        kwargs.set_item(
+            "children",
+            self.0.children.iter().map(Wrap).collect::<Vec<_>>(),
+        )?;
+        cls.call((&self.0.source_name, self.0.target_field_id), Some(&kwargs))
     }
 }
 
@@ -78,12 +114,26 @@ impl<'py> IntoPyObject<'py> for Wrap<ScanResult> {
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let dl = ducklake_module(py).bind(py);
         let cls = dl.getattr("ScanResult")?;
+        // Files with the same mapping ID share their name mapping, so it is converted only once.
+        let mut name_mappings: HashMap<i64, Bound<'py, PyAny>> = HashMap::new();
         let data_files: Vec<_> = self
             .0
             .data_files
             .into_iter()
-            .map(|df| Wrap(df).into_pyobject(py))
-            .collect::<Result<_, _>>()?;
+            .map(|file| {
+                let name_mapping = match (file.mapping_id, file.name_mapping.as_deref()) {
+                    (_, None) => None,
+                    (None, Some(mapping)) => Some(name_mapping_into_pyobject(py, mapping)?),
+                    (Some(id), Some(mapping)) => Some(match name_mappings.entry(id) {
+                        Entry::Occupied(entry) => entry.get().clone(),
+                        Entry::Vacant(entry) => entry
+                            .insert(name_mapping_into_pyobject(py, mapping)?)
+                            .clone(),
+                    }),
+                };
+                data_file_into_pyobject(py, file, name_mapping)
+            })
+            .collect::<PyResult<_>>()?;
         let inline_data: Vec<_> = self
             .0
             .inline_data

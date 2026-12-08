@@ -247,12 +247,14 @@ impl Ducklake {
             {
                 let mut path = data_file.path;
                 let mut delete_files = data_file.delete_files;
+                let name_mapping = data_file.name_mapping;
                 if copy_files {
                     path = copy_transfer_file(
                         source.conn.storage_options(),
                         target.conn.storage_options(),
                         &generator,
                         &path,
+                        name_mapping.as_deref().map_or(&[], Vec::as_slice),
                     )
                     .await?;
                     for delete_file in &mut delete_files {
@@ -261,6 +263,7 @@ impl Ducklake {
                             target.conn.storage_options(),
                             &generator,
                             &delete_file.path,
+                            &[],
                         )
                         .await?;
                     }
@@ -271,8 +274,10 @@ impl Ducklake {
                         encryption_key: data_file.encryption_key,
                         statistics: Some(data_file.statistics),
                         partition_values: None,
+                        hive_partitioning: false,
                     },
                     partition_values: metadata,
+                    name_mapping,
                     delete_files,
                     inline_deletes: data_file
                         .inline_deletes
@@ -308,19 +313,60 @@ impl Ducklake {
     }
 }
 
-/// Copy a file into the target's data directory and return its table-relative path.
+/// Copy a file into the target's data directory, retaining any required Hive partition keys.
 async fn copy_transfer_file(
     source_options: &[(String, String)],
     target_options: &[(String, String)],
     generator: &utils::DataFilePathGenerator,
     source_path: &str,
+    name_mapping: &[crate::NameMapping],
 ) -> DucklakeResult<String> {
     let source = source_path.parse::<io::DucklakePath>()?;
-    let relative_path = generator.generate_relative(&Default::default());
-    let destination = generator
+    let base = generator
         .base_path()
         .parse::<io::DucklakePath>()?
-        .join_str(&relative_path);
+        .resolve()?;
+    let base = base.display_location(&base.path());
+    let base_path = format!("{}/", base.trim_end_matches(['/', '\\']));
+    let hive_path = hive_partition_path(&source, &base_path, name_mapping)?;
+    let filename = generator.generate_relative(&Default::default());
+    let relative_path = format!("{hive_path}{filename}");
+    let destination_path = format!("{base_path}{relative_path}");
+    let destination = destination_path.parse::<io::DucklakePath>()?;
     io::copy_file(&source, source_options, &destination, target_options).await?;
-    Ok(relative_path)
+    // Absolute paths avoid interpreting Hive's percent escapes as URL escapes when the SDK
+    // later resolves a table-relative local path. Ordinary copied files remain relative.
+    Ok(if hive_path.is_empty() {
+        relative_path
+    } else {
+        destination_path
+    })
+}
+
+fn hive_partition_path(
+    source: &io::DucklakePath,
+    destination: &str,
+    mapping: &[crate::NameMapping],
+) -> DucklakeResult<String> {
+    if !mapping.iter().any(|entry| entry.is_hive_partition) {
+        return Ok(String::new());
+    }
+    let location = source.to_string();
+    let destination_partitions = io::hive::partitions(destination);
+    let mut result = String::new();
+    for (entry, value) in io::hive::mapped_partitions(&location, mapping)
+        .map_err(DucklakeError::InvalidTableTransfer)?
+    {
+        if destination_partitions
+            .get(entry.source_name.as_str())
+            .is_some_and(|target| *target != value)
+        {
+            return Err(DucklakeError::InvalidTableTransfer(format!(
+                "destination path has a conflicting Hive partition '{}'",
+                entry.source_name
+            )));
+        }
+        result.push_str(&format!("{}={value}/", entry.source_name));
+    }
+    Ok(result)
 }

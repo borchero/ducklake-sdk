@@ -9,7 +9,7 @@ use object_store::ObjectStoreExt;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::async_reader::AsyncFileReader;
-use parquet::arrow::{PARQUET_FIELD_ID_META_KEY, parquet_to_arrow_schema};
+use parquet::arrow::parquet_to_arrow_schema;
 use parquet::encryption::decrypt::FileDecryptionProperties;
 use parquet::file::metadata::{ParquetMetaData, RowGroupMetaData};
 use parquet::schema::types::{SchemaDescriptor, Type};
@@ -17,11 +17,14 @@ use parquet::schema::types::{SchemaDescriptor, Type};
 use super::async_reader::ObjectStoreReader;
 use crate::{DucklakeError, DucklakeResult, FileColumnStats, io};
 
+/// Read Parquet footer statistics keyed by field ID. Unless all top-level fields have IDs, the
+/// statistics are keyed by the index of the leaf column instead and the Arrow schema of the file
+/// is returned to map them by name, see [`super::map_statistics_by_name`].
 pub(crate) async fn read_file_statistics(
     path: io::Path,
     io_options: Option<Vec<(String, String)>>,
     encryption_key: Option<&str>,
-) -> DucklakeResult<crate::DataFileStatistics> {
+) -> DucklakeResult<(crate::DataFileStatistics, Option<Schema>)> {
     let mut options = ArrowReaderOptions::new();
     if let Some(key) = encryption_key {
         let key = STANDARD
@@ -49,16 +52,20 @@ pub(crate) async fn read_file_statistics(
 
     let mut column_stats = HashMap::new();
     let parquet_schema = file_metadata.schema_descr();
+    // NOTE: Like DuckLake, this ignores ANY field IDs of a file that is mapped by name.
+    let fields = parquet_schema.root_schema().get_fields();
+    let all_fields_have_ids = fields.iter().all(|field| field.get_basic_info().has_id());
 
-    let fields_by_id = fields_by_id(&arrow_schema);
+    let leaf_fields = leaf_fields(&arrow_schema);
     for (col_idx, col_desc) in parquet_schema.columns().iter().enumerate() {
-        // Get Arrow field via the ID
+        // Get the field ID and the Arrow field, which has the position of the column
         let basic_info = col_desc.self_type().get_basic_info();
-        if !basic_info.has_id() {
-            continue;
-        }
-        let field_id = basic_info.id() as i64;
-        let Some(&field) = fields_by_id.get(&field_id) else {
+        let field_id = match all_fields_have_ids {
+            false => col_idx as i64,
+            true if basic_info.has_id() => basic_info.id() as i64,
+            true => continue,
+        };
+        let Some(&field) = leaf_fields.get(col_idx) else {
             continue;
         };
 
@@ -100,16 +107,17 @@ pub(crate) async fn read_file_statistics(
     }
 
     // Return the statistics
-    Ok(crate::DataFileStatistics {
+    let statistics = crate::DataFileStatistics {
         num_rows: metadata.file_metadata().num_rows() as usize,
         file_size_bytes: Some(file_meta.size as usize),
         footer_size_bytes: reader.footer_size(),
         column_stats,
-    })
+    };
+    Ok((statistics, (!all_fields_have_ids).then_some(arrow_schema)))
 }
 
-fn fields_by_id(schema: &Schema) -> HashMap<i64, &Field> {
-    fn walk<'a>(field: &'a Field, out: &mut HashMap<i64, &'a Field>) {
+fn leaf_fields(schema: &Schema) -> Vec<&Field> {
+    fn walk<'a>(field: &'a Field, out: &mut Vec<&'a Field>) {
         match field.data_type() {
             DataType::Struct(fields) => {
                 for f in fields {
@@ -122,19 +130,11 @@ fn fields_by_id(schema: &Schema) -> HashMap<i64, &Field> {
             | DataType::ListView(f)
             | DataType::LargeListView(f)
             | DataType::Map(f, _) => walk(f, out),
-            _ => {
-                if let Some(id) = field
-                    .metadata()
-                    .get(PARQUET_FIELD_ID_META_KEY)
-                    .and_then(|s| s.parse::<i64>().ok())
-                {
-                    out.insert(id, field);
-                }
-            }
+            _ => out.push(field),
         }
     }
 
-    let mut out = HashMap::new();
+    let mut out = Vec::new();
     for f in schema.fields() {
         walk(f, &mut out);
     }

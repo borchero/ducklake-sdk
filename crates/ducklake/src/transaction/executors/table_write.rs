@@ -24,6 +24,20 @@ pub(crate) async fn write_table_data(
     let files = &mut changes.files;
     let mut all_column_ids = HashSet::new();
     for data_file in data_files {
+        let mapping_id = if let Some(mapping) = &data_file.name_mapping {
+            let (id, is_new) = state.name_mapping_id(table_id, mapping).await?;
+            if is_new {
+                files.column_mappings.push(DucklakeColumnMapping {
+                    mapping_id: id,
+                    table_id,
+                    r#type: Some(MAP_BY_NAME.to_string()),
+                });
+                flatten_name_mapping(mapping, id, None, &mut 0, &mut files.name_mappings);
+            }
+            Some(id)
+        } else {
+            None
+        };
         let file_id = state.file_id();
         let row_id_start = {
             let start = state.table_stats(table_id).await?.next_row_id();
@@ -38,7 +52,7 @@ pub(crate) async fn write_table_data(
             file_order: Some(file_id),
             path: data_file.path.to_string(),
             path_is_relative: data_file.path.is_relative(),
-            file_format: "parquet".to_string(),
+            file_format: PARQUET_FORMAT.to_string(),
             record_count: data_file.num_rows as i64,
             file_size_bytes: data_file.file_size_bytes.map(|s| s as i64),
             footer_size: data_file.footer_size_bytes.map(|s| s as i64),
@@ -48,7 +62,7 @@ pub(crate) async fn write_table_data(
                 .as_ref()
                 .map(|_| state.partition_id(*table_ref)),
             encryption_key: data_file.encryption_key.clone(),
-            mapping_id: None,
+            mapping_id,
             partial_max: None,
         };
         files.data_files.push(ducklake_data_file);
@@ -62,7 +76,7 @@ pub(crate) async fn write_table_data(
                 data_file_id: file_id,
                 path: delete_file.path.to_string(),
                 path_is_relative: delete_file.path.is_relative(),
-                format: "parquet".to_string(),
+                format: PARQUET_FORMAT.to_string(),
                 delete_count: Some(delete_file.num_deletes as i64),
                 file_size_bytes: delete_file.file_size_bytes.map(|size| size as i64),
                 footer_size: delete_file.footer_size_bytes.map(|size| size as i64),
@@ -122,6 +136,36 @@ pub(crate) async fn write_table_data(
         .extend(all_column_ids);
 
     Ok(())
+}
+
+/// Flatten the tree of a name mapping into catalog rows, whose column IDs link children to
+/// their parents.
+fn flatten_name_mapping(
+    mapping: &[crate::NameMapping],
+    mapping_id: i64,
+    parent_column: Option<i64>,
+    next_column_id: &mut i64,
+    rows: &mut Vec<DucklakeNameMapping>,
+) {
+    for entry in mapping {
+        let column_id = *next_column_id;
+        *next_column_id += 1;
+        rows.push(DucklakeNameMapping {
+            mapping_id,
+            column_id,
+            source_name: Some(entry.source_name.clone()),
+            target_field_id: Some(entry.target_field_id),
+            parent_column,
+            is_partition: Some(entry.is_hive_partition),
+        });
+        flatten_name_mapping(
+            &entry.children,
+            mapping_id,
+            Some(column_id),
+            next_column_id,
+            rows,
+        );
+    }
 }
 
 /* ---------------------------------------- INLINE DATA ---------------------------------------- */

@@ -1,6 +1,10 @@
 import os
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
 
 import polars as pl
+import pyarrow as pa
 import pytest
 from polars.testing import assert_frame_equal
 
@@ -94,3 +98,134 @@ def test_write_data_files_in_transaction(ducklake: dl.Ducklake, random_table_nam
         ducklake.table(random_table_name).scan_polars().sort("x"),
         pl.LazyFrame({"x": [1, 2, 3]}, schema={"x": pl.Int64}),
     )
+
+
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
+@pytest.mark.parametrize(
+    ("file_schema", "mapped_by_name"),
+    [
+        (lambda schema: None, True),
+        (lambda schema: schema, False),
+        # Field IDs are ignored unless all top-level columns have one.
+        (lambda schema: schema.set(0, schema.field(0).remove_metadata()), True),
+    ],
+    ids=["no_field_ids", "field_ids", "partial_field_ids"],
+)
+def test_register_name_mapping(
+    ducklake: dl.Ducklake,
+    tmp_path: Path,
+    file_schema: Callable[[pa.Schema], pa.Schema | None],
+    mapped_by_name: bool,
+) -> None:
+    # Arrange
+    table = ducklake.create_table(
+        "test", {"id": dl.Int64(), "value": dl.Struct({"x": dl.Int64()})}
+    )
+    data = pl.DataFrame({"id": [1, 2], "value": [{"x": 3}, None]})
+    path = tmp_path / "data.parquet"
+    data.write_parquet(path, arrow_schema=file_schema(pa.schema(table.schema)))
+
+    # Act
+    table.write_data_files(str(path))
+
+    # Assert
+    (file,) = table.scan().data_files
+    assert (file.name_mapping is not None) is mapped_by_name
+    assert file.statistics.column_stats[1].min_value == 1
+    assert file.statistics.column_stats[1].max_value == 2
+    assert_frame_equal(table.read_polars().sort("id"), data)
+    assert_frame_equal(table.scan_duckdb().pl().sort("id"), data)
+
+
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
+@pytest.mark.parametrize("committed", [False, True])
+def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bool) -> None:
+    # Arrange
+    schema = {"id": dl.Int64(), "payload": dl.Struct({"x": dl.Int64(), "y": dl.Int64()})}
+    table = ducklake.create_table("first", schema)
+    ducklake.create_table("second", schema)
+    original = pl.DataFrame({"id": [1], "payload": [{"x": 2, "y": 3}]})
+    reordered = pl.DataFrame({"payload": [{"y": 3, "x": 2}], "id": [1]})
+    paths = [str(tmp_path / f"{i}.parquet") for i in range(5)]
+    for path, data in zip(
+        paths, [original, reordered, reordered, original, original.rename({"id": "ID"})]
+    ):
+        data.write_parquet(path)
+    if committed:
+        table.write_data_files(paths[0])
+
+    # Act
+    with ducklake.transaction() as tx:
+        first = tx.table("first")
+        if not committed:
+            first.write_data_files(paths[0])
+        first.write_data_files(paths[1])
+        first.write_data_files(paths[2])
+        tx.table("second").write_data_files(paths[3])
+        first.write_data_files(paths[4])
+
+    # Assert
+    first_ids = Counter(file.mapping_id for file in table.scan().data_files)
+    second_ids = {file.mapping_id for file in ducklake.table("second").scan().data_files}
+    assert sorted(first_ids.values()) == [1, 3]
+    assert len(second_ids) == 1
+    assert second_ids.isdisjoint(first_ids)
+    assert_frame_equal(table.read_polars(), pl.concat([original] * 4))
+
+
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
+@pytest.mark.parametrize(
+    ("hive_partitioning", "expected"),
+    [(True, ["a b", None, "c"]), (False, [None, None, "file"])],
+)
+def test_register_hive_partitions(
+    ducklake: dl.Ducklake, tmp_path: Path, hive_partitioning: bool, expected: list[str | None]
+) -> None:
+    # Arrange
+    table = ducklake.create_table("test", {"id": dl.Int64(), "part": dl.Varchar()})
+    files = []
+    for i, directory in enumerate(["part=a%20b", "part=NULL", "part=c"]):
+        path = tmp_path / directory / "data.parquet"
+        path.parent.mkdir()
+        data = pl.DataFrame({"id": [i]})
+        if directory == "part=c":
+            # A Hive partition takes precedence over the column in the file.
+            data = data.with_columns(part=pl.lit("file"))
+        data.write_parquet(path)
+        files.append(dl.WriteDataFile(str(path), hive_partitioning=hive_partitioning))
+
+    # Act
+    table.write_data_files(files)
+
+    # Assert
+    bounds = {
+        (stat.min_value, stat.max_value)
+        for file in table.scan().data_files
+        if (stat := file.statistics.column_stats.get(2)) is not None
+    }
+    assert bounds - {(None, None)} == {(value, value) for value in expected if value is not None}
+    expected_data = pl.DataFrame({"id": [0, 1, 2], "part": expected})
+    assert_frame_equal(table.read_polars().sort("id"), expected_data)
+    assert_frame_equal(table.scan_duckdb().pl().sort("id"), expected_data)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "match"),
+    [
+        (dl.Int64(), "cannot cast Hive partition value 'x' to int64"),
+        (dl.Blob(), "Hive partitions of type blob are not supported"),
+    ],
+    ids=["value", "type"],
+)
+def test_write_data_files_rejects_hive_partition(
+    ducklake: dl.Ducklake, tmp_path: Path, dtype: dl.DataType, match: str
+) -> None:
+    # Arrange
+    table = ducklake.create_table("test", {"id": dl.Int64(), "part": dtype})
+    path = tmp_path / "part=x" / "data.parquet"
+    path.parent.mkdir()
+    pl.DataFrame({"id": [1]}).write_parquet(path)
+
+    # Act & Assert
+    with pytest.raises(RuntimeError, match=match):
+        table.write_data_files(str(path))

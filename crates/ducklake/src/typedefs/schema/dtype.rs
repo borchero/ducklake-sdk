@@ -217,6 +217,13 @@ impl DataType {
         )
     }
 
+    /// Whether values of this type can be read as values of the target type.
+    pub(crate) fn can_read_as(&self, target: &Self) -> bool {
+        self == target
+            || self.can_promote_to(target)
+            || matches!((self, target), (DataType::Varchar, DataType::Json))
+    }
+
     /// Whether the data type is a nested type (i.e. list, struct, or map).
     pub fn is_nested(&self) -> bool {
         matches!(

@@ -569,7 +569,7 @@ impl CatalogColumn {
 
         // Parse default_value
         let default_value = match col.default_value_type.as_deref() {
-            Some("literal") => match (col.default_value, &dtype) {
+            Some(LITERAL_DEFAULT) => match (col.default_value, &dtype) {
                 (Some(val), CatalogDataType::Primitive(p)) => {
                     crate::ColumnDefault::Literal(crate::Value::parse(&p.clone(), &val)?)
                 }
@@ -581,7 +581,7 @@ impl CatalogColumn {
                 }
                 _ => crate::ColumnDefault::Literal(None),
             },
-            Some("expression") => match col.default_value {
+            Some(EXPRESSION_DEFAULT) => match col.default_value {
                 Some(expression) => crate::ColumnDefault::Expression {
                     dialect: col.default_value_dialect.unwrap_or_default(),
                     expression,

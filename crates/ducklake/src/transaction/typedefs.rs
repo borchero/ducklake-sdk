@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::catalog::ColumnRef;
 use crate::{ArrayColumnStats, FileColumnStats, io};
@@ -14,6 +15,7 @@ pub(super) struct CommitDataFile {
     pub column_stats: HashMap<ColumnRef, FileColumnStats>,
     pub delete_files: Vec<CommitDeleteFile>,
     pub inline_deletes: Vec<i64>,
+    pub name_mapping: Option<Arc<Vec<crate::NameMapping>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +32,7 @@ pub(crate) struct TransferDataFile {
     pub partition_values: Option<Vec<Option<String>>>,
     pub delete_files: Vec<crate::ScanDeleteFile>,
     pub inline_deletes: Vec<i64>,
+    pub name_mapping: Option<Arc<Vec<crate::NameMapping>>>,
 }
 
 #[derive(Debug, Clone)]

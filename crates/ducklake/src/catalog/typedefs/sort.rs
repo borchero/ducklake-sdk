@@ -1,7 +1,7 @@
 use itertools::Itertools;
 
 use super::{ArenaIdx, CatalogColumns};
-use crate::spec::{DucklakeSortExpression, DucklakeSortInfo};
+use crate::spec::{DUCKDB_DIALECT, DucklakeSortExpression, DucklakeSortInfo};
 use crate::{DucklakeError, DucklakeResult, NullOrder, SortDirection, SortExpression};
 
 #[derive(Debug, Clone)]
@@ -37,9 +37,17 @@ impl CatalogTableSortInfo {
                 })?;
                 Ok(CatalogSortColumn {
                     column: column_by_name(columns, &expression)?,
-                    dialect: expr.dialect.unwrap_or_else(|| "duckdb".to_string()),
-                    direction: expr.sort_direction.as_deref().unwrap_or("ASC").parse()?,
-                    null_order: expr.null_order.as_deref().unwrap_or("NULLS_LAST").parse()?,
+                    dialect: expr.dialect.unwrap_or_else(|| DUCKDB_DIALECT.to_string()),
+                    direction: expr
+                        .sort_direction
+                        .map(|direction| direction.parse())
+                        .transpose()?
+                        .unwrap_or(SortDirection::Ascending),
+                    null_order: expr
+                        .null_order
+                        .map(|null_order| null_order.parse())
+                        .transpose()?
+                        .unwrap_or(NullOrder::NullsLast),
                 })
             })
             .collect::<DucklakeResult<Vec<_>>>()?;
@@ -54,7 +62,7 @@ impl CatalogTableSortInfo {
             .0
             .into_iter()
             .map(|expression| {
-                if expression.expression.is_empty() || expression.dialect != "duckdb" {
+                if expression.expression.is_empty() || expression.dialect != DUCKDB_DIALECT {
                     return Err(DucklakeError::InvalidChanges(
                         "sort columns require a nonempty name and the DuckDB dialect".to_string(),
                     ));

@@ -186,13 +186,7 @@ fn match_column(
         (ArrowType::Null, _) => Ok(arrow_array::new_null_array(target.data_type(), array.len())),
         _ => {
             let source = Column::try_from(field)?;
-            if source.dtype == column.dtype
-                || source.dtype.can_promote_to(&column.dtype)
-                || matches!(
-                    (&source.dtype, &column.dtype),
-                    (DataType::Varchar, DataType::Json)
-                )
-            {
+            if source.dtype.can_read_as(&column.dtype) {
                 if array.data_type() == target.data_type() {
                     Ok(array.clone())
                 } else {

@@ -484,7 +484,10 @@ fn build_deletion_file_path(
     // it's relative to the catalog's data path.
     let table_data_path = path_by_table_id.get(&table_id).unwrap();
     let full_path = table_data_path.join(&path);
-    if let Some(suffix) = full_path.as_str().strip_prefix(base_data_path.as_str()) {
+    if let Some(suffix) = full_path
+        .to_string()
+        .strip_prefix(&base_data_path.to_string())
+    {
         io::DucklakePath::Relative(suffix.to_string())
     } else {
         full_path

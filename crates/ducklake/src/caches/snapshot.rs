@@ -5,7 +5,7 @@ use sea_query::{Asterisk, ExprTrait, Query};
 
 use super::catalog::{CatalogCache, LazyCatalog};
 use super::table_stats::{LazyTableStats, TableStatsCache};
-use crate::caches::TableStats;
+use crate::caches::{NameMappingCache, TableStats};
 use crate::catalog::Catalog;
 use crate::spec::*;
 use crate::{DucklakeResult, db};
@@ -15,6 +15,7 @@ pub(crate) struct SnapshotCache {
     pool: db::Pool,
     catalog_cache: CatalogCache,
     table_stats_cache: TableStatsCache,
+    name_mappings: NameMappingCache,
     current: Arc<RwLock<Arc<Snapshot>>>,
 }
 
@@ -36,6 +37,7 @@ impl SnapshotCache {
             table_stats_cache.clone(),
         ));
         let cache = Self {
+            name_mappings: NameMappingCache::new(pool.clone()),
             pool,
             catalog_cache,
             table_stats_cache,
@@ -54,6 +56,10 @@ impl SnapshotCache {
 
     pub(crate) fn get_current(&self) -> Arc<Snapshot> {
         self.current.read().unwrap().clone()
+    }
+
+    pub(crate) fn name_mappings(&self) -> &NameMappingCache {
+        &self.name_mappings
     }
 
     pub(crate) async fn get_for_schema_version(
@@ -294,6 +300,10 @@ impl From<DucklakeSnapshot> for SnapshotInfo {
         }
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
 
 #[cfg(test)]
 mod tests {

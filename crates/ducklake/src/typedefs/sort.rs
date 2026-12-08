@@ -1,6 +1,7 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
+use crate::spec::DUCKDB_DIALECT;
 use crate::{DucklakeError, DucklakeResult};
 
 #[derive(Debug, Clone)]
@@ -96,7 +97,7 @@ impl SortExpression {
     pub fn column(name: impl Into<String>) -> Self {
         Self {
             expression: name.into(),
-            dialect: "duckdb".to_string(),
+            dialect: DUCKDB_DIALECT.to_string(),
             direction: SortDirection::Ascending,
             null_order: NullOrder::NullsLast,
         }

@@ -246,6 +246,7 @@ impl<'a> Transaction<'a> {
                 None
             };
             let mut state = CommitState::new(
+                self.snapshot_cache.name_mappings(),
                 latest_snapshot.info(),
                 Cow::Borrowed(&self.catalog),
                 &self.metadata,

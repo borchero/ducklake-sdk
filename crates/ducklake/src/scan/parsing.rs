@@ -1,15 +1,24 @@
 use std::collections::HashMap;
 
 use crate::spec::*;
-use crate::{DucklakeResult, Value, io};
+use crate::{DucklakeResult, NameMapping, Value, io};
 
+/// Parse a data file into its path, its statistics and the values of the fields that
+/// `name_mapping` reads from Hive partitions in the path.
 pub(super) fn parse_data_file(
     data_file: DucklakeDataFile,
     column_stats: Option<&Vec<DucklakeFileColumnStats>>,
     column_dtypes: &HashMap<i64, crate::DataType>,
     base_path: &io::DucklakePath,
-) -> DucklakeResult<(String, crate::DataFileStatistics)> {
+    name_mapping: &[NameMapping],
+) -> DucklakeResult<(
+    io::DucklakePath,
+    crate::DataFileStatistics,
+    HashMap<i64, Option<Value>>,
+)> {
     let path = io::DucklakePath::new(&data_file.path, data_file.path_is_relative);
+    let path = base_path.join(&path);
+    let hive_partition_values = io::hive::partition_values(&path, name_mapping, column_dtypes)?;
 
     // Get the column stats
     let column_stats = column_stats
@@ -28,14 +37,13 @@ pub(super) fn parse_data_file(
         .unwrap_or_default();
 
     // Build the data file
-    let path = base_path.join(&path).to_string();
     let statistics = crate::DataFileStatistics {
         num_rows: data_file.record_count as usize,
         file_size_bytes: data_file.file_size_bytes.map(|s| s as usize),
         footer_size_bytes: data_file.footer_size.map(|s| s as usize),
         column_stats,
     };
-    Ok((path, statistics))
+    Ok((path, statistics, hive_partition_values))
 }
 
 fn parse_column_stats(
@@ -71,7 +79,7 @@ pub(super) fn parse_delete_file(
     delete_file: &DucklakeDeleteFile,
     base_path: &io::DucklakePath,
 ) -> crate::ScanDeleteFile {
-    if delete_file.format != "parquet" {
+    if delete_file.format != PARQUET_FORMAT {
         unimplemented!(
             "Encountered unsupported delete file format '{}'. Currently, only 'parquet' delete files are supported.",
             delete_file.format
@@ -172,8 +180,8 @@ mod tests {
         let base = io::DucklakePath::Relative("data/".to_string());
         let df = make_data_file("file.parquet", true, 100, Some(1024), Some(64));
         let dtypes = HashMap::new();
-        let (path, stats) = parse_data_file(df, None, &dtypes, &base).unwrap();
-        assert_eq!(path, "data/file.parquet");
+        let (path, stats, _) = parse_data_file(df, None, &dtypes, &base, &[]).unwrap();
+        assert_eq!(path.to_string(), "data/file.parquet");
         assert_eq!(stats.num_rows, 100);
         assert_eq!(stats.file_size_bytes, Some(1024));
         assert_eq!(stats.footer_size_bytes, Some(64));
@@ -185,8 +193,8 @@ mod tests {
         let base = io::DucklakePath::Relative("data/".to_string());
         let df = make_data_file("s3://bucket/x.parquet", false, 5, None, None);
         let dtypes = HashMap::new();
-        let (path, stats) = parse_data_file(df, None, &dtypes, &base).unwrap();
-        assert_eq!(path, "s3://bucket/x.parquet");
+        let (path, stats, _) = parse_data_file(df, None, &dtypes, &base, &[]).unwrap();
+        assert_eq!(path.to_string(), "s3://bucket/x.parquet");
         assert_eq!(stats.num_rows, 5);
         assert_eq!(stats.file_size_bytes, None);
         assert_eq!(stats.footer_size_bytes, None);
@@ -203,7 +211,7 @@ mod tests {
         let mut dtypes = HashMap::new();
         dtypes.insert(1, crate::DataType::Int32);
         dtypes.insert(2, crate::DataType::Varchar);
-        let (_, parsed) = parse_data_file(df, Some(&stats), &dtypes, &base).unwrap();
+        let (_, parsed, _) = parse_data_file(df, Some(&stats), &dtypes, &base, &[]).unwrap();
 
         assert_eq!(parsed.column_stats.len(), 2);
         let col1 = &parsed.column_stats[&1];
@@ -228,7 +236,7 @@ mod tests {
         ];
         let mut dtypes = HashMap::new();
         dtypes.insert(1, crate::DataType::Int32);
-        let (_, parsed) = parse_data_file(df, Some(&stats), &dtypes, &base).unwrap();
+        let (_, parsed, _) = parse_data_file(df, Some(&stats), &dtypes, &base, &[]).unwrap();
         assert_eq!(parsed.column_stats.len(), 1);
         assert!(parsed.column_stats.contains_key(&1));
     }
@@ -240,7 +248,7 @@ mod tests {
         let stats = vec![make_column_stats(1, None, None, Some(10))];
         let mut dtypes = HashMap::new();
         dtypes.insert(1, crate::DataType::Int32);
-        let (_, parsed) = parse_data_file(df, Some(&stats), &dtypes, &base).unwrap();
+        let (_, parsed, _) = parse_data_file(df, Some(&stats), &dtypes, &base, &[]).unwrap();
         let col = &parsed.column_stats[&1];
         assert_eq!(col.min_value, None);
         assert_eq!(col.max_value, None);

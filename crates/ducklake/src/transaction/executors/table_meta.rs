@@ -538,17 +538,17 @@ fn to_default_value_columns(
             if dtype.is_nested() {
                 Some("".to_string())
             } else {
-                Some("literal".to_string())
+                Some(LITERAL_DEFAULT.to_string())
             },
             // NOTE: Literals are written with DuckDB syntax (this is what `Value` is using)
-            Some("duckdb".to_string()),
+            Some(DUCKDB_DIALECT.to_string()),
         ),
         crate::ColumnDefault::Expression {
             dialect,
             expression,
         } => (
             Some(expression.clone()),
-            Some("expression".to_string()),
+            Some(EXPRESSION_DEFAULT.to_string()),
             Some(dialect.clone()),
         ),
     }

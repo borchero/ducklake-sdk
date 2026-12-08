@@ -5,6 +5,7 @@ import tempfile
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -17,6 +18,9 @@ from polars.lazyframe.resolver import LazyFrameResolver, ResolvedLazyFrameProps
 from ducklake import typedefs
 from ducklake.table import Table
 from ducklake.view import View
+
+from ._name_mapping import NameMappedScan
+from ._values import value_series
 
 if TYPE_CHECKING:
     from polars.lazyframe.resolver import FilterExpr
@@ -116,21 +120,19 @@ def _scan_ducklake(
     time_zone: str,
 ) -> pl.LazyFrame:
     frames: list[pl.LazyFrame] = []
-    data_files = scan_result.data_files
-    if data_files:
-        # All files share encryption status, but each encrypted file has its own key.
-        if data_files[0].encryption_key is not None:
-            # NOTE: We process each encrypted file individually as they potentially carry separate
-            #  encryption keys.
-            frames += [
-                _scan_encrypted_file(table, file, schema, include_file_paths=include_file_paths)
-                for file in data_files
-            ]
-        else:
-            lf = _scan_unencrypted_files(
-                table, data_files, schema, include_file_paths=include_file_paths
-            )
+    # Unencrypted files that share a name mapping can be scanned together; encrypted files
+    # have individual keys.
+    unencrypted_files: defaultdict[int | None, list[ScanDataFile]] = defaultdict(list)
+    for file in scan_result.data_files:
+        if file.encryption_key is not None:
+            lf = _scan_encrypted_file(table, file, schema, include_file_paths=include_file_paths)
             frames.append(lf)
+        else:
+            unencrypted_files[file.mapping_id].append(file)
+
+    for files in unencrypted_files.values():
+        lf = _scan_unencrypted_files(table, files, schema, include_file_paths=include_file_paths)
+        frames.append(lf)
 
     for inline_data in scan_result.inline_data:
         frames.append(_scan_inline_data(inline_data, include_file_paths=include_file_paths))
@@ -196,20 +198,20 @@ def _scan_data_files(
     position_deletes: dict[int, list[str]] | None = None,
     deleted_rows: int = 0,
 ) -> pl.LazyFrame:
+    target_schema = pl.Schema(schema)
     source_sizes = [
         size for file in data_files if (size := file.statistics.file_size_bytes) is not None
     ]
-    return pl.scan_parquet(
+
+    scan = partial(
+        pl.scan_parquet,
         # --- Files ---
-        [file.path for file in data_files],
         glob=False,
         hive_partitioning=False,
-        include_file_paths=include_file_paths,
         storage_options=table._storage_options.to_dict(),
         decryption=_decryption_properties(data_files[0].encryption_key),
         row_index_name=row_index,
         # --- Schema ---
-        schema=pl.Schema(schema),
         missing_columns="insert",
         extra_columns="ignore",
         cast_options=pl.ScanCastOptions(
@@ -220,12 +222,30 @@ def _scan_data_files(
             categorical_to_string="allow",
         ),
         # --- Optimization ---
-        _column_mapping=("iceberg-column-mapping", schema),
         _deletion_files=("iceberg", (position_deletes or {}, {})),
-        _default_values=("iceberg", ({}, _initial_defaults(schema))),
-        _table_statistics=_table_statistics(data_files, schema),
         _row_count=(sum(file.statistics.num_rows for file in data_files), deleted_rows),
         _source_sizes=source_sizes if len(source_sizes) == len(data_files) else None,
+    )
+
+    mapping = data_files[0].name_mapping
+    if mapping is not None:
+        by_name = NameMappedScan(data_files, mapping, schema)
+        result = scan(
+            by_name.paths,
+            include_file_paths=by_name.FILE_PATH_COLUMN,
+            schema=by_name.file_schema,
+            _table_statistics=_table_statistics(data_files, by_name.columns, by_name.file_schema),
+        )
+        return by_name.to_table(result, include_file_paths=include_file_paths, row_index=row_index)
+
+    # Files are read via their field IDs.
+    return scan(
+        [file.path for file in data_files],
+        include_file_paths=include_file_paths,
+        schema=target_schema,
+        _column_mapping=("iceberg-column-mapping", schema),
+        _default_values=("iceberg", ({}, _initial_defaults(schema, target_schema))),
+        _table_statistics=_table_statistics(data_files, schema.columns, target_schema),
     )
 
 
@@ -280,32 +300,31 @@ def _prepare_position_deletes(data_files: list[ScanDataFile]) -> tuple[dict[int,
     return dict(position_deletes), deleted_rows
 
 
-def _initial_defaults(schema: Schema) -> dict[int, pl.Series]:
+def _initial_defaults(schema: Schema, target_schema: pl.Schema) -> dict[int, pl.Series]:
     # DuckLake defaults map to Iceberg's initial-default for missing Parquet columns.
-    target_schema = pl.Schema(schema)
     return {
-        col.field_id: pl.Series([col.initial_default], dtype=target_schema[col.name])
+        col.field_id: value_series([col.initial_default], target_schema[col.name])
         for col in schema.columns
         if col.initial_default is not None and col.field_id is not None
     }
 
 
-def _table_statistics(data_files: list[ScanDataFile], schema: Schema) -> pl.DataFrame:
-    target_schema = pl.Schema(schema)
+def _table_statistics(
+    data_files: list[ScanDataFile], columns: list[Column], scan_schema: pl.Schema
+) -> pl.DataFrame:
+    """Statistics of `columns`, whose names and types in the scan are given by `scan_schema`."""
     statistics = {
         "len": pl.Series(
             [file.statistics.num_rows for file in data_files], dtype=pl.get_index_type()
         )
     }
-    for column in schema.columns:
+    for column, (name, dtype) in zip(columns, scan_schema.items(), strict=True):
         if column.field_id is None:
             continue
-        minimum, maximum, null_count = _column_statistics(
-            column, target_schema[column.name], data_files
-        )
-        statistics[f"{column.name}_min"] = minimum
-        statistics[f"{column.name}_max"] = maximum
-        statistics[f"{column.name}_nc"] = null_count
+        minimum, maximum, null_count = _column_statistics(column, dtype, data_files)
+        statistics[f"{name}_min"] = minimum
+        statistics[f"{name}_max"] = maximum
+        statistics[f"{name}_nc"] = null_count
     return pl.DataFrame(statistics)
 
 
@@ -371,10 +390,9 @@ def _column_statistics(
     if isinstance(column.data_type, typedefs.Struct):
         # Catalog statistics are keyed by leaf field ID. Polars expects min/max and null
         # counts to follow the struct's field paths, with each enum leaf normalized first.
-        field_dtypes = cast(pl.Struct, dtype).to_schema()
+        fields = zip(column.data_type.fields, cast(pl.Struct, dtype).fields, strict=True)
         children = {
-            field.name: _column_statistics(field, field_dtypes[field.name], files)
-            for field in column.data_type.fields
+            target.name: _column_statistics(field, target.dtype, files) for field, target in fields
         }
         minimum, maximum, null_count = (
             pl.DataFrame({name: stats[index] for name, stats in children.items()}).to_struct()
@@ -387,8 +405,8 @@ def _column_statistics(
         for file in files
     ]
     bounds_dtype = pl.String if isinstance(dtype, pl.Enum) else dtype
-    minimum = pl.Series([stat.min_value if stat else None for stat in stats], dtype=bounds_dtype)
-    maximum = pl.Series([stat.max_value if stat else None for stat in stats], dtype=bounds_dtype)
+    minimum = value_series([stat.min_value if stat else None for stat in stats], bounds_dtype)
+    maximum = value_series([stat.max_value if stat else None for stat in stats], bounds_dtype)
     if isinstance(dtype, pl.Enum):
         minimum, maximum = _enum_statistics(minimum, maximum, dtype)
     null_count = pl.Series(
