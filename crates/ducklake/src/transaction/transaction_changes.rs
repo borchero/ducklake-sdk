@@ -334,7 +334,7 @@ async fn persist_files(tx: &mut db::Transaction<'_>, files: FileChanges) -> Duck
     tx.insert_entities(files.delete_files).await?;
     for (table_id, deletes) in files.inline_deletes {
         let name = DucklakeInlinedDelete::table_name(table_id);
-        let query = Table::create_entity::<DucklakeInlinedDelete>(tx.dialect())
+        let query = Table::create_entity::<DucklakeInlinedDelete>(tx.dialect(), tx.spec_version())
             .table(name.clone())
             .if_not_exists()
             .to_owned();

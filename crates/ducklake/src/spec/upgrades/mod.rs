@@ -1,11 +1,8 @@
-use std::str::FromStr;
-
-use itertools::Itertools;
 use sea_query::{ExprTrait, Query};
 use strum::IntoEnumIterator;
 
-use super::{ducklake_metadata, metadata};
-use crate::{DucklakeError, DucklakeResult, db};
+use super::{SpecVersion, ducklake_metadata, metadata};
+use crate::{DucklakeResult, db};
 
 macro_rules! execute_upgrade {
     ($tx:ident, $upgrade:expr) => {
@@ -45,13 +42,13 @@ enum Upgrades {
 }
 
 impl Upgrades {
-    fn version(&self) -> &'static str {
+    fn version(&self) -> SpecVersion {
         use Upgrades::*;
         match self {
-            V0_2 => "0.2",
-            V0_3 => "0.3",
-            V0_4 => "0.4",
-            V1_0 => "1.0",
+            V0_2 => SpecVersion::V0_2,
+            V0_3 => SpecVersion::V0_3,
+            V0_4 => SpecVersion::V0_4,
+            V1_0 => SpecVersion::V1_0,
         }
     }
 
@@ -74,12 +71,12 @@ impl Upgrades {
     }
 }
 
-async fn set_version(tx: &mut db::Transaction<'_>, version: &str) -> DucklakeResult<()> {
+async fn set_version(tx: &mut db::Transaction<'_>, version: SpecVersion) -> DucklakeResult<()> {
     execute_upgrade!(
         tx,
         Query::update()
             .table(ducklake_metadata::Table)
-            .value(ducklake_metadata::Column::Value, version)
+            .value(ducklake_metadata::Column::Value, version.as_str())
             .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
     );
     Ok(())
@@ -87,43 +84,18 @@ async fn set_version(tx: &mut db::Transaction<'_>, version: &str) -> DucklakeRes
 
 /* ------------------------------------------ UPGRADE ------------------------------------------ */
 
-/// Upgrade the catalog database to the most up-to-date DuckLake schema.
+/// Upgrade the catalog database from the provided version to the provided target version of the
+/// DuckLake specification. Each upgrade step runs in its own database transaction.
 pub(crate) async fn upgrade_catalog(
     conn: &mut db::Connection,
-    current_version: &str,
+    current_version: SpecVersion,
+    target_version: SpecVersion,
 ) -> DucklakeResult<()> {
-    let current_semver = current_version.parse::<DucklakeVersion>()?;
     for upgrade in Upgrades::iter() {
-        let upgrade_semver = upgrade.version().parse::<DucklakeVersion>()?;
-        if upgrade_semver > current_semver {
+        let version = upgrade.version();
+        if current_version < version && version <= target_version {
             upgrade.upgrade(conn).await?;
         }
     }
     Ok(())
-}
-
-/* ------------------------------------------ VERSION ------------------------------------------ */
-
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct DucklakeVersion {
-    major: u64,
-    minor: u64,
-}
-
-impl FromStr for DucklakeVersion {
-    type Err = DucklakeError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let parts = s.split('.').collect_vec();
-        if parts.len() != 2 {
-            return Err(DucklakeError::InvalidVersion(s.to_string()));
-        }
-        let major = parts[0]
-            .parse()
-            .map_err(|_| DucklakeError::InvalidVersion(s.to_string()))?;
-        let minor = parts[1]
-            .parse()
-            .map_err(|_| DucklakeError::InvalidVersion(s.to_string()))?;
-        Ok(DucklakeVersion { major, minor })
-    }
 }

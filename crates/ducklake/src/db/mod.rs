@@ -19,6 +19,7 @@ use sqlx::prelude::*;
 pub(crate) use types::chrono::UtcDateTime;
 pub(crate) use types::uuid::UuidText;
 
+use crate::spec::SpecVersion;
 use crate::{DatabaseOptions, DucklakeError, DucklakeResult};
 
 /* ------------------------------------------ DISPATCH ----------------------------------------- */
@@ -26,7 +27,7 @@ use crate::{DatabaseOptions, DucklakeError, DucklakeResult};
 /// Dispatches an operation over the concrete database backend behind a [`Pool`].
 macro_rules! dispatch_pool {
     ($self:ident, $pool:ident => $call:expr) => {
-        match &$self.0 {
+        match &$self.inner {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres($pool) => $call,
             #[cfg(feature = "mysql")]
@@ -40,7 +41,7 @@ macro_rules! dispatch_pool {
 /// Dispatches an operation over the concrete database backend behind a [`Transaction`].
 macro_rules! dispatch_tx {
     ($self:ident, $tx:ident => $call:expr) => {
-        match &mut $self.0 {
+        match &mut $self.inner {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres($tx) => $call,
             #[cfg(feature = "mysql")]
@@ -56,8 +57,15 @@ mod batch;
 /* -------------------------------------------- POOL ------------------------------------------- */
 
 /// Connection pool to a dynamic database backend (Postgres, MySQL, SQLite).
+///
+/// The pool is bound to the version of the DuckLake specification that the catalog database
+/// implements. Entities that are inserted via connections from this pool only write columns that
+/// exist in this version.
 #[derive(Clone)]
-pub(crate) struct Pool(AnyPool);
+pub(crate) struct Pool {
+    inner: AnyPool,
+    spec_version: SpecVersion,
+}
 
 #[derive(Clone)]
 enum AnyPool {
@@ -71,7 +79,7 @@ enum AnyPool {
 
 impl Pool {
     pub(crate) fn dialect(&self) -> Dialect {
-        match self.0 {
+        match self.inner {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(_) => Dialect::Postgres,
             #[cfg(feature = "mysql")]
@@ -83,7 +91,7 @@ impl Pool {
 
     /// Whether two pools connect to the same catalog database.
     pub(crate) fn is_same_catalog(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
+        match (&self.inner, &other.inner) {
             #[cfg(feature = "postgres")]
             (AnyPool::Postgres(this), AnyPool::Postgres(other)) => {
                 let this = this.connect_options();
@@ -108,6 +116,21 @@ impl Pool {
         }
     }
 
+    /// The version of the DuckLake specification that the catalog database implements.
+    pub(crate) fn spec_version(&self) -> SpecVersion {
+        self.spec_version
+    }
+
+    /// Bind the pool to the provided version of the DuckLake specification.
+    pub(crate) fn with_spec_version(mut self, spec_version: SpecVersion) -> Self {
+        self.spec_version = spec_version;
+        self
+    }
+
+    /// Create a new pool for the database at the provided URL.
+    ///
+    /// Until the pool is bound to a different version via [`Pool::with_spec_version`], it assumes
+    /// that the catalog database implements the latest version of the DuckLake specification.
     pub(crate) async fn new(url: &str, options: &DatabaseOptions) -> DucklakeResult<Self> {
         let pool = if url.starts_with("postgresql://") || url.starts_with("postgres://") {
             #[cfg(feature = "postgres")]
@@ -145,7 +168,10 @@ impl Pool {
         } else {
             return Err(DucklakeError::UnsupportedDatabase(url.to_string()));
         };
-        Ok(Pool(pool))
+        Ok(Pool {
+            inner: pool,
+            spec_version: SpecVersion::LATEST,
+        })
     }
 
     pub(crate) async fn close(&self) {
@@ -155,7 +181,7 @@ impl Pool {
     }
 
     pub(crate) async fn list_tables(&self) -> DucklakeResult<Vec<String>> {
-        let tables: Vec<(String,)> = match &self.0 {
+        let tables: Vec<(String,)> = match &self.inner {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => {
                 let sql = "SELECT tablename FROM pg_tables WHERE schemaname = current_schema()";
@@ -179,7 +205,7 @@ impl Pool {
     }
 
     pub(crate) async fn table_exists(&self, table_name: &str) -> DucklakeResult<bool> {
-        let result: (bool,) = match &self.0 {
+        let result: (bool,) = match &self.inner {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => {
                 let sql = "SELECT to_regclass($1) IS NOT NULL";
@@ -273,7 +299,7 @@ impl Pool {
     ) -> DucklakeResult<RecordBatch> {
         let (sql, values) = query.to_sql(self.dialect());
         log_sql(sql.as_str(), Some(&values));
-        match &self.0 {
+        match &self.inner {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => {
                 let rows = sqlx::query_with(sql, values).fetch(pool);
@@ -292,7 +318,7 @@ impl Pool {
     pub(crate) async fn begin(&self) -> DucklakeResult<Transaction<'static>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
-        let tx = match &self.0 {
+        let tx = match &self.inner {
             #[cfg(feature = "postgres")]
             AnyPool::Postgres(pool) => AnyTransaction::Postgres(pool.begin_with(sql).await?),
             #[cfg(feature = "mysql")]
@@ -300,13 +326,19 @@ impl Pool {
             #[cfg(feature = "sqlite")]
             AnyPool::Sqlite(pool) => AnyTransaction::Sqlite(pool.begin_with(sql).await?),
         };
-        Ok(Transaction(tx))
+        Ok(Transaction {
+            inner: tx,
+            spec_version: self.spec_version,
+        })
     }
 }
 
 /* ---------------------------------------- TRANSACTION ---------------------------------------- */
 
-pub(crate) struct Transaction<'c>(AnyTransaction<'c>);
+pub(crate) struct Transaction<'c> {
+    inner: AnyTransaction<'c>,
+    spec_version: SpecVersion,
+}
 
 enum AnyTransaction<'c> {
     #[cfg(feature = "postgres")]
@@ -318,8 +350,13 @@ enum AnyTransaction<'c> {
 }
 
 impl Transaction<'_> {
+    /// The version of the DuckLake specification that the catalog database implements.
+    pub(crate) fn spec_version(&self) -> SpecVersion {
+        self.spec_version
+    }
+
     pub(crate) fn dialect(&self) -> Dialect {
-        match self.0 {
+        match self.inner {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(_) => Dialect::Postgres,
             #[cfg(feature = "mysql")]
@@ -343,7 +380,7 @@ impl Transaction<'_> {
         &mut self,
         entity: impl sea_query_ext::InsertableEntity,
     ) -> DucklakeResult<()> {
-        let query = entity.insert_into_table();
+        let query = entity.insert_into_table(self.spec_version);
         self.execute(&query).await
     }
 
@@ -370,8 +407,12 @@ impl Transaction<'_> {
         E: sea_query_ext::InsertableEntity,
     {
         // Materialize owned rows before awaiting so borrowing iterators remain supported.
-        let rows = entities.into_iter().map(E::into_values).collect();
-        self.insert_rows(table, E::COLUMNS, rows).await
+        let version = self.spec_version;
+        let rows = entities
+            .into_iter()
+            .map(|entity| entity.into_values_for(version))
+            .collect();
+        self.insert_rows(table, &E::columns(version), rows).await
     }
 
     pub(crate) async fn insert_all_arrow(
@@ -400,7 +441,7 @@ impl Transaction<'_> {
         log_sql(sql.as_str(), None);
 
         // Execute the insertion query with the appropriate arguments built from the Arrow data
-        match &mut self.0 {
+        match &mut self.inner {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => {
                 let args: sqlx::postgres::PgArguments = arrow::encode_record_batch(&data)?;
@@ -448,7 +489,7 @@ impl Transaction<'_> {
 
     pub(crate) async fn commit(self) -> DucklakeResult<()> {
         log_sql("COMMIT", None);
-        match self.0 {
+        match self.inner {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => tx.commit().await?,
             #[cfg(feature = "mysql")]
@@ -461,7 +502,7 @@ impl Transaction<'_> {
 
     pub(crate) async fn rollback(self) -> DucklakeResult<()> {
         log_sql("ROLLBACK", None);
-        match self.0 {
+        match self.inner {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => tx.rollback().await?,
             #[cfg(feature = "mysql")]

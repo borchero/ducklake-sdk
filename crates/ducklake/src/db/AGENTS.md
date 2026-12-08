@@ -43,6 +43,13 @@ The `sea_query_ext` submodule provides helper traits for common patterns:
 
 These traits are used in conjunction with the `ducklake_macros` crate to derive implementations automatically.
 
+### Specification Versions
+
+A `Pool` is bound to the version of the DuckLake specification that the catalog database implements (see
+`Pool::with_spec_version`). Connections and transactions inherit this version. Entities only write the columns that
+exist in the bound version: fields that were added in later versions are marked with `#[since = "major.minor"]` in
+`#[ducklake_table]`, must be optional, and are decoded as `None` when reading from catalogs of earlier versions.
+
 ### Row Type Abstraction
 
 The `RowType` trait alias provides a unified bound for types that can be deserialized from database rows. It is defined

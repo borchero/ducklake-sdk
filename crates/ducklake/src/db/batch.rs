@@ -133,7 +133,7 @@ impl Transaction<'_> {
         let chunk_size = self.dialect().max_bind_params() / columns.len();
         // COPY has startup overhead; use it when it replaces multiple INSERT statements.
         #[cfg(feature = "postgres")]
-        match &mut self.0 {
+        match &mut self.inner {
             AnyTransaction::Postgres(tx)
                 if rows.len() > chunk_size && postgres_copy::supports(&rows) =>
             {
@@ -271,6 +271,7 @@ mod tests {
         let mut tx = empty_transaction().await;
         tx.execute(&sea_query::Table::create_entity::<DucklakeTag>(
             tx.dialect(),
+            tx.spec_version(),
         ))
         .await
         .unwrap();

@@ -1,14 +1,16 @@
 use sea_query::Table;
 
 use super::entities::*;
-use super::{LATEST_VERSION, metadata};
-use crate::db::sea_query_ext::CreateTable;
+use super::metadata;
+use crate::db::sea_query_ext::{CreatableEntity, CreateTable};
 use crate::{DucklakeResult, db, io};
 
 macro_rules! create_table {
     ($tx:ident, $entity:ident) => {
-        let query = Table::create_entity::<$entity>($tx.dialect());
-        $tx.execute(&query).await?;
+        if <$entity as CreatableEntity>::SINCE <= $tx.spec_version() {
+            let query = Table::create_entity::<$entity>($tx.dialect(), $tx.spec_version());
+            $tx.execute(&query).await?;
+        }
     };
 }
 
@@ -18,7 +20,8 @@ pub(crate) struct Config {
     pub encrypted: bool,
 }
 
-/// Initialize a new catalog database with the most up-to-date DuckLake schema.
+/// Initialize a new catalog database with the schema of the DuckLake specification version that
+/// the pool is bound to.
 pub(crate) async fn init_catalog(pool: &db::Pool, config: Config) -> DucklakeResult<()> {
     let mut tx = pool.begin().await?;
 
@@ -69,7 +72,7 @@ async fn populate(
     tx.insert_entities([
         DucklakeMetadata {
             key: metadata::VERSION.to_string(),
-            value: LATEST_VERSION.to_string(),
+            value: tx.spec_version().to_string(),
             scope: None,
             scope_id: None,
         },

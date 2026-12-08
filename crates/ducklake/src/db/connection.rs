@@ -11,9 +11,15 @@ use super::{
     log_sql,
 };
 use crate::DucklakeResult;
+use crate::spec::SpecVersion;
 
 /// A connection retained across related operations without returning it to the pool.
-pub(crate) enum Connection {
+pub(crate) struct Connection {
+    inner: AnyConnection,
+    spec_version: SpecVersion,
+}
+
+enum AnyConnection {
     #[cfg(feature = "postgres")]
     Postgres(sqlx::pool::PoolConnection<sqlx::Postgres>),
     #[cfg(feature = "mysql")]
@@ -24,40 +30,50 @@ pub(crate) enum Connection {
 
 macro_rules! dispatch_connection {
     ($self:ident, $conn:ident => $call:expr) => {
-        match $self {
+        match &mut $self.inner {
             #[cfg(feature = "postgres")]
-            Connection::Postgres($conn) => $call,
+            AnyConnection::Postgres($conn) => $call,
             #[cfg(feature = "mysql")]
-            Connection::MySql($conn) => $call,
+            AnyConnection::MySql($conn) => $call,
             #[cfg(feature = "sqlite")]
-            Connection::Sqlite($conn) => $call,
+            AnyConnection::Sqlite($conn) => $call,
         }
     };
 }
 
 impl Pool {
     pub(crate) async fn acquire(&self) -> DucklakeResult<Connection> {
-        Ok(match &self.0 {
+        let inner = match &self.inner {
             #[cfg(feature = "postgres")]
-            AnyPool::Postgres(pool) => Connection::Postgres(pool.acquire().await?),
+            AnyPool::Postgres(pool) => AnyConnection::Postgres(pool.acquire().await?),
             #[cfg(feature = "mysql")]
-            AnyPool::MySql(pool) => Connection::MySql(pool.acquire().await?),
+            AnyPool::MySql(pool) => AnyConnection::MySql(pool.acquire().await?),
             #[cfg(feature = "sqlite")]
-            AnyPool::Sqlite(pool) => Connection::Sqlite(pool.acquire().await?),
+            AnyPool::Sqlite(pool) => AnyConnection::Sqlite(pool.acquire().await?),
+        };
+        Ok(Connection {
+            inner,
+            spec_version: self.spec_version,
         })
     }
 }
 
 impl Connection {
     pub(crate) fn dialect(&self) -> Dialect {
-        match self {
+        match self.inner {
             #[cfg(feature = "postgres")]
-            Self::Postgres(_) => Dialect::Postgres,
+            AnyConnection::Postgres(_) => Dialect::Postgres,
             #[cfg(feature = "mysql")]
-            Self::MySql(_) => Dialect::MySql,
+            AnyConnection::MySql(_) => Dialect::MySql,
             #[cfg(feature = "sqlite")]
-            Self::Sqlite(_) => Dialect::Sqlite,
+            AnyConnection::Sqlite(_) => Dialect::Sqlite,
         }
+    }
+
+    /// Bind the connection to the provided version of the DuckLake specification. This affects
+    /// all transactions that are subsequently started from this connection.
+    pub(crate) fn set_spec_version(&mut self, spec_version: SpecVersion) {
+        self.spec_version = spec_version;
     }
 
     pub(crate) async fn fetch_one<O: RowType>(
@@ -85,13 +101,17 @@ impl Connection {
     pub(crate) async fn begin(&mut self) -> DucklakeResult<Transaction<'_>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
-        Ok(Transaction(match self {
+        let inner = match &mut self.inner {
             #[cfg(feature = "postgres")]
-            Self::Postgres(conn) => AnyTransaction::Postgres(conn.begin_with(sql).await?),
+            AnyConnection::Postgres(conn) => AnyTransaction::Postgres(conn.begin_with(sql).await?),
             #[cfg(feature = "mysql")]
-            Self::MySql(conn) => AnyTransaction::MySql(conn.begin_with(sql).await?),
+            AnyConnection::MySql(conn) => AnyTransaction::MySql(conn.begin_with(sql).await?),
             #[cfg(feature = "sqlite")]
-            Self::Sqlite(conn) => AnyTransaction::Sqlite(conn.begin_with(sql).await?),
-        }))
+            AnyConnection::Sqlite(conn) => AnyTransaction::Sqlite(conn.begin_with(sql).await?),
+        };
+        Ok(Transaction {
+            inner,
+            spec_version: self.spec_version,
+        })
     }
 }

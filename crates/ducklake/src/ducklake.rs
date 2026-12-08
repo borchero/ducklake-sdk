@@ -175,19 +175,14 @@ impl Ducklake {
             Err(error) if conn.dialect().is_table_not_found_error(&error) => {
                 return Err(DucklakeError::CatalogNotInitialized);
             }
-            result => result?,
+            result => result?.parse::<spec::SpecVersion>()?,
         };
-        if !spec::SUPPORTED_VERSIONS.contains(&version.as_str()) {
-            return Err(DucklakeError::UnsupportedVersion(version));
-        }
-        if version != spec::LATEST_VERSION && !upgrade {
-            return Err(DucklakeError::OutdatedVersion(
-                version,
-                spec::LATEST_VERSION.to_string(),
-            ));
-        }
-        spec::upgrade_catalog(&mut conn, &version).await?;
+        let target_version = resolve_target_version(version, upgrade)?;
+        spec::upgrade_catalog(&mut conn, version, target_version).await?;
 
+        // Bind the pool to the version that the catalog implements from now on
+        let pool = pool.with_spec_version(target_version);
+        conn.set_spec_version(target_version);
         Ok((pool, conn))
     }
 
@@ -875,6 +870,24 @@ impl DucklakeConnection {
 /* --------------------------------------------------------------------------------------------- */
 /*                                            QUERIES                                            */
 /* --------------------------------------------------------------------------------------------- */
+
+/// Determine the version of the specification that a catalog of the provided version must be
+/// upgraded to before it can be used.
+fn resolve_target_version(
+    version: spec::SpecVersion,
+    upgrade: bool,
+) -> DucklakeResult<spec::SpecVersion> {
+    if upgrade {
+        return Ok(spec::SpecVersion::LATEST);
+    }
+    if !version.is_current() {
+        return Err(DucklakeError::OutdatedVersion(
+            version.to_string(),
+            spec::SpecVersion::LATEST.to_string(),
+        ));
+    }
+    Ok(version)
+}
 
 async fn get_version(conn: &mut db::Connection) -> DucklakeResult<String> {
     let query = Query::select()
