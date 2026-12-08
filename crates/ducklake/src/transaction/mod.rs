@@ -270,7 +270,6 @@ impl<'a> Transaction<'a> {
                 // Otherwise, we will return erroneous information in metadata queries (e.g.
                 // table name, table schema, ...).
                 Ok(snapshot) => {
-                    state.cache_name_mappings();
                     self.snapshot_cache.insert_snapshot(snapshot);
                     return Ok(());
                 }

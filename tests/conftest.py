@@ -105,14 +105,6 @@ def shared_ducklake(catalog: str, storage: str) -> Iterator[dl.Ducklake]:
         yield ducklake
 
 
-@pytest.fixture()
-def hive_data_path(tmp_path: Path) -> Path:
-    """Path of a Parquet file in a Hive partition directory with an escaped value."""
-    path = tmp_path / "region=a%20b" / "data.parquet"
-    path.parent.mkdir()
-    return path
-
-
 # -------------------------------------- SQLALCHEMY ENGINE -------------------------------------- #
 
 

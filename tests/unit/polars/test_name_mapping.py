@@ -43,9 +43,11 @@ def hive_files(
 
 
 def test_read_name_mapping(
-    ducklake: dl.Ducklake, conn: duckdb.DuckDBPyConnection, hive_data_path: Path
+    ducklake: dl.Ducklake, conn: duckdb.DuckDBPyConnection, tmp_path: Path
 ) -> None:
     # Arrange
+    path = tmp_path / "region=a%20b" / "data.parquet"
+    path.parent.mkdir()
     conn.execute(
         "CREATE TABLE test (id BIGINT, payload STRUCT(x BIGINT, items BIGINT[]), region VARCHAR)"
     )
@@ -55,9 +57,9 @@ def test_read_name_mapping(
             SELECT i AS ID,
                 {{'x': i, 'items': [i]}} AS payload
             FROM range(3) t(i)
-        ) TO '{hive_data_path}' (FORMAT PARQUET)
+        ) TO '{path}' (FORMAT PARQUET)
     """)
-    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{hive_data_path}')")
+    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{path}')")
     conn.execute("ALTER TABLE test RENAME id TO key")
     conn.execute("ALTER TABLE test RENAME payload.x TO value")
     conn.execute("ALTER TABLE test RENAME region TO area")

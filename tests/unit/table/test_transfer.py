@@ -91,17 +91,19 @@ def test_transfer_table(
 def test_transfer_preserves_name_mapping(
     ducklake: dl.Ducklake,
     transfer_target: dl.Ducklake,
-    hive_data_path: Path,
+    tmp_path: Path,
     operation: str,
 ) -> None:
     # Arrange
+    path = tmp_path / "region=a%20b" / "data.parquet"
+    path.parent.mkdir()
     source = ducklake.create_table(
         "test", {"id": dl.Int64(), "region": dl.Varchar()}, partition_by="region"
     )
     source.set_metadata(data_inlining_row_limit=0)
-    pl.DataFrame({"id": [1, 2]}).write_parquet(hive_data_path)
+    pl.DataFrame({"id": [1, 2]}).write_parquet(path)
     conn = ducklake._duckdb_connection
-    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{hive_data_path}')")
+    conn.execute(f"CALL ducklake_add_data_files('my_ducklake', 'test', '{path}')")
     source.rename_column("region", "area")
     conn.execute("DELETE FROM test WHERE id = 1")
     mapping = source.scan().data_files[0].name_mapping

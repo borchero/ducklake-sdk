@@ -83,22 +83,6 @@ impl NameMappingCache {
         Ok(self.state.read().unwrap().by_mapping.get(key).copied())
     }
 
-    pub(crate) fn insert_committed(
-        &self,
-        previous_next_file_id: i64,
-        next_file_id: i64,
-        mappings: HashMap<NameMappingKey, i64>,
-    ) {
-        let mut state = self.state.write().unwrap();
-        for (key, id) in mappings {
-            state.insert(id, key);
-        }
-        // Our commit contains no unknown mappings, but earlier external commits might.
-        if state.loaded_until >= previous_next_file_id {
-            state.loaded_until = std::cmp::max(state.loaded_until, next_file_id);
-        }
-    }
-
     /// Load all mappings below `next_file_id` that have not been loaded yet.
     async fn load(&self, next_file_id: i64) -> DucklakeResult<()> {
         // NOTE: The lock is not held while querying, i.e. concurrent loads may query the same
@@ -186,17 +170,11 @@ impl NameMappingCache {
 
         let mut state = self.state.write().unwrap();
         for (mapping_id, key) in loaded {
-            state.insert(mapping_id, key);
+            state.by_id.insert(mapping_id, key.mapping.clone());
+            state.by_mapping.insert(key, mapping_id);
         }
         state.loaded_until = std::cmp::max(state.loaded_until, next_file_id);
         Ok(())
-    }
-}
-
-impl CacheState {
-    fn insert(&mut self, mapping_id: i64, key: NameMappingKey) {
-        self.by_id.insert(mapping_id, key.mapping.clone());
-        self.by_mapping.insert(key, mapping_id);
     }
 }
 

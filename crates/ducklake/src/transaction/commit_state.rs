@@ -9,14 +9,13 @@ use crate::{DucklakeResult, NameMapping, db};
 
 pub(crate) struct CommitState<'a> {
     mapping_cache: &'a NameMappingCache,
-    original_next_catalog_id: i64,
     original_next_file_id: i64,
     snapshot_id: i64,
     schema_version: i64,
     next_catalog_id: i64,
     next_file_id: i64,
     catalog: Cow<'a, Catalog>,
-    // New mappings, kept private until the commit succeeds.
+    // New mappings of this commit.
     name_mappings: HashMap<NameMappingKey, i64>,
     // Map from table ID to table stats. Populated only if provided in input.
     table_stats: Option<HashMap<i64, TableStats>>,
@@ -33,7 +32,6 @@ impl<'a> CommitState<'a> {
     ) -> Self {
         Self {
             mapping_cache,
-            original_next_catalog_id: snapshot_info.next_catalog_id,
             original_next_file_id: snapshot_info.next_file_id,
             name_mappings: HashMap::new(),
             snapshot_id: snapshot_info.id + 1,
@@ -133,12 +131,10 @@ impl<'a> CommitState<'a> {
         if let Some(id) = self.name_mappings.get(&key) {
             return Ok((*id, false));
         }
-        // NOTE: The catalog cannot hold mappings for a table that is created by this commit.
-        if table_id < self.original_next_catalog_id
-            && let Some(id) = self
-                .mapping_cache
-                .find(&key, self.original_next_file_id)
-                .await?
+        if let Some(id) = self
+            .mapping_cache
+            .find(&key, self.original_next_file_id)
+            .await?
         {
             return Ok((id, false));
         }
@@ -146,14 +142,6 @@ impl<'a> CommitState<'a> {
         let id = self.file_id();
         self.name_mappings.insert(key, id);
         Ok((id, true))
-    }
-
-    pub(crate) fn cache_name_mappings(self) {
-        self.mapping_cache.insert_committed(
-            self.original_next_file_id,
-            self.next_file_id,
-            self.name_mappings,
-        );
     }
 
     pub(crate) fn column_stats_changed(&self, table_id: i64, column_id: i64) -> bool {

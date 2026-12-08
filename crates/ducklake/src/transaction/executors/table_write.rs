@@ -32,7 +32,7 @@ pub(crate) async fn write_table_data(
                     table_id,
                     r#type: Some(MAP_BY_NAME.to_string()),
                 });
-                collect_name_mapping(mapping, id, None, &mut 0, &mut files.name_mappings);
+                flatten_name_mapping(mapping, id, None, &mut 0, &mut files.name_mappings);
             }
             Some(id)
         } else {
@@ -138,7 +138,9 @@ pub(crate) async fn write_table_data(
     Ok(())
 }
 
-fn collect_name_mapping(
+/// Flatten the tree of a name mapping into catalog rows, whose column IDs link children to
+/// their parents.
+fn flatten_name_mapping(
     mapping: &[crate::NameMapping],
     mapping_id: i64,
     parent_column: Option<i64>,
@@ -156,7 +158,7 @@ fn collect_name_mapping(
             parent_column,
             is_partition: Some(entry.is_hive_partition),
         });
-        collect_name_mapping(
+        flatten_name_mapping(
             &entry.children,
             mapping_id,
             Some(column_id),
