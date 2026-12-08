@@ -8,14 +8,20 @@ use crate::{DucklakeError, DucklakeResult, Interval, db, io, spec};
 
 pub(crate) struct MetadataCache {
     pool: db::Pool,
+    spec_version: SpecVersion,
     metadata: RwLock<Arc<Metadata>>,
 }
 
 impl MetadataCache {
-    pub(crate) async fn new(pool: db::Pool, conn: &mut db::Connection) -> DucklakeResult<Self> {
+    pub(crate) async fn new(
+        pool: db::Pool,
+        spec_version: SpecVersion,
+        conn: &mut db::Connection,
+    ) -> DucklakeResult<Self> {
         let metadata = Metadata::load(conn).await?;
         Ok(Self {
             pool,
+            spec_version,
             metadata: RwLock::new(Arc::new(metadata)),
         })
     }
@@ -395,12 +401,15 @@ impl MetadataCache {
 
         // Insert new entry if the update actually inserts a value
         if let Some(value) = value {
-            tx.insert_entity(DucklakeMetadata {
-                key: key.to_string(),
-                value: value.to_string(),
-                scope: scope.map(|s| s.to_string()),
-                scope_id,
-            })
+            tx.insert_entity(
+                DucklakeMetadata {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                    scope: scope.map(|s| s.to_string()),
+                    scope_id,
+                },
+                self.spec_version,
+            )
             .await?;
         }
 

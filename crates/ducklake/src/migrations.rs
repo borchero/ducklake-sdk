@@ -10,6 +10,7 @@ use crate::Ducklake;
 use crate::db::sea_query_ext;
 #[cfg(feature = "python")]
 use crate::db::sea_query_ext::CreateTable;
+use crate::spec::SpecVersion;
 use crate::{DucklakeError, DucklakeResult, db};
 
 /// The maximum length of a migration name.
@@ -66,13 +67,14 @@ impl MigrationRecord {
         &self,
         tx: &mut db::Transaction<'_>,
         applied_at: DateTime<Utc>,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
         let entity = AppliedMigration {
             name: self.name.clone(),
             batch: self.batch,
             applied_at,
         };
-        tx.insert_entity(entity)
+        tx.insert_entity(entity, spec_version)
             .await
             .map_err(|error| match &error {
                 // NOTE: The message of all supported databases contains the name of the table (or of
@@ -97,10 +99,13 @@ impl Ducklake {
     ///
     /// This is idempotent and safe to call concurrently.
     pub async fn ensure_migrations_table(&self) -> DucklakeResult<()> {
-        let pool = self.conn.pool();
-        let mut tx = pool.begin().await?;
+        let mut tx = self.conn.pool().begin().await?;
         tx.execute(
-            sea_query::Table::create_entity::<AppliedMigration>(pool.dialect()).if_not_exists(),
+            sea_query::Table::create_entity::<AppliedMigration>(
+                tx.dialect(),
+                self.conn.spec_version(),
+            )
+            .if_not_exists(),
         )
         .await?;
         tx.commit().await

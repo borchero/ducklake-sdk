@@ -1,11 +1,12 @@
 use sea_query::{CaseStatement, Condition, Expr, ExprTrait, IntoIden, IntoTableRef, Query, Value};
 use sea_query_sqlx::SqlxValues;
-use strum::IntoEnumIterator;
 
 #[cfg(feature = "postgres")]
 use super::postgres_copy;
+use super::sea_query_ext::EntityColumn;
 use super::{AnyTransaction, Dialect, SqlConvertible, Transaction, log_sql};
 use crate::DucklakeResult;
+use crate::spec::SpecVersion;
 
 impl Transaction<'_> {
     /// Delete rows matching non-null keys.
@@ -76,10 +77,12 @@ impl Transaction<'_> {
     }
 
     /// Copy matching rows, applying per-row replacements and fixed values to the copies.
-    /// The column enum must describe every column of the table. Source keys must be unique,
-    /// and copies must not match the source filter, so batches cannot copy earlier results.
+    /// The column enum must describe every column of the table; only columns that exist in the
+    /// provided version of the DuckLake specification are copied. Source keys must be unique, and copies
+    /// must not match the source filter, so batches cannot copy earlier results.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn copy_rows_with_updates<
-        C: IntoIden + Copy + PartialEq + IntoEnumIterator,
+        C: IntoIden + PartialEq + EntityColumn,
         const K: usize,
         const V: usize,
         const F: usize,
@@ -91,9 +94,10 @@ impl Transaction<'_> {
         rows: Vec<([Value; K], [Value; V])>,
         fixed: [(C, Value); F],
         filter: Condition,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
         let table = table.into_table_ref();
-        let all_columns: Vec<_> = C::iter().collect();
+        let all_columns: Vec<_> = C::iter_in(spec_version).collect();
         self.execute_batches(&rows, self.dialect().max_rows_per_key_batch(K), |rows| {
             let select = Query::select()
                 .exprs(all_columns.iter().map(|column| {
@@ -239,6 +243,10 @@ fn batch_queries<T, Q: SqlConvertible>(
     })
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use ducklake_tag::Column;
@@ -271,10 +279,11 @@ mod tests {
         let mut tx = empty_transaction().await;
         tx.execute(&sea_query::Table::create_entity::<DucklakeTag>(
             tx.dialect(),
+            SpecVersion::LATEST,
         ))
         .await
         .unwrap();
-        tx.insert_entities(rows).await.unwrap();
+        tx.insert_entities(rows, SpecVersion::LATEST).await.unwrap();
         tx
     }
 
@@ -409,6 +418,7 @@ mod tests {
                 (Column::EndSnapshot, None::<i64>.into()),
             ],
             Condition::all().add(Expr::col(Column::EndSnapshot).eq(2_i64)),
+            SpecVersion::LATEST,
         )
         .await
         .unwrap();
@@ -441,7 +451,9 @@ mod tests {
     #[tokio::test]
     async fn empty_insert_does_not_query_the_table() {
         let mut tx = empty_transaction().await;
-        tx.insert_entities(Vec::<DucklakeTag>::new()).await.unwrap();
+        tx.insert_entities(Vec::<DucklakeTag>::new(), SpecVersion::LATEST)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -489,6 +501,7 @@ mod tests {
             Vec::new(),
             [(Column::BeginSnapshot, 2_i64.into())],
             Condition::all(),
+            SpecVersion::LATEST,
         )
         .await
         .unwrap();

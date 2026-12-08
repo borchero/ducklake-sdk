@@ -19,6 +19,7 @@ use sqlx::prelude::*;
 pub(crate) use types::chrono::UtcDateTime;
 pub(crate) use types::uuid::UuidText;
 
+use crate::spec::SpecVersion;
 use crate::{DatabaseOptions, DucklakeError, DucklakeResult};
 
 /* ------------------------------------------ DISPATCH ----------------------------------------- */
@@ -338,26 +339,31 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    /// Insert a single entity into its backing table.
+    /// Insert a single entity into its backing table, writing the columns that exist in the
+    /// provided version of the DuckLake specification.
     pub(crate) async fn insert_entity(
         &mut self,
         entity: impl sea_query_ext::InsertableEntity,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
-        let query = entity.insert_into_table();
+        let query = entity.insert_into_table(spec_version);
         self.execute(&query).await
     }
 
-    /// Insert the given entities into their backing table.
+    /// Insert the given entities into their backing table, writing the columns that exist in the
+    /// provided version of the DuckLake specification.
     ///
     /// Uses the same batching to respect the database's bind parameter limit.
     pub(crate) async fn insert_entities<E>(
         &mut self,
         entities: impl IntoIterator<Item = E>,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()>
     where
         E: sea_query_ext::InsertableEntity,
     {
-        self.insert_entities_into(E::TABLE, entities).await
+        self.insert_entities_into(E::TABLE, entities, spec_version)
+            .await
     }
 
     /// Insert the given entities into a dynamically named table.
@@ -365,13 +371,18 @@ impl Transaction<'_> {
         &mut self,
         table: &str,
         entities: impl IntoIterator<Item = E>,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()>
     where
         E: sea_query_ext::InsertableEntity,
     {
         // Materialize owned rows before awaiting so borrowing iterators remain supported.
-        let rows = entities.into_iter().map(E::into_values).collect();
-        self.insert_rows(table, E::COLUMNS, rows).await
+        let rows = entities
+            .into_iter()
+            .map(|entity| entity.into_values_for(spec_version))
+            .collect();
+        self.insert_rows(table, &E::columns(spec_version), rows)
+            .await
     }
 
     pub(crate) async fn insert_all_arrow(

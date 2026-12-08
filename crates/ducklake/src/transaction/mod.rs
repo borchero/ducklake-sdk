@@ -32,6 +32,8 @@ pub struct Transaction<'a> {
     snapshot_cache: Borrowed<'a, SnapshotCache>,
     /// The pool to connect to the database.
     pool: Borrowed<'a, db::Pool>,
+    /// The version of the DuckLake specification that the catalog database implements.
+    spec_version: SpecVersion,
     /// The storage options to use for connecting to cloud storage.
     storage_options: Borrowed<'a, Vec<(String, String)>>,
 
@@ -75,9 +77,11 @@ pub enum IfExistsStrategy {
 /* -------------------------------------------- NEW -------------------------------------------- */
 
 impl<'a> Transaction<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn new(
         snapshot_cache: &'a SnapshotCache,
         pool: &'a db::Pool,
+        spec_version: SpecVersion,
         storage_options: &'a Vec<(String, String)>,
         metadata: Arc<Metadata>,
         author_info: AuthorInfo,
@@ -88,6 +92,7 @@ impl<'a> Transaction<'a> {
         let tx = Transaction {
             snapshot_cache: Borrowed::new(snapshot_cache),
             pool: Borrowed::new(pool),
+            spec_version,
             storage_options: Borrowed::new(storage_options),
             metadata,
             changes: Vec::new(),
@@ -200,6 +205,7 @@ impl<'a> Transaction<'a> {
         Transaction {
             snapshot_cache: self.snapshot_cache.into_owned(),
             pool: self.pool.into_owned(),
+            spec_version: self.spec_version,
             storage_options: self.storage_options.into_owned(),
             metadata: self.metadata,
             changes: self.changes,
@@ -227,7 +233,9 @@ impl<'a> Transaction<'a> {
         if change_set.is_empty() {
             if let Some(migration) = &self.migration {
                 let mut tx = self.pool.begin().await?;
-                migration.insert(&mut tx, chrono::Utc::now()).await?;
+                migration
+                    .insert(&mut tx, chrono::Utc::now(), self.spec_version)
+                    .await?;
                 tx.commit().await?;
             }
             return Ok(());
@@ -252,6 +260,7 @@ impl<'a> Transaction<'a> {
                 &self.metadata,
                 change_set.changes_schema(),
                 table_stats,
+                self.spec_version,
             );
 
             // Apply the changes from the transaction
@@ -339,7 +348,7 @@ impl<'a> Transaction<'a> {
             Self::finalize_commit(&mut tx, state, &applied_changes, author_info).await?;
         if let Some(migration) = migration {
             migration
-                .insert(&mut tx, snapshot_info.snapshot_time)
+                .insert(&mut tx, snapshot_info.snapshot_time, state.spec_version())
                 .await?;
         }
         tx.commit().await?;
@@ -358,7 +367,7 @@ impl<'a> Transaction<'a> {
         // Write a new snapshot
         let snapshot = DucklakeSnapshot::from(state);
         let snapshot_info = SnapshotInfo::from(snapshot.clone());
-        tx.insert_entity(snapshot).await?;
+        tx.insert_entity(snapshot, state.spec_version()).await?;
 
         // Write the schema changes
         let snapshot_changes = DucklakeSnapshotChanges {
@@ -368,7 +377,8 @@ impl<'a> Transaction<'a> {
             commit_message: author_info.message.clone(),
             commit_extra_info: author_info.extra_info.clone(),
         };
-        tx.insert_entity(snapshot_changes).await?;
+        tx.insert_entity(snapshot_changes, state.spec_version())
+            .await?;
         Ok(snapshot_info)
     }
 
