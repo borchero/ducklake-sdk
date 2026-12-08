@@ -380,6 +380,7 @@ impl<'a> Transaction<'a> {
         let base_path = table.data_path(&self.metadata.data_path());
         let table_info = table.info();
         let schema_columns = table_info.schema.columns_by_id();
+        let exact_null_count_columns = table_info.schema.column_ids_with_exact_null_count();
         let columns = table_info.schema.columns.values().collect::<Vec<_>>();
 
         let encrypted = self.metadata.encrypted();
@@ -484,8 +485,11 @@ impl<'a> Transaction<'a> {
                         .column_stats
                         .into_iter()
                         .map(|(column_id, stats)| {
+                            // NOTE: Parquet null counts of nested leaves also count empty/null
+                            //  parents, so we only validate columns where they are exact.
                             if let Some(col) = schema_columns.get(&column_id)
                                 && !col.nullable
+                                && exact_null_count_columns.contains(&column_id)
                                 && stats.null_count.unwrap_or(0) > 0
                             {
                                 return Err(DucklakeError::InvalidNullValue {
