@@ -11,7 +11,6 @@ use super::{
     log_sql,
 };
 use crate::DucklakeResult;
-use crate::spec::SpecVersion;
 
 /// A connection retained across related operations without returning it to the pool.
 pub(crate) enum Connection {
@@ -83,11 +82,7 @@ impl Connection {
         }))
     }
 
-    /// Begin a transaction bound to the provided version of the DuckLake specification.
-    pub(crate) async fn begin(
-        &mut self,
-        spec_version: SpecVersion,
-    ) -> DucklakeResult<Transaction<'_>> {
+    pub(crate) async fn begin(&mut self) -> DucklakeResult<Transaction<'_>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
         let inner = match self {
@@ -98,9 +93,6 @@ impl Connection {
             #[cfg(feature = "sqlite")]
             Self::Sqlite(conn) => AnyTransaction::Sqlite(conn.begin_with(sql).await?),
         };
-        Ok(Transaction {
-            inner,
-            spec_version,
-        })
+        Ok(Transaction { inner })
     }
 }

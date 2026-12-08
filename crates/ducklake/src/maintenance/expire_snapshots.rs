@@ -94,7 +94,7 @@ impl Ducklake {
             None
         };
 
-        let mut tx = self.conn.pool().begin(self.conn.spec_version()).await?;
+        let mut tx = self.conn.pool().begin().await?;
         let snapshots = find_expired_snapshots(&mut tx, filter).await?;
 
         if let Some(catalog) = catalog {
@@ -104,7 +104,14 @@ impl Ducklake {
             let snapshot_id_lookup_table =
                 LookupTableHandle::new(&mut tx, SNAPSHOT_ID_LOOKUP_TABLE, &snapshot_ids).await?;
 
-            expire_snapshots(&mut tx, &catalog, &data_path, &snapshot_id_lookup_table).await?;
+            expire_snapshots(
+                &mut tx,
+                &catalog,
+                &data_path,
+                &snapshot_id_lookup_table,
+                self.conn.spec_version(),
+            )
+            .await?;
 
             snapshot_id_lookup_table.drop(&mut tx).await?;
             tx.commit().await?;
@@ -126,6 +133,7 @@ async fn expire_snapshots(
     catalog: &Catalog,
     data_path: &io::DucklakePath,
     snapshot_ids: &LookupTableHandle,
+    spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
     // First, we delete all of the snapshots from `ducklake_snapshot`. Subsequent queries can then
     // conceptually anti-join against that table.
@@ -146,7 +154,7 @@ async fn expire_snapshots(
     //
     // NOTE: We need to mark data files for deletion prior to actually deleting tables because
     //  we potentially need to query the tables for table IDs not found in the catalog.
-    mark_data_files_for_deletion(tx, catalog, data_path).await?;
+    mark_data_files_for_deletion(tx, catalog, data_path, spec_version).await?;
 
     // - Tables with a `table_id` column: rows should be deleted for expired tables
     delete_tables(tx, &table_ids).await?;
@@ -313,6 +321,7 @@ async fn mark_data_files_for_deletion(
     tx: &mut db::Transaction<'_>,
     catalog: &Catalog,
     data_path: &io::DucklakePath,
+    spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
     // 1) Find all data files and delete files to be marked for deletion
     let data_files_query = Query::select()
@@ -395,7 +404,8 @@ async fn mark_data_files_for_deletion(
         .collect::<Vec<_>>();
 
     // 4) Insert into the `ducklake_files_scheduled_for_deletion` table
-    tx.insert_entities(files_scheduled_for_deletion).await?;
+    tx.insert_entities(files_scheduled_for_deletion, spec_version)
+        .await?;
 
     // 5) Create a lookup table
     let all_file_ids = expired_data_file_ids

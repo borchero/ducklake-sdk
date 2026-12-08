@@ -6,6 +6,7 @@ use super::postgres_copy;
 use super::sea_query_ext::EntityColumn;
 use super::{AnyTransaction, Dialect, SqlConvertible, Transaction, log_sql};
 use crate::DucklakeResult;
+use crate::spec::SpecVersion;
 
 impl Transaction<'_> {
     /// Delete rows matching non-null keys.
@@ -77,8 +78,9 @@ impl Transaction<'_> {
 
     /// Copy matching rows, applying per-row replacements and fixed values to the copies.
     /// The column enum must describe every column of the table; only columns that exist in the
-    /// transaction's specification version are copied. Source keys must be unique, and copies
+    /// provided version of the DuckLake specification are copied. Source keys must be unique, and copies
     /// must not match the source filter, so batches cannot copy earlier results.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn copy_rows_with_updates<
         C: IntoIden + PartialEq + EntityColumn,
         const K: usize,
@@ -92,9 +94,10 @@ impl Transaction<'_> {
         rows: Vec<([Value; K], [Value; V])>,
         fixed: [(C, Value); F],
         filter: Condition,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
         let table = table.into_table_ref();
-        let all_columns: Vec<_> = C::iter_in(self.spec_version).collect();
+        let all_columns: Vec<_> = C::iter_in(spec_version).collect();
         self.execute_batches(&rows, self.dialect().max_rows_per_key_batch(K), |rows| {
             let select = Query::select()
                 .exprs(all_columns.iter().map(|column| {
@@ -263,7 +266,7 @@ mod tests {
         crate::db::Pool::new("sqlite://:memory:", &Default::default())
             .await
             .unwrap()
-            .begin(crate::spec::SpecVersion::LATEST)
+            .begin()
             .await
             .unwrap()
     }
@@ -272,11 +275,11 @@ mod tests {
         let mut tx = empty_transaction().await;
         tx.execute(&sea_query::Table::create_entity::<DucklakeTag>(
             tx.dialect(),
-            tx.spec_version(),
+            SpecVersion::LATEST,
         ))
         .await
         .unwrap();
-        tx.insert_entities(rows).await.unwrap();
+        tx.insert_entities(rows, SpecVersion::LATEST).await.unwrap();
         tx
     }
 
@@ -411,6 +414,7 @@ mod tests {
                 (Column::EndSnapshot, None::<i64>.into()),
             ],
             Condition::all().add(Expr::col(Column::EndSnapshot).eq(2_i64)),
+            SpecVersion::LATEST,
         )
         .await
         .unwrap();
@@ -443,7 +447,9 @@ mod tests {
     #[tokio::test]
     async fn empty_insert_does_not_query_the_table() {
         let mut tx = empty_transaction().await;
-        tx.insert_entities(Vec::<DucklakeTag>::new()).await.unwrap();
+        tx.insert_entities(Vec::<DucklakeTag>::new(), SpecVersion::LATEST)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -491,6 +497,7 @@ mod tests {
             Vec::new(),
             [(Column::BeginSnapshot, 2_i64.into())],
             Condition::all(),
+            SpecVersion::LATEST,
         )
         .await
         .unwrap();

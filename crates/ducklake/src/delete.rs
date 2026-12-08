@@ -27,7 +27,7 @@ impl Ducklake {
         io::delete_objects(store.as_ref(), locations).await?;
 
         // Then, we clean up the catalog
-        let mut tx = pool.begin(self.conn.spec_version()).await?;
+        let mut tx = pool.begin().await?;
         for table in tables {
             tx.execute(&Table::drop().table(table).if_exists().take())
                 .await?;

@@ -69,6 +69,7 @@ impl TransactionChanges {
         state: &mut CommitState<'_>,
     ) -> DucklakeResult<()> {
         let snapshot_id = state.snapshot_id();
+        let spec_version = state.spec_version();
 
         macro_rules! delete {
             ($table:ident, $column:ident, $ids:expr) => {
@@ -153,26 +154,33 @@ impl TransactionChanges {
                 .collect()
         );
 
-        tx.insert_entities(self.new_schemas).await?;
-        persist_table_renames(tx, snapshot_id, self.renamed_tables).await?;
-        tx.insert_entities(self.new_tables).await?;
-        tx.insert_entities(self.new_views).await?;
-        tx.insert_entities(self.new_macros).await?;
-        tx.insert_entities(self.new_macro_impls).await?;
-        tx.insert_entities(self.new_macro_parameters).await?;
-        tx.insert_entities(self.new_columns).await?;
-        tx.insert_entities(self.new_partition_info).await?;
-        tx.insert_entities(self.new_partition_columns).await?;
-        tx.insert_entities(self.new_sort_info).await?;
-        tx.insert_entities(self.new_sort_expressions).await?;
-        tx.insert_entities(self.new_tags).await?;
-        tx.insert_entities(self.new_column_tags).await?;
+        tx.insert_entities(self.new_schemas, spec_version).await?;
+        persist_table_renames(tx, snapshot_id, self.renamed_tables, spec_version).await?;
+        tx.insert_entities(self.new_tables, spec_version).await?;
+        tx.insert_entities(self.new_views, spec_version).await?;
+        tx.insert_entities(self.new_macros, spec_version).await?;
+        tx.insert_entities(self.new_macro_impls, spec_version)
+            .await?;
+        tx.insert_entities(self.new_macro_parameters, spec_version)
+            .await?;
+        tx.insert_entities(self.new_columns, spec_version).await?;
+        tx.insert_entities(self.new_partition_info, spec_version)
+            .await?;
+        tx.insert_entities(self.new_partition_columns, spec_version)
+            .await?;
+        tx.insert_entities(self.new_sort_info, spec_version).await?;
+        tx.insert_entities(self.new_sort_expressions, spec_version)
+            .await?;
+        tx.insert_entities(self.new_tags, spec_version).await?;
+        tx.insert_entities(self.new_column_tags, spec_version)
+            .await?;
 
         // Initial tags are ordinary inserts. Explicit edits retire earlier values using SQL's
         // key equality, including values inserted earlier in this same commit.
         persist_tags(
             tx,
             snapshot_id,
+            spec_version,
             ducklake_tag::Table,
             [ducklake_tag::Column::ObjectId, ducklake_tag::Column::Key],
             ducklake_tag::Column::EndSnapshot,
@@ -190,6 +198,7 @@ impl TransactionChanges {
         persist_tags(
             tx,
             snapshot_id,
+            spec_version,
             ducklake_column_tag::Table,
             [
                 ducklake_column_tag::Column::TableId,
@@ -210,7 +219,7 @@ impl TransactionChanges {
         )
         .await?;
 
-        persist_files(tx, self.files).await?;
+        persist_files(tx, self.files, spec_version).await?;
         let schema_versions = self
             .schema_changed_tables
             .iter()
@@ -220,13 +229,14 @@ impl TransactionChanges {
                 table_id: Some(table_id),
             })
             .collect::<Vec<_>>();
-        tx.insert_entities(schema_versions).await?;
+        tx.insert_entities(schema_versions, spec_version).await?;
         persist_inline_data(
             tx,
             self.inline_tables,
             self.inline_data,
             &self.schema_changed_tables,
             state.schema_version(),
+            spec_version,
         )
         .await?;
         persist_statistics(tx, state, self.written_columns).await
@@ -259,6 +269,7 @@ async fn persist_table_renames(
     tx: &mut db::Transaction<'_>,
     snapshot_id: i64,
     renames: HashMap<i64, String>,
+    spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
     use ducklake_table::Column;
 
@@ -275,6 +286,7 @@ async fn persist_table_renames(
             (Column::EndSnapshot, None::<i64>.into()),
         ],
         Condition::all().add(Expr::col(Column::EndSnapshot).eq(snapshot_id)),
+        spec_version,
     )
     .await
 }
@@ -283,6 +295,7 @@ async fn persist_table_renames(
 async fn persist_tags<K: Clone, E: InsertableEntity, C: IntoIden + Copy, const N: usize>(
     tx: &mut db::Transaction<'_>,
     snapshot_id: i64,
+    spec_version: SpecVersion,
     table: impl IntoIden,
     keys: [C; N],
     end_snapshot: C,
@@ -319,26 +332,34 @@ async fn persist_tags<K: Clone, E: InsertableEntity, C: IntoIden + Copy, const N
             retirements,
         )
         .await?;
-        tx.insert_entities(inserts).await?;
+        tx.insert_entities(inserts, spec_version).await?;
     }
     Ok(())
 }
 
-async fn persist_files(tx: &mut db::Transaction<'_>, files: FileChanges) -> DucklakeResult<()> {
-    tx.insert_entities(files.column_mappings).await?;
-    tx.insert_entities(files.name_mappings).await?;
-    tx.insert_entities(files.data_files).await?;
-    tx.insert_entities(files.partition_values).await?;
-    tx.insert_entities(files.column_stats).await?;
-    tx.insert_entities(files.delete_files).await?;
+async fn persist_files(
+    tx: &mut db::Transaction<'_>,
+    files: FileChanges,
+    spec_version: SpecVersion,
+) -> DucklakeResult<()> {
+    tx.insert_entities(files.column_mappings, spec_version)
+        .await?;
+    tx.insert_entities(files.name_mappings, spec_version)
+        .await?;
+    tx.insert_entities(files.data_files, spec_version).await?;
+    tx.insert_entities(files.partition_values, spec_version)
+        .await?;
+    tx.insert_entities(files.column_stats, spec_version).await?;
+    tx.insert_entities(files.delete_files, spec_version).await?;
     for (table_id, deletes) in files.inline_deletes {
         let name = DucklakeInlinedDelete::table_name(table_id);
-        let query = Table::create_entity::<DucklakeInlinedDelete>(tx.dialect(), tx.spec_version())
+        let query = Table::create_entity::<DucklakeInlinedDelete>(tx.dialect(), spec_version)
             .table(name.clone())
             .if_not_exists()
             .to_owned();
         tx.execute(&query).await?;
-        tx.insert_entities_into(&name, deletes).await?;
+        tx.insert_entities_into(&name, deletes, spec_version)
+            .await?;
     }
     Ok(())
 }
@@ -349,6 +370,7 @@ async fn persist_inline_data(
     data: HashMap<i64, Vec<arrow_array::RecordBatch>>,
     schema_changed_tables: &HashSet<i64>,
     schema_version: i64,
+    spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
     #[cfg(feature = "mysql")]
     if matches!(tx.dialect(), db::Dialect::MySql) {
@@ -387,7 +409,7 @@ async fn persist_inline_data(
         let dialect = tx.dialect();
         let mut query = Table::create();
         query.table(name.clone());
-        for column in ducklake_inlined_data::Column::iter_in(tx.spec_version()) {
+        for column in ducklake_inlined_data::Column::iter_in(spec_version) {
             query.col(ColumnDef::new_with_type(column, dialect.column_type_i64()));
         }
         for (column, info) in schema.columns {
@@ -404,7 +426,7 @@ async fn persist_inline_data(
         });
         names.insert(table_id, name);
     }
-    tx.insert_entities(registrations).await?;
+    tx.insert_entities(registrations, spec_version).await?;
 
     for (table_id, batches) in data {
         let name = &names[&table_id];
@@ -543,8 +565,9 @@ async fn persist_statistics(
         }
     }
 
-    tx.insert_entities(new_tables).await?;
-    tx.insert_entities(new_columns).await?;
+    tx.insert_entities(new_tables, state.spec_version()).await?;
+    tx.insert_entities(new_columns, state.spec_version())
+        .await?;
     use ducklake_table_stats::Column as TableColumn;
     tx.update_rows(
         ducklake_table_stats::Table,

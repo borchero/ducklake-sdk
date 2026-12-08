@@ -232,8 +232,10 @@ impl<'a> Transaction<'a> {
         // do is to record the migration, if any.
         if change_set.is_empty() {
             if let Some(migration) = &self.migration {
-                let mut tx = self.pool.begin(self.spec_version).await?;
-                migration.insert(&mut tx, chrono::Utc::now()).await?;
+                let mut tx = self.pool.begin().await?;
+                migration
+                    .insert(&mut tx, chrono::Utc::now(), self.spec_version)
+                    .await?;
                 tx.commit().await?;
             }
             return Ok(());
@@ -258,12 +260,12 @@ impl<'a> Transaction<'a> {
                 &self.metadata,
                 change_set.changes_schema(),
                 table_stats,
+                self.spec_version,
             );
 
             // Apply the changes from the transaction
             let apply_result = Self::apply_changes(
                 &self.pool,
-                self.spec_version,
                 &mut state,
                 &change_set,
                 &self.author_info,
@@ -326,7 +328,6 @@ impl<'a> Transaction<'a> {
 
     async fn apply_changes(
         pool: &db::Pool,
-        spec_version: SpecVersion,
         state: &mut CommitState<'_>,
         change_set: &ChangeSet,
         author_info: &AuthorInfo,
@@ -341,13 +342,13 @@ impl<'a> Transaction<'a> {
         let applied_changes = change_set.applied_change_set(state);
 
         // Only at this point, we start the database transaction and persist changes
-        let mut tx = pool.begin(spec_version).await?;
+        let mut tx = pool.begin().await?;
         changes.persist(&mut tx, state).await?;
         let snapshot_info =
             Self::finalize_commit(&mut tx, state, &applied_changes, author_info).await?;
         if let Some(migration) = migration {
             migration
-                .insert(&mut tx, snapshot_info.snapshot_time)
+                .insert(&mut tx, snapshot_info.snapshot_time, state.spec_version())
                 .await?;
         }
         tx.commit().await?;
@@ -366,7 +367,7 @@ impl<'a> Transaction<'a> {
         // Write a new snapshot
         let snapshot = DucklakeSnapshot::from(state);
         let snapshot_info = SnapshotInfo::from(snapshot.clone());
-        tx.insert_entity(snapshot).await?;
+        tx.insert_entity(snapshot, state.spec_version()).await?;
 
         // Write the schema changes
         let snapshot_changes = DucklakeSnapshotChanges {
@@ -376,7 +377,8 @@ impl<'a> Transaction<'a> {
             commit_message: author_info.message.clone(),
             commit_extra_info: author_info.extra_info.clone(),
         };
-        tx.insert_entity(snapshot_changes).await?;
+        tx.insert_entity(snapshot_changes, state.spec_version())
+            .await?;
         Ok(snapshot_info)
     }
 

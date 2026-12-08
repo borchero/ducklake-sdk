@@ -380,7 +380,7 @@ impl MetadataCache {
         if READ_ONLY_KEYS.contains(&key) {
             return Err(DucklakeError::ReadOnlyMetadata(key.to_string()));
         }
-        let mut tx = pool.begin(self.spec_version).await?;
+        let mut tx = pool.begin().await?;
 
         // Delete existing entry
         let mut delete = Query::delete();
@@ -401,12 +401,15 @@ impl MetadataCache {
 
         // Insert new entry if the update actually inserts a value
         if let Some(value) = value {
-            tx.insert_entity(DucklakeMetadata {
-                key: key.to_string(),
-                value: value.to_string(),
-                scope: scope.map(|s| s.to_string()),
-                scope_id,
-            })
+            tx.insert_entity(
+                DucklakeMetadata {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                    scope: scope.map(|s| s.to_string()),
+                    scope_id,
+                },
+                self.spec_version,
+            )
             .await?;
         }
 

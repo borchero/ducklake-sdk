@@ -293,11 +293,7 @@ impl Pool {
         }
     }
 
-    /// Begin a transaction bound to the provided version of the DuckLake specification.
-    pub(crate) async fn begin(
-        &self,
-        spec_version: SpecVersion,
-    ) -> DucklakeResult<Transaction<'static>> {
+    pub(crate) async fn begin(&self) -> DucklakeResult<Transaction<'static>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
         let tx = match &self.inner {
@@ -308,10 +304,7 @@ impl Pool {
             #[cfg(feature = "sqlite")]
             AnyPool::Sqlite(pool) => AnyTransaction::Sqlite(pool.begin_with(sql).await?),
         };
-        Ok(Transaction {
-            inner: tx,
-            spec_version,
-        })
+        Ok(Transaction { inner: tx })
     }
 }
 
@@ -319,7 +312,6 @@ impl Pool {
 
 pub(crate) struct Transaction<'c> {
     inner: AnyTransaction<'c>,
-    spec_version: SpecVersion,
 }
 
 enum AnyTransaction<'c> {
@@ -332,11 +324,6 @@ enum AnyTransaction<'c> {
 }
 
 impl Transaction<'_> {
-    /// The version of the DuckLake specification that the catalog database implements.
-    pub(crate) fn spec_version(&self) -> SpecVersion {
-        self.spec_version
-    }
-
     pub(crate) fn dialect(&self) -> Dialect {
         match self.inner {
             #[cfg(feature = "postgres")]
@@ -357,26 +344,31 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    /// Insert a single entity into its backing table.
+    /// Insert a single entity into its backing table, writing the columns that exist in the
+    /// provided version of the DuckLake specification.
     pub(crate) async fn insert_entity(
         &mut self,
         entity: impl sea_query_ext::InsertableEntity,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
-        let query = entity.insert_into_table(self.spec_version);
+        let query = entity.insert_into_table(spec_version);
         self.execute(&query).await
     }
 
-    /// Insert the given entities into their backing table.
+    /// Insert the given entities into their backing table, writing the columns that exist in the
+    /// provided version of the DuckLake specification.
     ///
     /// Uses the same batching to respect the database's bind parameter limit.
     pub(crate) async fn insert_entities<E>(
         &mut self,
         entities: impl IntoIterator<Item = E>,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()>
     where
         E: sea_query_ext::InsertableEntity,
     {
-        self.insert_entities_into(E::TABLE, entities).await
+        self.insert_entities_into(E::TABLE, entities, spec_version)
+            .await
     }
 
     /// Insert the given entities into a dynamically named table.
@@ -384,17 +376,18 @@ impl Transaction<'_> {
         &mut self,
         table: &str,
         entities: impl IntoIterator<Item = E>,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()>
     where
         E: sea_query_ext::InsertableEntity,
     {
         // Materialize owned rows before awaiting so borrowing iterators remain supported.
-        let version = self.spec_version;
         let rows = entities
             .into_iter()
-            .map(|entity| entity.into_values_for(version))
+            .map(|entity| entity.into_values_for(spec_version))
             .collect();
-        self.insert_rows(table, &E::columns(version), rows).await
+        self.insert_rows(table, &E::columns(spec_version), rows)
+            .await
     }
 
     pub(crate) async fn insert_all_arrow(
