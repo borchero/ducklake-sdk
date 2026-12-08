@@ -67,7 +67,11 @@ mod tests {
     #[test]
     fn test_round_trip() {
         for version in SpecVersion::iter() {
-            assert_eq!(version.as_str().parse::<SpecVersion>().unwrap(), version);
+            // Act
+            let parsed = version.as_str().parse::<SpecVersion>().unwrap();
+
+            // Assert
+            assert_eq!(parsed, version);
         }
     }
 
@@ -77,13 +81,19 @@ mod tests {
     #[case("1")]
     #[case("")]
     fn test_parse_unsupported(#[case] input: &str) {
+        // Act
         let error = input.parse::<SpecVersion>().unwrap_err();
+
+        // Assert
         assert!(matches!(error, DucklakeError::UnsupportedVersion(v) if v == input));
     }
 
     #[test]
     fn test_order_is_chronological() {
+        // Act
         let versions = SpecVersion::iter().collect::<Vec<_>>();
+
+        // Assert
         assert!(versions.is_sorted());
         assert_eq!(versions.last(), Some(&SpecVersion::LATEST));
     }
@@ -92,6 +102,10 @@ mod tests {
     #[case(SpecVersion::V0_4, false)]
     #[case(SpecVersion::V1_0, true)]
     fn test_is_current(#[case] version: SpecVersion, #[case] expected: bool) {
-        assert_eq!(version.is_current(), expected);
+        // Act
+        let is_current = version.is_current();
+
+        // Assert
+        assert_eq!(is_current, expected);
     }
 }

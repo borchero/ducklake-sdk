@@ -883,7 +883,7 @@ fn resolve_target_version(
     if !version.is_current() {
         return Err(DucklakeError::OutdatedVersion(
             version.to_string(),
-            spec::SpecVersion::LATEST.to_string(),
+            spec::SpecVersion::MIN_CURRENT.to_string(),
         ));
     }
     Ok(version)

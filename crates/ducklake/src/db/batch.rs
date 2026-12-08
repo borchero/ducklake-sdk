@@ -4,6 +4,7 @@ use strum::IntoEnumIterator;
 
 #[cfg(feature = "postgres")]
 use super::postgres_copy;
+use super::sea_query_ext::EntityColumn;
 use super::{AnyTransaction, Dialect, SqlConvertible, Transaction, log_sql};
 use crate::DucklakeResult;
 
@@ -76,10 +77,11 @@ impl Transaction<'_> {
     }
 
     /// Copy matching rows, applying per-row replacements and fixed values to the copies.
-    /// The column enum must describe every column of the table. Source keys must be unique,
-    /// and copies must not match the source filter, so batches cannot copy earlier results.
+    /// The column enum must describe every column of the table; only columns that exist in the
+    /// transaction's specification version are copied. Source keys must be unique, and copies
+    /// must not match the source filter, so batches cannot copy earlier results.
     pub(crate) async fn copy_rows_with_updates<
-        C: IntoIden + Copy + PartialEq + IntoEnumIterator,
+        C: IntoIden + Copy + PartialEq + IntoEnumIterator + EntityColumn,
         const K: usize,
         const V: usize,
         const F: usize,
@@ -93,7 +95,8 @@ impl Transaction<'_> {
         filter: Condition,
     ) -> DucklakeResult<()> {
         let table = table.into_table_ref();
-        let all_columns: Vec<_> = C::iter().collect();
+        let version = self.spec_version;
+        let all_columns: Vec<_> = C::iter().filter(|c| c.since() <= version).collect();
         self.execute_batches(&rows, self.dialect().max_rows_per_key_batch(K), |rows| {
             let select = Query::select()
                 .exprs(all_columns.iter().map(|column| {

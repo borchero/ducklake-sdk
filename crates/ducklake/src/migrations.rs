@@ -100,11 +100,8 @@ impl Ducklake {
         let pool = self.conn.pool();
         let mut tx = pool.begin().await?;
         tx.execute(
-            sea_query::Table::create_entity::<AppliedMigration>(
-                pool.dialect(),
-                pool.spec_version(),
-            )
-            .if_not_exists(),
+            sea_query::Table::create_entity::<AppliedMigration>(tx.dialect(), tx.spec_version())
+                .if_not_exists(),
         )
         .await?;
         tx.commit().await

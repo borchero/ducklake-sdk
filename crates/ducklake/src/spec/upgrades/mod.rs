@@ -53,6 +53,9 @@ impl Upgrades {
     }
 
     async fn upgrade(&self, conn: &mut db::Connection) -> DucklakeResult<()> {
+        // NOTE: Statements of the upgrade must target the schema of the version that the catalog
+        //  is being upgraded to rather than the version that the connection was bound to.
+        conn.set_spec_version(self.version());
         let mut tx = conn.begin().await?;
         self.upgrade_tables(&mut tx).await?;
         set_version(&mut tx, self.version()).await?;
@@ -98,4 +101,21 @@ pub(crate) async fn upgrade_catalog(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_upgrades_cover_all_versions() {
+        // Arrange
+        let expected = SpecVersion::iter().skip(1).collect::<Vec<_>>();
+
+        // Act
+        let versions = Upgrades::iter().map(|u| u.version()).collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(versions, expected);
+    }
 }

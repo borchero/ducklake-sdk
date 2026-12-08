@@ -50,18 +50,23 @@ fn parse_args(args: proc_macro2::TokenStream) -> syn::Result<Args> {
 /// Translate a version literal such as `"1.1"` into the matching `SpecVersion` variant.
 fn spec_version(literal: &syn::LitStr) -> syn::Result<proc_macro2::TokenStream> {
     let value = literal.value();
-    let Some((major, minor)) = value.split_once('.') else {
-        return Err(syn::Error::new(
+    let error = || {
+        syn::Error::new(
             literal.span(),
             "expected a version of the form `major.minor`",
-        ));
+        )
     };
-    if major.parse::<u32>().is_err() || minor.parse::<u32>().is_err() {
-        return Err(syn::Error::new(
-            literal.span(),
-            "expected a version of the form `major.minor`",
-        ));
+    let (major, minor) = value.split_once('.').ok_or_else(error)?;
+    // NOTE: Only canonical decimal numbers are accepted such that the literal matches the version's
+    //  string representation (e.g. `+1.0` or `1.00` must not be accepted).
+    let is_component = |s: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))
+    };
+    if !is_component(major) || !is_component(minor) {
+        return Err(error());
     }
+    let major = major.parse::<u32>().map_err(|_| error())?;
+    let minor = minor.parse::<u32>().map_err(|_| error())?;
     let variant = format_ident!("V{}_{}", major, minor);
     Ok(quote! { crate::spec::SpecVersion::#variant })
 }
@@ -115,6 +120,14 @@ fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2:
             impl Column {
                 #visibility fn col(self) -> sea_query::Expr {
                     sea_query::Expr::col(self)
+                }
+            }
+        }
+
+        impl sea_query_ext::EntityColumn for #snake_name::Column {
+            fn since(self) -> crate::spec::SpecVersion {
+                match self {
+                    #(#snake_name::Column::#column_camel_names => #column_since,)*
                 }
             }
         }
@@ -247,14 +260,17 @@ impl<'a> Field<'a> {
                     "#[since] must be of the form `#[since = \"major.minor\"]`",
                 )),
             })
-            .transpose()?;
+            .transpose();
+        // NOTE: Attributes must be removed before returning any error as the struct is emitted
+        //  regardless and the compiler would otherwise report them as unknown attributes.
+        field.attrs.clear();
+        let since = since?;
         if since.is_some() && !is_option {
             return Err(syn::Error::new_spanned(
                 &field.ty,
                 "fields marked with #[since] must be optional",
             ));
         }
-        field.attrs.clear();
         if since.is_some() {
             field.attrs.push(syn::parse_quote! { #[sqlx(default)] });
         }

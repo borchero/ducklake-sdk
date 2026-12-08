@@ -3,6 +3,12 @@
 use crate::db::Dialect;
 use crate::spec::SpecVersion;
 
+/// A column of an entity's backing table.
+pub(crate) trait EntityColumn: Copy {
+    /// The version of the specification which introduced the column.
+    fn since(self) -> SpecVersion;
+}
+
 /// Simple trait to simplify the creation of ducklake tables.
 pub(crate) trait CreateTable {
     fn create_entity<E: CreatableEntity>(
@@ -110,7 +116,11 @@ mod tests {
     #[case(SpecVersion::V0_4, vec!["id"])]
     #[case(SpecVersion::V1_0, vec!["id", "extra"])]
     fn test_columns(#[case] version: SpecVersion, #[case] expected: Vec<&str>) {
-        assert_eq!(VersionedEntity::columns(version), expected);
+        // Act
+        let columns = VersionedEntity::columns(version);
+
+        // Assert
+        assert_eq!(columns, expected);
     }
 
     #[rstest]
@@ -143,14 +153,22 @@ mod tests {
         r#"CREATE TABLE "versioned_entity" ( "id" bigint, "extra" bigint )"#
     )]
     fn test_create_table(#[case] version: SpecVersion, #[case] expected: &str) {
+        // Act
         let statement = VersionedEntity::create_table(Dialect::Sqlite, version);
+
+        // Assert
         assert_eq!(statement.to_string(SqliteQueryBuilder), expected);
     }
 
     #[test]
     fn test_table_since() {
-        assert_eq!(VersionedEntity::SINCE, SpecVersion::V0_1);
-        assert_eq!(NewEntity::SINCE, SpecVersion::V1_0);
+        // Act
+        let versioned_since = VersionedEntity::SINCE;
+        let new_since = NewEntity::SINCE;
+
+        // Assert
+        assert_eq!(versioned_since, SpecVersion::V0_1);
+        assert_eq!(new_since, SpecVersion::V1_0);
     }
 
     #[tokio::test]

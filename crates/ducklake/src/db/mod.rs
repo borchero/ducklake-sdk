@@ -116,11 +116,6 @@ impl Pool {
         }
     }
 
-    /// The version of the DuckLake specification that the catalog database implements.
-    pub(crate) fn spec_version(&self) -> SpecVersion {
-        self.spec_version
-    }
-
     /// Bind the pool to the provided version of the DuckLake specification.
     pub(crate) fn with_spec_version(mut self, spec_version: SpecVersion) -> Self {
         self.spec_version = spec_version;
