@@ -15,7 +15,7 @@ pub(crate) struct SnapshotCache {
     pool: db::Pool,
     catalog_cache: CatalogCache,
     table_stats_cache: TableStatsCache,
-    pub(crate) name_mappings: NameMappingCache,
+    name_mappings: NameMappingCache,
     current: Arc<RwLock<Arc<Snapshot>>>,
 }
 
@@ -56,6 +56,10 @@ impl SnapshotCache {
 
     pub(crate) fn get_current(&self) -> Arc<Snapshot> {
         self.current.read().unwrap().clone()
+    }
+
+    pub(crate) fn name_mappings(&self) -> &NameMappingCache {
+        &self.name_mappings
     }
 
     pub(crate) async fn get_for_schema_version(
@@ -296,6 +300,10 @@ impl From<DucklakeSnapshot> for SnapshotInfo {
         }
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
 
 #[cfg(test)]
 mod tests {

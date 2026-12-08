@@ -21,8 +21,8 @@ impl DataFilePathGenerator {
     }
 
     /// Get the base path under which all generated paths are created.
-    pub fn base_path(&self) -> &str {
-        self.base_path.as_str()
+    pub fn base_path(&self) -> String {
+        self.base_path.to_string()
     }
 
     /// Generate a new data file path relative to the base path for the provided partition values.

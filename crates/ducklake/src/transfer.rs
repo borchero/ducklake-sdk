@@ -351,7 +351,7 @@ fn hive_partition_path(
     if !mapping.iter().any(|entry| entry.is_hive_partition) {
         return Ok(String::new());
     }
-    let location = source.to_native_string();
+    let location = source.to_string();
     let destination_partitions = io::hive::partitions(destination);
     let mut result = String::new();
     for (entry, value) in io::hive::mapped_partitions(&location, mapping)

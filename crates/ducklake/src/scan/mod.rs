@@ -177,7 +177,7 @@ async fn scan_table_inner(
         .collect::<HashSet<_>>();
     let (name_mappings, fetched_inlined_data) = tokio::try_join!(
         snapshot_cache
-            .name_mappings
+            .name_mappings()
             .get(mapping_ids, snapshot.info().next_file_id),
         inlined_data,
     )?;

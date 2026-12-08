@@ -50,8 +50,7 @@ pub(crate) async fn write_table_data(
             begin_snapshot: state.snapshot_id(),
             end_snapshot: None,
             file_order: Some(file_id),
-            // DuckDB expects native local paths in the catalog, without URL escaping.
-            path: data_file.path.to_native_string(),
+            path: data_file.path.to_string(),
             path_is_relative: data_file.path.is_relative(),
             file_format: "parquet".to_string(),
             record_count: data_file.num_rows as i64,
@@ -75,7 +74,7 @@ pub(crate) async fn write_table_data(
                 begin_snapshot: state.snapshot_id(),
                 end_snapshot: None,
                 data_file_id: file_id,
-                path: delete_file.path.to_native_string(),
+                path: delete_file.path.to_string(),
                 path_is_relative: delete_file.path.is_relative(),
                 format: "parquet".to_string(),
                 delete_count: Some(delete_file.num_deletes as i64),

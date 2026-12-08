@@ -414,7 +414,7 @@ impl<'a> Transaction<'a> {
                             return Ok(stats);
                         }
                         // NOTE: Scans parse the Hive partitions from the same location.
-                        let location = path.to_native_string();
+                        let location = path.to_string();
                         let hive_partitions = if data_file.data_file.hive_partitioning {
                             io::hive::partitions(&location)
                         } else {

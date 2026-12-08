@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
-from urllib.parse import urlsplit
-from urllib.request import url2pathname
 
 import polars as pl
 
@@ -50,8 +48,8 @@ class NameMappedScan:
                 for column, entry in mapped
             }
         )
-        #: Paths to scan, which are those that Polars reports in `FILE_PATH_COLUMN`.
-        self.paths = [_reported_path(file.path) for file in data_files]
+        #: Paths to scan, which Polars reports as they are in `FILE_PATH_COLUMN`.
+        self.paths = [file.path for file in data_files]
 
     def to_table(
         self, lf: pl.LazyFrame, *, include_file_paths: str | None, row_index: str | None
@@ -79,12 +77,6 @@ class NameMappedScan:
         if include_file_paths is not None:
             exprs.append(pl.col(self.FILE_PATH_COLUMN).alias(include_file_paths))
         return lf.select(exprs)
-
-
-def _reported_path(path: str) -> str:
-    """The path of a file as in Polars' file path column, which has no URLs of local files."""
-    url = urlsplit(path)
-    return url2pathname(url.path) if url.scheme == "file" else path
 
 
 def _hive_partition_values(

@@ -60,7 +60,7 @@ pub(crate) fn partition_values(
         return Ok(HashMap::new());
     }
     // NOTE: Partitions are parsed from the path as is, such that any scheme is supported.
-    let location = path.to_native_string();
+    let location = path.to_string();
     mapped_partitions(&location, mapping)
         .map_err(DucklakeError::Parsing)?
         .into_iter()

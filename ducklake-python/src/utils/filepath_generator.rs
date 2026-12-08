@@ -17,7 +17,7 @@ impl PyDataFilePathGenerator {
 #[pymethods]
 impl PyDataFilePathGenerator {
     #[getter]
-    pub fn base_path(&self) -> &str {
+    pub fn base_path(&self) -> String {
         self.0.base_path()
     }
 
