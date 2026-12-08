@@ -4,18 +4,15 @@ use quote::{format_ident, quote};
 use syn::parse::Parser;
 
 pub(crate) fn ducklake_table_impl(args: TokenStream, input: TokenStream) -> TokenStream {
-    let args = match parse_args(args.into()) {
-        Ok(args) => args,
-        Err(error) => return error.into_compile_error().into(),
-    };
+    let args = parse_args(args.into());
     let mut ast = syn::parse_macro_input!(input as syn::DeriveInput);
     let ducklake_table = ducklake_table_blocks(&mut ast, args);
-    let result = quote! {
+    quote! {
         #[derive(sqlx::FromRow, Debug, Clone)]
         #ast
         #ducklake_table
-    };
-    result.into()
+    }
+    .into()
 }
 
 #[derive(Default)]
@@ -24,37 +21,37 @@ struct Args {
     since: Option<proc_macro2::TokenStream>,
 }
 
-fn parse_args(args: proc_macro2::TokenStream) -> syn::Result<Args> {
+fn parse_args(args: proc_macro2::TokenStream) -> Args {
     let mut result = Args::default();
     syn::meta::parser(|meta| {
+        let value = meta.value()?.parse::<syn::LitStr>()?.value();
         if meta.path.is_ident("table_name") {
-            if result.table_name.is_some() {
-                return Err(meta.error("duplicate `table_name`"));
-            }
-            result.table_name = Some(meta.value()?.parse::<syn::LitStr>()?.value());
-            Ok(())
+            result.table_name = Some(value);
         } else if meta.path.is_ident("since") {
-            if result.since.is_some() {
-                return Err(meta.error("duplicate `since`"));
-            }
-            result.since = Some(spec_version(&meta.value()?.parse::<syn::LitStr>()?));
-            Ok(())
+            result.since = Some(spec_version(&value));
         } else {
-            Err(meta.error("expected `table_name = \"...\"` or `since = \"...\"`"))
+            return Err(meta.error("unknown argument"));
         }
+        Ok(())
     })
-    .parse2(args)?;
-    Ok(result)
+    .parse2(args)
+    .unwrap();
+    result
 }
 
-/// Translate a version literal such as `"1.1"` into the matching `SpecVersion` variant.
-fn spec_version(literal: &syn::LitStr) -> proc_macro2::TokenStream {
-    let variant = format_ident!("V{}", literal.value().replace('.', "_"));
+/// Translate a version such as `"1.1"` into the matching `SpecVersion` variant.
+fn spec_version(version: &str) -> proc_macro2::TokenStream {
+    let variant = format_ident!("V{}", version.replace('.', "_"));
     quote! { crate::spec::SpecVersion::#variant }
 }
 
-fn initial_spec_version() -> proc_macro2::TokenStream {
-    quote! { crate::spec::SpecVersion::V0_1 }
+/// The literal value of the attribute `#[name = ...]`, if present.
+fn attr_value(attrs: &[syn::Attribute], name: &str) -> Option<syn::Lit> {
+    let attr = attrs.iter().find(|attr| attr.path().is_ident(name))?;
+    match &attr.meta.require_name_value().unwrap().value {
+        syn::Expr::Lit(expr) => Some(expr.lit.clone()),
+        _ => panic!("invalid #[{name}]"),
+    }
 }
 
 fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2::TokenStream {
@@ -63,30 +60,23 @@ fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2:
     let snake_name_str = camel_name.to_string().to_snake_case();
     let snake_name = format_ident!("{}", snake_name_str);
     let table_name = args.table_name.unwrap_or(snake_name_str);
-    let table_since = args.since.unwrap_or_else(initial_spec_version);
+    let table_since = args.since.unwrap_or_else(|| spec_version("0.1"));
 
-    let fields: Vec<_> = match &mut ast.data {
-        syn::Data::Struct(s) => match &mut s.fields {
-            syn::Fields::Named(nf) => nf.named.iter_mut().map(Field::parse).collect(),
-            _ => panic!("#[ducklake_table] only allows named struct fields."),
-        },
-        _ => panic!("#[ducklake_table] can only be used on structs."),
+    let syn::Data::Struct(syn::DataStruct {
+        fields: syn::Fields::Named(fields),
+        ..
+    }) = &mut ast.data
+    else {
+        panic!("#[ducklake_table] requires a struct with named fields");
     };
-    let fields: Vec<_> = match fields.into_iter().collect::<syn::Result<_>>() {
-        Ok(fields) => fields,
-        Err(error) => return error.into_compile_error(),
-    };
+    let fields: Vec<_> = fields.named.iter_mut().map(Field::parse).collect();
 
     let enum_name = quote! { #snake_name::Column };
     let column_defs = fields.iter().map(|f| f.to_column_def(&enum_name));
     let column_since: Vec<_> = fields.iter().map(|f| &f.since).collect();
-
     let column_snake_names: Vec<_> = fields.iter().map(|f| f.snake_name).collect();
     let column_camel_names: Vec<_> = fields.iter().map(|f| &f.camel_name).collect();
-    let column_names: Vec<_> = column_snake_names
-        .iter()
-        .map(|name| name.to_string().trim_start_matches("r#").to_owned())
-        .collect();
+    let column_names: Vec<_> = fields.iter().map(|f| &f.name).collect();
 
     quote! {
         #visibility mod #snake_name {
@@ -147,57 +137,33 @@ fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2:
 struct Field<'a> {
     snake_name: &'a proc_macro2::Ident,
     camel_name: proc_macro2::Ident,
-    is_nullable: bool,
+    name: String,
+    is_not_null: bool,
     is_primary_key: bool,
     column_type: proc_macro2::TokenStream,
     since: proc_macro2::TokenStream,
 }
 
 impl<'a> Field<'a> {
-    fn parse(field: &'a mut syn::Field) -> syn::Result<Self> {
+    fn parse(field: &'a mut syn::Field) -> Self {
         let ident = field.ident.as_ref().unwrap();
-
-        let str_ident = ident.to_string();
-        let camel_name = format_ident!(
-            "{}",
-            str_ident
-                .strip_prefix("r#")
-                .unwrap_or(&str_ident)
-                .to_upper_camel_case()
-        );
+        let name = ident.to_string().trim_start_matches("r#").to_owned();
+        let camel_name = format_ident!("{}", name.to_upper_camel_case());
 
         let field_type = &field.ty;
         let ty_str = quote! { #field_type }.to_string().replace(' ', "");
-        let is_option = ty_str.starts_with("Option<");
-        let ty_str = if is_option {
-            &ty_str[7..(ty_str.len() - 1)]
-        } else {
-            &ty_str
-        };
+        let inner_ty_str = ty_str
+            .strip_prefix("Option<")
+            .and_then(|s| s.strip_suffix('>'));
+        let is_option = inner_ty_str.is_some();
+
         // NOTE: Strings are unbounded by default which some databases (e.g. MySQL) do not permit
         //  for columns that are part of a key. Such columns must set `#[max_length = ...]`.
-        let max_length = field.attrs.iter().find_map(|attr| {
-            if !attr.path().is_ident("max_length") {
-                return None;
-            }
-            match &attr.meta {
-                syn::Meta::NameValue(syn::MetaNameValue {
-                    value:
-                        syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Int(literal),
-                            ..
-                        }),
-                    ..
-                }) => Some(
-                    literal
-                        .base10_parse::<u32>()
-                        .expect("#[max_length] must be a positive integer."),
-                ),
-                _ => panic!("#[max_length] must be of the form `#[max_length = ...]`."),
-            }
+        let max_length = attr_value(&field.attrs, "max_length").map(|lit| match lit {
+            syn::Lit::Int(lit) => lit.base10_parse::<u32>().unwrap(),
+            _ => panic!("invalid #[max_length]"),
         });
-
-        let column_type = match ty_str {
+        let column_type = match inner_ty_str.unwrap_or(&ty_str) {
             "String" => match max_length {
                 Some(length) => quote! {
                     sea_query::ColumnType::String(sea_query::StringLen::N(#length))
@@ -210,85 +176,48 @@ impl<'a> Field<'a> {
                 quote! { dialect.column_type_date_time_with_time_zone() }
             }
             "Uuid" | "UuidText" => quote! { dialect.column_type_uuid() },
-            _ => panic!("#[ducklake_table] does not support dtype {}", ty_str),
+            ty => panic!("#[ducklake_table] does not support dtype {ty}"),
         };
 
-        let is_primary_key = field
-            .attrs
-            .iter()
-            .any(|attr| attr.path().is_ident("primary_key"));
-        let is_not_null = field
-            .attrs
-            .iter()
-            .any(|attr| attr.path().is_ident("not_null"));
+        let has_attr = |name: &str| field.attrs.iter().any(|attr| attr.path().is_ident(name));
+        let is_primary_key = has_attr("primary_key");
+        // NOTE: Unless tagged explicitly with `#[not_null]`, fields in DuckLake are nullable by
+        //  default even if client libraries ensure that no NULL values are written.
+        let is_not_null = has_attr("not_null");
+        let since = attr_value(&field.attrs, "since").map(|lit| match lit {
+            syn::Lit::Str(lit) => spec_version(&lit.value()),
+            _ => panic!("invalid #[since]"),
+        });
+
+        field.attrs.clear();
         // NOTE: Fields that were added in a later version of the specification do not exist in
         //  catalogs of earlier versions. They must therefore be optional such that they can be
         //  decoded as `None` when they are missing.
-        let since = field
-            .attrs
-            .iter()
-            .find(|attr| attr.path().is_ident("since"))
-            .map(|attr| match &attr.meta {
-                syn::Meta::NameValue(syn::MetaNameValue {
-                    value:
-                        syn::Expr::Lit(syn::ExprLit {
-                            lit: syn::Lit::Str(literal),
-                            ..
-                        }),
-                    ..
-                }) => Ok(spec_version(literal)),
-                _ => Err(syn::Error::new_spanned(
-                    attr,
-                    "#[since] must be of the form `#[since = \"major.minor\"]`",
-                )),
-            })
-            .transpose();
-        // NOTE: Attributes must be removed before returning any error as the struct is emitted
-        //  regardless and the compiler would otherwise report them as unknown attributes.
-        field.attrs.clear();
-        let since = since?;
-        if since.is_some() && !is_option {
-            return Err(syn::Error::new_spanned(
-                &field.ty,
-                "fields marked with #[since] must be optional",
-            ));
-        }
         if since.is_some() {
+            assert!(is_option, "fields marked with #[since] must be optional");
             field.attrs.push(syn::parse_quote! { #[sqlx(default)] });
         }
 
-        Ok(Field {
+        Field {
             snake_name: ident,
             camel_name,
+            name,
+            is_not_null,
             is_primary_key,
-            // NOTE: Unless tagged explicitly with `#[not_null]`, fields in DuckLake are nullable
-            //  by default even if client libraries ensure that no NULL values are written.
-            is_nullable: !is_not_null,
             column_type,
-            since: since.unwrap_or_else(initial_spec_version),
-        })
+            since: since.unwrap_or_else(|| spec_version("0.1")),
+        }
     }
 
     fn to_column_def(&self, enum_name: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
         let camel_name = &self.camel_name;
         let column_type = &self.column_type;
-        let is_nullable = if !self.is_nullable {
-            quote! { .not_null() }
-        } else {
-            quote! {}
-        };
-        let is_primary_key = if self.is_primary_key {
-            quote! { .primary_key() }
-        } else {
-            quote! {}
-        };
+        let not_null = self.is_not_null.then(|| quote! { .not_null() });
+        let primary_key = self.is_primary_key.then(|| quote! { .primary_key() });
         quote! {
-            sea_query::ColumnDef::new_with_type(
-                #enum_name::#camel_name,
-                #column_type
-            )
-            #is_nullable
-            #is_primary_key
+            sea_query::ColumnDef::new_with_type(#enum_name::#camel_name, #column_type)
+            #not_null
+            #primary_key
         }
     }
 }
