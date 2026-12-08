@@ -107,7 +107,7 @@ def test_data_path(catalog: str, tmp_path: Path) -> None:
     # Act
     with dl.create(catalog_url, data_path=str(data_path)) as lake:
         # Assert
-        assert lake.metadata["data_path"] == f"{data_path}/"
+        assert lake.metadata["data_path"] == f"{data_path.as_posix()}/"
 
 
 # ----------------------------------------------------------------------------------------------- #

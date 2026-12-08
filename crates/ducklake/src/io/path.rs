@@ -133,13 +133,17 @@ impl FromStr for DucklakePath {
 }
 
 /// Paths are displayed like other DuckLake clients spell them: local paths in their native form
-/// without URL escaping, all other paths verbatim.
+/// without URL escaping, all other paths verbatim. On Windows, local paths are separated by `/`,
+/// which Windows accepts just like `\` and which tools such as Polars report paths with.
 impl Display for DucklakePath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DucklakePath::Absolute(url) if url.scheme() == "file" => match url.to_file_path() {
-                Ok(path) => write!(f, "{}", path.display()),
-                // Remote hosts have no native local path.
+                Ok(path) => {
+                    let path = path.to_string_lossy();
+                    write!(f, "{}", path.replace(std::path::MAIN_SEPARATOR, "/"))
+                }
+                // On Unix, remote hosts have no native local path.
                 Err(()) => write!(f, "{}", url),
             },
             DucklakePath::Absolute(url) => write!(f, "{}", url),
@@ -432,12 +436,13 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn test_from_str_absolute_local_path() {
-        assert_eq!(
-            "C:\\data\\path".parse::<DucklakePath>().unwrap(),
-            absolute("file:///C:/data/path")
-        );
+    #[rstest]
+    #[case("C:\\data\\path", absolute("file:///C:/data/path"))]
+    #[case("C:/data/path", absolute("file:///C:/data/path"))]
+    #[case("C:/data/directory/", absolute("file:///C:/data/directory/"))]
+    #[case("//server/share/x.parquet", absolute("file://server/share/x.parquet"))]
+    fn test_from_str_absolute_local_path(#[case] input: &str, #[case] expected: DucklakePath) {
+        assert_eq!(input.parse::<DucklakePath>().unwrap(), expected);
     }
 
     #[cfg(windows)]
@@ -534,9 +539,17 @@ mod tests {
     #[case(relative("a%20b/"), "a%20b/")]
     #[case(absolute("s3://bucket/a%20b/"), "s3://bucket/a%20b/")]
     #[cfg_attr(not(windows), case(absolute("file:///tmp/a%20b/"), "/tmp/a b/"))]
-    #[case(
-        absolute("file://server/share/x.parquet"),
-        "file://server/share/x.parquet"
+    #[cfg_attr(windows, case(absolute("file:///C:/a%20b/"), "C:/a b/"))]
+    #[cfg_attr(
+        not(windows),
+        case(
+            absolute("file://server/share/x.parquet"),
+            "file://server/share/x.parquet"
+        )
+    )]
+    #[cfg_attr(
+        windows,
+        case(absolute("file://server/share/x.parquet"), "//server/share/x.parquet")
     )]
     fn test_display(#[case] path: DucklakePath, #[case] expected: &str) {
         assert_eq!(path.to_string(), expected);
