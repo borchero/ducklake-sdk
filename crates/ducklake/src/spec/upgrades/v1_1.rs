@@ -1,8 +1,9 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use itertools::Itertools;
-use sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, JoinType, Order, Query, Table, Value};
+use sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, JoinType, Query, Table, Value};
 
+use crate::spec::{SpecVersion, ducklake_column};
 use crate::{DucklakeError, DucklakeResult, db};
 
 const INLINED_COLUMNS: [&str; 3] = ["row_id", "begin_snapshot", "end_snapshot"];
@@ -91,12 +92,9 @@ async fn ensure_no_reserved_user_columns(tx: &mut db::Transaction<'_>) -> Duckla
         .to_owned();
     let clash: Option<(String, String)> = tx.fetch_all(&query).await?.into_iter().next();
     match clash {
-        Some((table, column)) => Err(DucklakeError::UpgradeFailed {
-            version: "1.1".to_string(),
-            reason: format!(
-                "table '{table}' has a column '{column}' which clashes with an internal column of inlined data, rename the column before upgrading"
-            ),
-        }),
+        Some((table, column)) => Err(upgrade_failed(format!(
+            "table '{table}' has a column '{column}' which clashes with an internal column of inlined data, rename the column before upgrading"
+        ))),
         None => Ok(()),
     }
 }
@@ -137,13 +135,10 @@ async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<
                 return Err(unexpected_layout(&inlined_table));
             }
             if user_columns.contains(&new_name) {
-                return Err(DucklakeError::UpgradeFailed {
-                    version: "1.1".to_string(),
-                    reason: format!(
-                        "table '{}' has a column '{new_name}' which clashes with an internal column of inlined data, rename the column and flush the inlined data before upgrading",
-                        user_table.as_deref().unwrap_or(&inlined_table)
-                    ),
-                });
+                return Err(upgrade_failed(format!(
+                    "table '{}' has a column '{new_name}' which clashes with an internal column of inlined data, rename the column and flush the inlined data before upgrading",
+                    user_table.as_deref().unwrap_or(&inlined_table)
+                )));
             }
             execute_upgrade!(
                 tx,
@@ -157,9 +152,15 @@ async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<
 }
 
 fn unexpected_layout(inlined_table: &str) -> DucklakeError {
+    upgrade_failed(format!(
+        "inlined data table '{inlined_table}' has an unexpected column layout"
+    ))
+}
+
+fn upgrade_failed(reason: String) -> DucklakeError {
     DucklakeError::UpgradeFailed {
         version: "1.1".to_string(),
-        reason: format!("inlined data table '{inlined_table}' has an unexpected column layout"),
+        reason,
     }
 }
 
@@ -168,12 +169,25 @@ fn unexpected_layout(inlined_table: &str) -> DucklakeError {
 /// Register schema versions for inlined data tables which were registered at the catalog-wide
 /// schema version of their commit rather than at a schema version of the table.
 async fn add_inlined_schema_versions(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
-    let snapshots_query = Query::select()
-        .columns(["snapshot_id", "schema_version"])
-        .from("ducklake_snapshot")
-        .order_by("snapshot_id", Order::Asc)
+    // NOTE: The commit of an inlined data table is only known if the snapshot before the commit
+    //  still exists. Find all commits that changed the schema version of the catalog.
+    let commits_query = Query::select()
+        .expr(Expr::col(("cur", "snapshot_id")))
+        .expr(Expr::col(("prev", "schema_version")))
+        .expr(Expr::col(("cur", "schema_version")))
+        .from_as("ducklake_snapshot", "cur")
+        .join_as(
+            JoinType::InnerJoin,
+            "ducklake_snapshot",
+            "prev",
+            Expr::col(("prev", "snapshot_id"))
+                .eq(Expr::col(("cur", "snapshot_id")).sub(1))
+                .and(
+                    Expr::col(("prev", "schema_version")).lt(Expr::col(("cur", "schema_version"))),
+                ),
+        )
         .to_owned();
-    let snapshots: Vec<(i64, i64)> = tx.fetch_all(&snapshots_query).await?;
+    let commits: Vec<(i64, i64, i64)> = tx.fetch_all(&commits_query).await?;
     let inlined_tables_query = Query::select()
         .columns(["table_id", "schema_version"])
         .from("ducklake_inlined_data_tables")
@@ -195,26 +209,21 @@ async fn add_inlined_schema_versions(tx: &mut db::Transaction<'_>) -> DucklakeRe
         .map(|&(table_id, begin_snapshot, _)| (table_id, begin_snapshot))
         .into_group_map();
 
-    // NOTE: The commit of an inlined data table is only known if the snapshot before the commit
-    //  still exists.
     let mut missing = BTreeSet::new();
-    for (previous, current) in snapshots.iter().tuple_windows() {
-        if previous.0 != current.0 - 1 || previous.1 >= current.1 {
-            continue;
-        }
+    for (snapshot_id, previous_version, current_version) in commits {
         for &(table_id, schema_version) in &inlined_tables {
-            if schema_version <= previous.1
-                || schema_version > current.1
+            if schema_version <= previous_version
+                || schema_version > current_version
                 || registered.contains(&(table_id, schema_version))
             {
                 continue;
             }
             let num_versions = begin_snapshots
                 .get(&table_id)
-                .map(|snapshots| snapshots.iter().filter(|&&s| s <= current.0).count())
+                .map(|snapshots| snapshots.iter().filter(|&&s| s <= snapshot_id).count())
                 .unwrap_or_default();
             if num_versions > 1 {
-                missing.insert((current.0, schema_version, table_id));
+                missing.insert((snapshot_id, schema_version, table_id));
             }
         }
     }
@@ -245,6 +254,18 @@ async fn add_inlined_schema_versions(tx: &mut db::Transaction<'_>) -> DucklakeRe
 /// defaults of struct fields cannot change, a renamed field takes the defaults of the most recent
 /// earlier row of the field that has defaults.
 async fn restore_renamed_field_defaults(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
+    #[derive(sqlx::FromRow)]
+    struct FieldRow {
+        table_id: i64,
+        column_id: i64,
+        begin_snapshot: i64,
+        parent_column: Option<i64>,
+        initial_default: Option<String>,
+        default_value: Option<String>,
+        default_value_type: Option<String>,
+        default_value_dialect: Option<String>,
+    }
+
     let query = Query::select()
         .columns([
             "table_id",
@@ -263,59 +284,50 @@ async fn restore_renamed_field_defaults(tx: &mut db::Transaction<'_>) -> Ducklak
                 .or(Expr::col("initial_default").is_not_null()),
         )
         .to_owned();
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(
-        i64,
-        i64,
-        i64,
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = tx.fetch_all(&query).await?;
-    let grouped: HashMap<_, Vec<_>> = rows
+    let rows: Vec<FieldRow> = tx.fetch_all(&query).await?;
+    let grouped = rows
         .into_iter()
-        .map(|row| ((row.0, row.1), row))
+        .map(|row| ((row.table_id, row.column_id), row))
         .into_group_map();
 
     let mut updates = Vec::new();
     for mut field_rows in grouped.into_values() {
-        field_rows.sort_by_key(|row| row.2);
+        field_rows.sort_by_key(|row| row.begin_snapshot);
         let mut defaults = None;
         for row in field_rows {
-            let (table_id, column_id, begin_snapshot, parent_column, initial_default, ..) = &row;
-            if initial_default.is_some() {
-                defaults = Some((row.4.clone(), row.5.clone(), row.6.clone(), row.7.clone()));
-            } else if parent_column.is_some()
-                && let Some((initial_default, default_value, value_type, dialect)) = &defaults
+            if row.initial_default.is_some() {
+                defaults = Some([
+                    Value::from(row.initial_default),
+                    Value::from(row.default_value),
+                    Value::from(row.default_value_type),
+                    Value::from(row.default_value_dialect),
+                ]);
+            } else if row.parent_column.is_some()
+                && let Some(defaults) = &defaults
             {
                 updates.push((
                     [
-                        Value::from(*table_id),
-                        Value::from(*column_id),
-                        Value::from(*begin_snapshot),
+                        Value::from(row.table_id),
+                        Value::from(row.column_id),
+                        Value::from(row.begin_snapshot),
                     ],
-                    [
-                        Value::from(initial_default.clone()),
-                        Value::from(default_value.clone()),
-                        Value::from(value_type.clone()),
-                        Value::from(dialect.clone()),
-                    ],
+                    defaults.clone(),
                 ));
             }
         }
     }
+    use ducklake_column::Column;
     tx.update_rows(
-        "ducklake_column",
-        ["table_id", "column_id", "begin_snapshot"],
+        ducklake_column::Table,
+        [Column::TableId, Column::ColumnId, Column::BeginSnapshot],
         [
-            "initial_default",
-            "default_value",
-            "default_value_type",
-            "default_value_dialect",
+            Column::InitialDefault,
+            Column::DefaultValue,
+            Column::DefaultValueType,
+            Column::DefaultValueDialect,
         ],
         updates,
+        SpecVersion::V1_1,
     )
     .await
 }

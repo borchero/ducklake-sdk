@@ -1,9 +1,9 @@
-import importlib
 from collections.abc import Callable, Iterator
 
 import polars as pl
 import pytest
 import sqlalchemy as sa
+from _testutils import use_spec_version
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
@@ -11,10 +11,9 @@ import ducklake.exceptions as dlexc
 
 
 @pytest.fixture()
-def catalog_url_v10(catalog_url: str, storage_path: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(importlib.import_module("ducklake.connect"), "_SPEC_VERSION", "1.0")
-    dl.create(catalog_url, data_path=storage_path).disconnect()
-    monkeypatch.undo()
+def catalog_url_v10(catalog_url: str, storage_path: str) -> str:
+    with use_spec_version("1.0"), dl.create(catalog_url, data_path=storage_path):
+        pass
     return catalog_url
 
 
@@ -23,12 +22,11 @@ def versioned_ducklake(
     request: pytest.FixtureRequest,
     catalog_url: str,
     storage_path: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[dl.Ducklake]:
-    monkeypatch.setattr(
-        importlib.import_module("ducklake.connect"), "_SPEC_VERSION", request.param
-    )
-    with dl.create(catalog_url, data_path=storage_path) as ducklake:
+    with (
+        use_spec_version(request.param),
+        dl.create(catalog_url, data_path=storage_path) as ducklake,
+    ):
         yield ducklake
 
 
@@ -37,7 +35,9 @@ def versioned_ducklake(
 
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize(("upgrade", "expected"), [(False, "1.0"), (True, "1.1")])
-def test_connect_v10_catalog(catalog_url_v10: str, upgrade: bool, expected: str) -> None:
+def test_connect_v10_catalog(
+    catalog_url_v10: str, catalog_engine: sa.Engine, upgrade: bool, expected: str
+) -> None:
     # Act
     with dl.connect(catalog_url_v10, upgrade=upgrade) as ducklake:
         table = ducklake.create_table("test", {"x": dl.Int64()})
@@ -45,7 +45,7 @@ def test_connect_v10_catalog(catalog_url_v10: str, upgrade: bool, expected: str)
         data = table.read_polars()
 
     # Assert
-    assert _catalog_version(catalog_url_v10) == expected
+    assert _catalog_version(catalog_engine) == expected
     assert_frame_equal(data, pl.DataFrame({"x": [1, 2]}))
 
 
@@ -125,22 +125,24 @@ def test_unreserved_column_name_roundtrips(
 
 
 @pytest.fixture()
-def nested_schema_url(catalog_url: str, ducklake: dl.Ducklake, spec_version: str) -> str:
+def nested_schema_ducklake(
+    catalog_url: str, ducklake: dl.Ducklake, spec_version: str
+) -> Iterator[dl.Ducklake]:
     if spec_version == "1.0":
         pytest.skip("Nested schemas require DuckLake v1.1.")
     ducklake.create_table("test", {"x": dl.Int64()})
     ducklake.execute_sql("CREATE SCHEMA parent")
     ducklake.execute_sql("CREATE SCHEMA parent.child")
     ducklake.execute_sql("CREATE TABLE parent.child.test AS SELECT 1 AS x")
-    return catalog_url
+    with dl.connect(catalog_url) as nested_schema_ducklake:
+        yield nested_schema_ducklake
 
 
 @pytest.mark.differential
-def test_nested_schemas_are_hidden(nested_schema_url: str) -> None:
+def test_nested_schemas_are_hidden(nested_schema_ducklake: dl.Ducklake) -> None:
     # Act
-    with dl.connect(nested_schema_url) as ducklake:
-        schemas = ducklake.list_schemas()
-        tables = [table.name for table in ducklake.list_tables()]
+    schemas = nested_schema_ducklake.list_schemas()
+    tables = [table.name for table in nested_schema_ducklake.list_tables()]
 
     # Assert
     assert sorted(schemas) == ["main", "parent"]
@@ -157,23 +159,21 @@ def test_nested_schemas_are_hidden(nested_schema_url: str) -> None:
     ids=["expire_snapshots", "delete_orphaned_files"],
 )
 def test_maintenance_rejects_nested_schemas(
-    nested_schema_url: str, maintenance: Callable[[dl.Ducklake], object]
+    nested_schema_ducklake: dl.Ducklake, maintenance: Callable[[dl.Ducklake], object]
 ) -> None:
-    # Arrange
-    with dl.connect(nested_schema_url) as ducklake:
-        # Act & Assert
-        with pytest.raises(NotImplementedError, match="nested schemas"):
-            maintenance(ducklake)
+    # Act & Assert
+    with pytest.raises(NotImplementedError, match="nested schemas"):
+        maintenance(nested_schema_ducklake)
 
 
 @pytest.mark.differential
 @pytest.mark.parametrize("cascade", [False, True])
-def test_delete_schema_with_nested_schemas_raises(nested_schema_url: str, cascade: bool) -> None:
-    # Arrange
-    with dl.connect(nested_schema_url) as ducklake:
-        # Act & Assert
-        with pytest.raises(NotImplementedError, match="nested schemas"):
-            ducklake.delete_schema("parent", cascade=cascade)
+def test_delete_schema_with_nested_schemas_raises(
+    nested_schema_ducklake: dl.Ducklake, cascade: bool
+) -> None:
+    # Act & Assert
+    with pytest.raises(NotImplementedError, match="nested schemas"):
+        nested_schema_ducklake.delete_schema("parent", cascade=cascade)
 
 
 # -------------------------------------------- STATS -------------------------------------------- #
@@ -201,12 +201,8 @@ def test_row_group_count(versioned_ducklake: dl.Ducklake, expected: int | None) 
 # -------------------------------------------- UTILS -------------------------------------------- #
 
 
-def _catalog_version(catalog_url: str) -> str:
-    engine = sa.create_engine(catalog_url)
-    try:
-        with engine.connect() as conn:
-            return conn.execute(
-                sa.text("SELECT value FROM ducklake_metadata WHERE key = 'version'")
-            ).scalar_one()
-    finally:
-        engine.dispose()
+def _catalog_version(engine: sa.Engine) -> str:
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text("SELECT value FROM ducklake_metadata WHERE key = 'version'")
+        ).scalar_one()

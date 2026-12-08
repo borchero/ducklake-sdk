@@ -99,10 +99,10 @@ impl Catalog {
 
         #[allow(clippy::type_complexity)]
         let (
-            fetched_schemas,
-            fetched_tables,
-            fetched_views,
-            fetched_macros,
+            mut fetched_schemas,
+            mut fetched_tables,
+            mut fetched_views,
+            mut fetched_macros,
             fetched_macro_impls,
             fetched_macro_parameters,
             fetched_columns,
@@ -153,34 +153,10 @@ impl Catalog {
             .iter()
             .filter_map(|schema| schema.parent_schema_id)
             .collect();
-        let (fetched_schemas, fetched_tables, fetched_views, fetched_macros) =
-            if nested_schemas.is_empty() {
-                (
-                    fetched_schemas,
-                    fetched_tables,
-                    fetched_views,
-                    fetched_macros,
-                )
-            } else {
-                (
-                    fetched_schemas
-                        .into_iter()
-                        .filter(|schema| !nested_schemas.contains(&schema.schema_id))
-                        .collect(),
-                    fetched_tables
-                        .into_iter()
-                        .filter(|table| !nested_schemas.contains(&table.schema_id))
-                        .collect(),
-                    fetched_views
-                        .into_iter()
-                        .filter(|view| !nested_schemas.contains(&view.schema_id))
-                        .collect(),
-                    fetched_macros
-                        .into_iter()
-                        .filter(|macro_| !nested_schemas.contains(&macro_.schema_id))
-                        .collect(),
-                )
-            };
+        fetched_schemas.retain(|schema| !nested_schemas.contains(&schema.schema_id));
+        fetched_tables.retain(|table| !nested_schemas.contains(&table.schema_id));
+        fetched_views.retain(|view| !nested_schemas.contains(&view.schema_id));
+        fetched_macros.retain(|macro_| !nested_schemas.contains(&macro_.schema_id));
 
         // Group all relevant data by the keys we need to filter by below. This avoids a bunch
         // of linear searches and memcopies later on.

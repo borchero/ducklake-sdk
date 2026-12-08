@@ -15,7 +15,7 @@ use sea_query::{
     Value,
 };
 
-use crate::db::sea_query_ext::{CreateTable, EntityColumn, InsertableEntity};
+use crate::db::sea_query_ext::{CreatableEntity, CreateTable, EntityColumn, InsertableEntity};
 use crate::spec::*;
 use crate::transaction::CommitState;
 use crate::{DucklakeResult, db};
@@ -131,7 +131,7 @@ impl TransactionChanges {
         );
         retire!(ducklake_schema, SchemaId, self.dropped_schemas.iter());
         retire!(ducklake_view, ViewId, self.dropped_views.iter());
-        if spec_version >= SpecVersion::V1_1 {
+        if DucklakeViewColumnTag::SINCE <= spec_version {
             retire!(ducklake_view_column_tag, ViewId, self.dropped_views.iter());
         }
         retire!(ducklake_macro, MacroId, self.dropped_macros.iter());
@@ -576,6 +576,8 @@ async fn persist_statistics(
                         entity.contains_nan.into(),
                         entity.min_value.into(),
                         entity.max_value.into(),
+                        Value::Bool(None),
+                        Value::Bool(None),
                     ],
                 ));
             } else {
@@ -597,58 +599,26 @@ async fn persist_statistics(
             TableColumn::FileSizeBytes,
         ],
         updated_tables,
+        state.spec_version(),
     )
     .await?;
+    // NOTE: The bounds of the table may have been exact before. As the merged bounds are not
+    //  known to be exact, exactness is reset.
     use ducklake_table_column_stats::Column as StatsColumn;
-    if state.spec_version() >= SpecVersion::V1_1 {
-        // NOTE: The bounds of the table may have been exact before. As the merged bounds are not
-        //  known to be exact, exactness is reset.
-        let updated_columns = updated_columns
-            .into_iter()
-            .map(
-                |(keys, [contains_null, contains_nan, min_value, max_value])| {
-                    let unknown = Value::Bool(None);
-                    (
-                        keys,
-                        [
-                            contains_null,
-                            contains_nan,
-                            min_value,
-                            max_value,
-                            unknown.clone(),
-                            unknown,
-                        ],
-                    )
-                },
-            )
-            .collect();
-        tx.update_rows(
-            ducklake_table_column_stats::Table,
-            [StatsColumn::TableId, StatsColumn::ColumnId],
-            [
-                StatsColumn::ContainsNull,
-                StatsColumn::ContainsNan,
-                StatsColumn::MinValue,
-                StatsColumn::MaxValue,
-                StatsColumn::MinIsExact,
-                StatsColumn::MaxIsExact,
-            ],
-            updated_columns,
-        )
-        .await?;
-    } else {
-        tx.update_rows(
-            ducklake_table_column_stats::Table,
-            [StatsColumn::TableId, StatsColumn::ColumnId],
-            [
-                StatsColumn::ContainsNull,
-                StatsColumn::ContainsNan,
-                StatsColumn::MinValue,
-                StatsColumn::MaxValue,
-            ],
-            updated_columns,
-        )
-        .await?;
-    }
+    tx.update_rows(
+        ducklake_table_column_stats::Table,
+        [StatsColumn::TableId, StatsColumn::ColumnId],
+        [
+            StatsColumn::ContainsNull,
+            StatsColumn::ContainsNan,
+            StatsColumn::MinValue,
+            StatsColumn::MaxValue,
+            StatsColumn::MinIsExact,
+            StatsColumn::MaxIsExact,
+        ],
+        updated_columns,
+        state.spec_version(),
+    )
+    .await?;
     Ok(())
 }

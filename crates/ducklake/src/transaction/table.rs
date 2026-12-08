@@ -775,20 +775,22 @@ impl Transaction<'_> {
         if !DucklakeInlinedData::is_reserved_column_name(name, version) {
             return Ok(());
         }
-        if version >= SpecVersion::V1_1 {
-            return Err(DucklakeError::InvalidColumnName {
-                name: name.to_string(),
-                reason: "names starting with '_ducklake_' are reserved for internal use",
-            });
-        }
-        // NOTE: Before DuckLake v1.1, the names are only reserved if data inlining is enabled
-        let metadata = self.metadata.table_metadata(schema_id, table_id);
-        if metadata.data_inlining_row_limit == 0 {
+        let reason = if version >= SpecVersion::V1_1 {
+            "names starting with '_ducklake_' are reserved for internal use"
+        } else if self
+            .metadata
+            .table_metadata(schema_id, table_id)
+            .data_inlining_row_limit
+            > 0
+        {
+            // NOTE: Before DuckLake v1.1, the names are only reserved if data inlining is enabled
+            "the name is reserved for internal use while data inlining is enabled, disable data inlining by setting 'data_inlining_row_limit' to 0 or upgrade the catalog"
+        } else {
             return Ok(());
-        }
+        };
         Err(DucklakeError::InvalidColumnName {
             name: name.to_string(),
-            reason: "the name is reserved for internal use while data inlining is enabled, disable data inlining by setting 'data_inlining_row_limit' to 0 or upgrade the catalog",
+            reason,
         })
     }
 }

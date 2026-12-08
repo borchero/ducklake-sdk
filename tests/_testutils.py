@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import uuid
@@ -9,6 +10,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 import boto3
+import pytest
 import sqlalchemy as sa
 from azure.storage.blob import BlobServiceClient
 from botocore.exceptions import ClientError
@@ -57,6 +59,16 @@ def make_catalog_url(catalog: str, tmp_path: Path) -> Generator[str]:
                     drop_database(url)
         case _:
             raise NotImplementedError
+
+
+@contextmanager
+def use_spec_version(spec_version: str | None) -> Generator[None]:
+    """Create new catalogs with the provided specification version (``None`` for the latest)."""
+    # NOTE: `ducklake.connect` refers to the function, not the module.
+    module = importlib.import_module("ducklake.connect")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(module, "_SPEC_VERSION", spec_version)
+        yield
 
 
 @contextmanager

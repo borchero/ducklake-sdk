@@ -1,5 +1,6 @@
 use sea_query::{ColumnDef, Condition, Expr, ExprTrait, Query, Table};
 
+use crate::db::sea_query_ext::EntityColumn;
 use crate::spec::{SpecVersion, ducklake_schema};
 use crate::{DucklakeError, DucklakeResult, db};
 
@@ -12,7 +13,7 @@ pub(super) async fn ensure_no_nested_schemas(
     pool: &db::Pool,
     spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
-    if spec_version < SpecVersion::V1_1 {
+    if spec_version < ducklake_schema::Column::ParentSchemaId.since() {
         return Ok(());
     }
     let query = Query::select()

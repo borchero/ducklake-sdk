@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sea_query::{Asterisk, ExprTrait, Iden, Query};
+use sea_query::{Asterisk, Iden, Query};
 
 use super::caches::{Metadata, MetadataCache, Snapshot, SnapshotCache};
 use crate::caches::SnapshotInfo;
@@ -901,17 +901,8 @@ fn resolve_target_version(
 }
 
 async fn get_version(conn: &mut db::Connection) -> DucklakeResult<String> {
-    let query = Query::select()
-        .column(ducklake_metadata::Column::Value)
-        .from(ducklake_metadata::Table)
-        .and_where(
-            ducklake_metadata::Column::Key
-                .col()
-                .eq(spec::metadata::VERSION),
-        )
-        .to_owned();
-    let version: (String,) = conn.fetch_one(&query).await?;
-    Ok(version.0)
+    let (version,): (String,) = conn.fetch_one(&spec::catalog_version_query()).await?;
+    Ok(version)
 }
 
 async fn list_snapshots(pool: &db::Pool) -> DucklakeResult<Vec<SnapshotMetadata>> {

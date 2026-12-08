@@ -362,24 +362,10 @@ impl<'a> Transaction<'a> {
     /// this is not detected by the snapshot that the transaction builds on.
     async fn ensure_catalog_version(
         tx: &mut db::Transaction<'_>,
-        current: SpecVersion,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
-        let query = Query::select()
-            .column(ducklake_metadata::Column::Value)
-            .from(ducklake_metadata::Table)
-            .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
-            .to_owned();
-        let versions: Vec<(String,)> = tx.fetch_all(&query).await?;
-        match versions
-            .into_iter()
-            .find(|(version,)| version != current.as_str())
-        {
-            Some((version,)) => Err(DucklakeError::CatalogVersionChanged {
-                current: current.to_string(),
-                new: version,
-            }),
-            None => Ok(()),
-        }
+        let (version,): (Option<String>,) = tx.fetch_one(&catalog_version_query()).await?;
+        ensure_catalog_version(version, spec_version)
     }
 
     async fn finalize_commit(

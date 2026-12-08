@@ -1,4 +1,3 @@
-import importlib
 import os
 import subprocess
 import tempfile
@@ -9,7 +8,12 @@ from typing import cast
 import polars as pl
 import pytest
 import sqlalchemy as sa
-from _testutils import assert_ducklake_catalogs_equal, make_catalog_url, make_storage_path
+from _testutils import (
+    assert_ducklake_catalogs_equal,
+    make_catalog_url,
+    make_storage_path,
+    use_spec_version,
+)
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
@@ -207,15 +211,14 @@ SNAPSHOTS_PATH = Path(__file__).parent.parent.parent / "_snapshots"
 @pytest.fixture(scope="module")
 def catalog_latest(catalog: str, storage: str) -> Iterator[str]:
     with (
-        # NOTE: Upgrades always target the latest version, regardless of the `--spec-version`.
-        pytest.MonkeyPatch.context() as mp,
         tempfile.TemporaryDirectory() as tmpdir,
         make_catalog_url(catalog, Path(tmpdir)) as catalog_url,
         make_storage_path(storage, Path(tmpdir)) as storage_path,
+        # NOTE: Upgrades always target the latest version, regardless of the `--spec-version`.
+        use_spec_version(None),
+        dl.create(catalog_url, data_path=storage_path),
     ):
-        mp.setattr(importlib.import_module("ducklake.connect"), "_SPEC_VERSION", None)
-        with dl.create(catalog_url, data_path=storage_path):
-            yield catalog_url
+        yield catalog_url
 
 
 def test_upgrade_v01(catalog: str, catalog_url: str, catalog_latest: str) -> None:

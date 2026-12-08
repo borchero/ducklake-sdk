@@ -19,6 +19,7 @@ use sea_query::{
 use super::DryRun;
 use super::utils::{LookupTableHandle, ensure_no_nested_schemas};
 use crate::catalog::Catalog;
+use crate::db::sea_query_ext::CreatableEntity;
 use crate::ducklake::SnapshotAccess;
 use crate::spec::*;
 use crate::{Ducklake, DucklakeResult, SnapshotMetadata, db, io};
@@ -558,7 +559,7 @@ async fn delete_expired_catalog_objects(
     // First, we delete from catalog tables
     delete_from_catalog_table!(ducklake_schema);
     delete_from_catalog_table!(ducklake_tag);
-    if spec_version >= SpecVersion::V1_1 {
+    if DucklakeViewColumnTag::SINCE <= spec_version {
         delete_from_catalog_table!(ducklake_view_column_tag);
     }
     delete_from_catalog_table!(ducklake_macro);

@@ -8,7 +8,7 @@ use super::table_stats::{LazyTableStats, TableStatsCache};
 use crate::caches::{NameMappingCache, TableStats};
 use crate::catalog::Catalog;
 use crate::spec::*;
-use crate::{DucklakeError, DucklakeResult, db};
+use crate::{DucklakeResult, db};
 
 #[derive(Clone)]
 pub(crate) struct SnapshotCache {
@@ -194,18 +194,13 @@ impl SnapshotInfo {
 
         // Read the latest snapshot along with the catalog version. The version allows detecting
         // that the catalog was upgraded by another connection without an additional query.
-        let catalog_version = Query::select()
-            .expr(ducklake_metadata::Column::Value.col().max())
-            .from(ducklake_metadata::Table)
-            .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
-            .to_owned();
         let query = Query::select()
             .column(Asterisk)
             .expr_as(
                 Expr::SubQuery(
                     None,
                     Box::new(sea_query::SubQueryStatement::SelectStatement(
-                        catalog_version,
+                        catalog_version_query(),
                     )),
                 ),
                 Alias::new("catalog_version"),
@@ -218,14 +213,7 @@ impl SnapshotInfo {
             .limit(1)
             .to_owned();
         let latest: LatestSnapshot = conn.fetch_one(&query).await?;
-        if let Some(catalog_version) = latest.catalog_version
-            && catalog_version != spec_version.as_str()
-        {
-            return Err(DucklakeError::CatalogVersionChanged {
-                current: spec_version.to_string(),
-                new: catalog_version,
-            });
-        }
+        ensure_catalog_version(latest.catalog_version, spec_version)?;
 
         // Translate into snapshot struct
         Ok(latest.snapshot.into())

@@ -157,9 +157,6 @@ impl<'a> SchemaViewMut<'a> {
 
     pub(crate) fn delete(&mut self) -> DucklakeResult<()> {
         let schema = self.inner_mut();
-        if schema.has_nested_schemas {
-            return Err(DucklakeError::NestedSchemasUnsupported);
-        }
         if !schema.tables.is_empty() || !schema.views.is_empty() || !schema.macros.is_empty() {
             return Err(DucklakeError::InvalidChanges(format!(
                 "cannot delete schema {} which is not empty",
