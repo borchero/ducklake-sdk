@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use arrow_array::RecordBatch;
 use itertools::Itertools;
 use sea_query::{Asterisk, ColumnDef, Condition, Expr, ExprTrait, IntoIden, Query, Table, Value};
-use strum::IntoEnumIterator;
 
 use crate::db::sea_query_ext::{CreateTable, EntityColumn, InsertableEntity};
 use crate::spec::*;
@@ -388,9 +387,7 @@ async fn persist_inline_data(
         let dialect = tx.dialect();
         let mut query = Table::create();
         query.table(name.clone());
-        for column in ducklake_inlined_data::Column::iter()
-            .filter(|column| column.since() <= tx.spec_version())
-        {
+        for column in ducklake_inlined_data::Column::iter_in(tx.spec_version()) {
             query.col(ColumnDef::new_with_type(column, dialect.column_type_i64()));
         }
         for (column, info) in schema.columns {

@@ -65,8 +65,6 @@ fn spec_version(literal: &syn::LitStr) -> syn::Result<proc_macro2::TokenStream> 
     if !is_component(major) || !is_component(minor) {
         return Err(error());
     }
-    let major = major.parse::<u32>().map_err(|_| error())?;
-    let minor = minor.parse::<u32>().map_err(|_| error())?;
     let variant = format_ident!("V{}_{}", major, minor);
     Ok(quote! { crate::spec::SpecVersion::#variant })
 }

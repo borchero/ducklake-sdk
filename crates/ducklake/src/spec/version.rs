@@ -1,17 +1,33 @@
-use std::fmt;
-use std::str::FromStr;
-
 use crate::DucklakeError;
 
 /// A version of the DuckLake specification.
 ///
 /// Versions are ordered chronologically such that newer versions compare greater than older ones.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, strum::EnumIter)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    strum::EnumIter,
+    strum::Display,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[strum(parse_err_ty = DucklakeError, parse_err_fn = unsupported_version)]
 pub(crate) enum SpecVersion {
+    #[strum(serialize = "0.1")]
     V0_1,
+    #[strum(serialize = "0.2")]
     V0_2,
+    #[strum(serialize = "0.3")]
     V0_3,
+    #[strum(serialize = "0.4")]
     V0_4,
+    #[strum(serialize = "1.0")]
     V1_0,
 }
 
@@ -24,14 +40,7 @@ impl SpecVersion {
 
     /// The string representation of the version as stored in the catalog.
     pub(crate) fn as_str(self) -> &'static str {
-        use SpecVersion::*;
-        match self {
-            V0_1 => "0.1",
-            V0_2 => "0.2",
-            V0_3 => "0.3",
-            V0_4 => "0.4",
-            V1_0 => "1.0",
-        }
+        self.into()
     }
 
     /// Whether catalogs of this version can be used without upgrading them.
@@ -40,21 +49,8 @@ impl SpecVersion {
     }
 }
 
-impl fmt::Display for SpecVersion {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for SpecVersion {
-    type Err = DucklakeError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        use strum::IntoEnumIterator;
-        Self::iter()
-            .find(|version| version.as_str() == s)
-            .ok_or_else(|| DucklakeError::UnsupportedVersion(s.to_string()))
-    }
+fn unsupported_version(version: &str) -> DucklakeError {
+    DucklakeError::UnsupportedVersion(version.to_string())
 }
 
 #[cfg(test)]

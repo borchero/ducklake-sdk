@@ -14,12 +14,7 @@ use crate::DucklakeResult;
 use crate::spec::SpecVersion;
 
 /// A connection retained across related operations without returning it to the pool.
-pub(crate) struct Connection {
-    inner: AnyConnection,
-    spec_version: SpecVersion,
-}
-
-enum AnyConnection {
+pub(crate) enum Connection {
     #[cfg(feature = "postgres")]
     Postgres(sqlx::pool::PoolConnection<sqlx::Postgres>),
     #[cfg(feature = "mysql")]
@@ -30,50 +25,40 @@ enum AnyConnection {
 
 macro_rules! dispatch_connection {
     ($self:ident, $conn:ident => $call:expr) => {
-        match &mut $self.inner {
+        match $self {
             #[cfg(feature = "postgres")]
-            AnyConnection::Postgres($conn) => $call,
+            Connection::Postgres($conn) => $call,
             #[cfg(feature = "mysql")]
-            AnyConnection::MySql($conn) => $call,
+            Connection::MySql($conn) => $call,
             #[cfg(feature = "sqlite")]
-            AnyConnection::Sqlite($conn) => $call,
+            Connection::Sqlite($conn) => $call,
         }
     };
 }
 
 impl Pool {
     pub(crate) async fn acquire(&self) -> DucklakeResult<Connection> {
-        let inner = match &self.inner {
+        Ok(match &self.inner {
             #[cfg(feature = "postgres")]
-            AnyPool::Postgres(pool) => AnyConnection::Postgres(pool.acquire().await?),
+            AnyPool::Postgres(pool) => Connection::Postgres(pool.acquire().await?),
             #[cfg(feature = "mysql")]
-            AnyPool::MySql(pool) => AnyConnection::MySql(pool.acquire().await?),
+            AnyPool::MySql(pool) => Connection::MySql(pool.acquire().await?),
             #[cfg(feature = "sqlite")]
-            AnyPool::Sqlite(pool) => AnyConnection::Sqlite(pool.acquire().await?),
-        };
-        Ok(Connection {
-            inner,
-            spec_version: self.spec_version,
+            AnyPool::Sqlite(pool) => Connection::Sqlite(pool.acquire().await?),
         })
     }
 }
 
 impl Connection {
     pub(crate) fn dialect(&self) -> Dialect {
-        match self.inner {
+        match self {
             #[cfg(feature = "postgres")]
-            AnyConnection::Postgres(_) => Dialect::Postgres,
+            Self::Postgres(_) => Dialect::Postgres,
             #[cfg(feature = "mysql")]
-            AnyConnection::MySql(_) => Dialect::MySql,
+            Self::MySql(_) => Dialect::MySql,
             #[cfg(feature = "sqlite")]
-            AnyConnection::Sqlite(_) => Dialect::Sqlite,
+            Self::Sqlite(_) => Dialect::Sqlite,
         }
-    }
-
-    /// Bind the connection to the provided version of the DuckLake specification. This affects
-    /// all transactions that are subsequently started from this connection.
-    pub(crate) fn set_spec_version(&mut self, spec_version: SpecVersion) {
-        self.spec_version = spec_version;
     }
 
     pub(crate) async fn fetch_one<O: RowType>(
@@ -98,20 +83,24 @@ impl Connection {
         }))
     }
 
-    pub(crate) async fn begin(&mut self) -> DucklakeResult<Transaction<'_>> {
+    /// Begin a transaction bound to the provided version of the DuckLake specification.
+    pub(crate) async fn begin(
+        &mut self,
+        spec_version: SpecVersion,
+    ) -> DucklakeResult<Transaction<'_>> {
         let sql = self.dialect().begin_statement();
         log_sql(sql, None);
-        let inner = match &mut self.inner {
+        let inner = match self {
             #[cfg(feature = "postgres")]
-            AnyConnection::Postgres(conn) => AnyTransaction::Postgres(conn.begin_with(sql).await?),
+            Self::Postgres(conn) => AnyTransaction::Postgres(conn.begin_with(sql).await?),
             #[cfg(feature = "mysql")]
-            AnyConnection::MySql(conn) => AnyTransaction::MySql(conn.begin_with(sql).await?),
+            Self::MySql(conn) => AnyTransaction::MySql(conn.begin_with(sql).await?),
             #[cfg(feature = "sqlite")]
-            AnyConnection::Sqlite(conn) => AnyTransaction::Sqlite(conn.begin_with(sql).await?),
+            Self::Sqlite(conn) => AnyTransaction::Sqlite(conn.begin_with(sql).await?),
         };
         Ok(Transaction {
             inner,
-            spec_version: self.spec_version,
+            spec_version,
         })
     }
 }

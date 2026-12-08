@@ -4,9 +4,14 @@ use crate::db::Dialect;
 use crate::spec::SpecVersion;
 
 /// A column of an entity's backing table.
-pub(crate) trait EntityColumn: Copy {
+pub(crate) trait EntityColumn: Copy + strum::IntoEnumIterator {
     /// The version of the specification which introduced the column.
     fn since(self) -> SpecVersion;
+
+    /// All columns that exist in the provided version of the specification.
+    fn iter_in(version: SpecVersion) -> impl Iterator<Item = Self> {
+        Self::iter().filter(move |column| column.since() <= version)
+    }
 }
 
 /// Simple trait to simplify the creation of ducklake tables.
@@ -59,12 +64,10 @@ pub(crate) trait InsertableEntity: Sized {
     /// The values of all columns of the entity that exist in the provided version of the
     /// specification, in the order of [`Self::columns`].
     fn into_values_for(self, version: SpecVersion) -> Vec<sea_query::Value> {
-        self.into_values()
-            .into_iter()
-            .zip(Self::COLUMNS)
-            .filter(|(_, (_, since))| *since <= version)
-            .map(|(value, _)| value)
-            .collect()
+        let mut values = self.into_values();
+        let mut columns = Self::COLUMNS.iter();
+        values.retain(|_| columns.next().is_some_and(|(_, since)| *since <= version));
+        values
     }
 
     fn insert_into_table(self, version: SpecVersion) -> sea_query::InsertStatement {

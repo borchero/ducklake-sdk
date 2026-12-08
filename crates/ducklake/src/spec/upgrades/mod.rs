@@ -33,45 +33,20 @@ mod v0_3;
 mod v0_4;
 mod v1_0;
 
-#[derive(strum::EnumIter)]
-enum Upgrades {
-    V0_2,
-    V0_3,
-    V0_4,
-    V1_0,
-}
-
-impl Upgrades {
-    fn version(&self) -> SpecVersion {
-        use Upgrades::*;
-        match self {
-            V0_2 => SpecVersion::V0_2,
-            V0_3 => SpecVersion::V0_3,
-            V0_4 => SpecVersion::V0_4,
-            V1_0 => SpecVersion::V1_0,
-        }
+async fn upgrade(conn: &mut db::Connection, version: SpecVersion) -> DucklakeResult<()> {
+    // NOTE: Statements of the upgrade must target the schema of the version that the catalog is
+    //  being upgraded to rather than the version that the connection was bound to.
+    let mut tx = conn.begin(version).await?;
+    match version {
+        SpecVersion::V0_1 => unreachable!("v0.1 is the initial version"),
+        SpecVersion::V0_2 => v0_2::upgrade(&mut tx).await?,
+        SpecVersion::V0_3 => v0_3::upgrade(&mut tx).await?,
+        SpecVersion::V0_4 => v0_4::upgrade(&mut tx).await?,
+        SpecVersion::V1_0 => v1_0::upgrade(&mut tx).await?,
     }
-
-    async fn upgrade(&self, conn: &mut db::Connection) -> DucklakeResult<()> {
-        // NOTE: Statements of the upgrade must target the schema of the version that the catalog
-        //  is being upgraded to rather than the version that the connection was bound to.
-        conn.set_spec_version(self.version());
-        let mut tx = conn.begin().await?;
-        self.upgrade_tables(&mut tx).await?;
-        set_version(&mut tx, self.version()).await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    async fn upgrade_tables(&self, tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
-        use Upgrades::*;
-        match self {
-            V0_2 => v0_2::upgrade(tx).await,
-            V0_3 => v0_3::upgrade(tx).await,
-            V0_4 => v0_4::upgrade(tx).await,
-            V1_0 => v1_0::upgrade(tx).await,
-        }
-    }
+    set_version(&mut tx, version).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn set_version(tx: &mut db::Transaction<'_>, version: SpecVersion) -> DucklakeResult<()> {
@@ -94,28 +69,8 @@ pub(crate) async fn upgrade_catalog(
     current_version: SpecVersion,
     target_version: SpecVersion,
 ) -> DucklakeResult<()> {
-    for upgrade in Upgrades::iter() {
-        let version = upgrade.version();
-        if current_version < version && version <= target_version {
-            upgrade.upgrade(conn).await?;
-        }
+    for version in SpecVersion::iter().filter(|v| current_version < *v && *v <= target_version) {
+        upgrade(conn, version).await?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_upgrades_cover_all_versions() {
-        // Arrange
-        let expected = SpecVersion::iter().skip(1).collect::<Vec<_>>();
-
-        // Act
-        let versions = Upgrades::iter().map(|u| u.version()).collect::<Vec<_>>();
-
-        // Assert
-        assert_eq!(versions, expected);
-    }
 }

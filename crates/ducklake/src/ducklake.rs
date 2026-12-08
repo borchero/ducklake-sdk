@@ -181,9 +181,7 @@ impl Ducklake {
         spec::upgrade_catalog(&mut conn, version, target_version).await?;
 
         // Bind the pool to the version that the catalog implements from now on
-        let pool = pool.with_spec_version(target_version);
-        conn.set_spec_version(target_version);
-        Ok((pool, conn))
+        Ok((pool.with_spec_version(target_version), conn))
     }
 
     async fn new(

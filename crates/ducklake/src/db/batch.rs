@@ -1,6 +1,5 @@
 use sea_query::{CaseStatement, Condition, Expr, ExprTrait, IntoIden, IntoTableRef, Query, Value};
 use sea_query_sqlx::SqlxValues;
-use strum::IntoEnumIterator;
 
 #[cfg(feature = "postgres")]
 use super::postgres_copy;
@@ -81,7 +80,7 @@ impl Transaction<'_> {
     /// transaction's specification version are copied. Source keys must be unique, and copies
     /// must not match the source filter, so batches cannot copy earlier results.
     pub(crate) async fn copy_rows_with_updates<
-        C: IntoIden + Copy + PartialEq + IntoEnumIterator + EntityColumn,
+        C: IntoIden + PartialEq + EntityColumn,
         const K: usize,
         const V: usize,
         const F: usize,
@@ -96,7 +95,7 @@ impl Transaction<'_> {
     ) -> DucklakeResult<()> {
         let table = table.into_table_ref();
         let version = self.spec_version;
-        let all_columns: Vec<_> = C::iter().filter(|c| c.since() <= version).collect();
+        let all_columns: Vec<_> = C::iter_in(version).collect();
         self.execute_batches(&rows, self.dialect().max_rows_per_key_batch(K), |rows| {
             let select = Query::select()
                 .exprs(all_columns.iter().map(|column| {
