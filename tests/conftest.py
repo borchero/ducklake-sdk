@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -71,9 +72,10 @@ def spec_version(request: pytest.FixtureRequest) -> str:
 
 @pytest.fixture(scope="session", autouse=True)
 def _create_with_spec_version(spec_version: str) -> Iterator[None]:
-    from _testutils import use_spec_version
-
-    with use_spec_version(spec_version):
+    # NOTE: `_testutils.use_spec_version` is not used as `_testutils` imports dependencies that
+    #  the minimal test environment does not provide.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(importlib.import_module("ducklake.connect"), "_SPEC_VERSION", spec_version)
         yield
 
 
