@@ -57,3 +57,10 @@ pub(crate) static AUTO_COMPACT: &str = "auto_compact";
 // Create separate output files per thread during parallel insertion ('true' or 'false').
 #[allow(dead_code)]
 pub(crate) static PER_THREAD_OUTPUT: &str = "per_thread_output";
+
+// Whether to sort data by the table's sort key when inserting ('true' or 'false').
+pub(crate) static SORT_ON_INSERT: &str = "sort_on_insert";
+
+// Comma-separated field IDs of top-level columns for which no value statistics (i.e. bounds and
+// NaN presence) are collected. Only valid at the table scope.
+pub(crate) static SKIP_STATS_COLUMNS: &str = "skip_stats_columns";

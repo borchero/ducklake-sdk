@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::db::arrow::{Bindable, DecodableRow, EncodableArguments, TypeDecoder, TypeEncoder};
 use crate::primitives::{Interval, TimeWithTimezone};
-use crate::spec::literals;
+use crate::spec::literals::{self, Literal};
 use crate::{DataType, DucklakeResult};
 
 pub(in crate::db) struct SqliteDialect;
@@ -61,6 +61,8 @@ impl DecodableRow for SqliteRow {
     type Decoder = SqliteDialect;
 }
 
+// NOTE: Older versions of this SDK wrote nulls as the string `NULL`, which is why text-encoded
+//  values that are not strings are parsed with `literals::parse`.
 impl TypeDecoder for SqliteDialect {
     type Row = SqliteRow;
 
@@ -157,8 +159,8 @@ impl TypeDecoder for SqliteDialect {
     }
 
     fn decode_string(row: &SqliteRow, name: &str) -> DucklakeResult<Option<String>> {
-        let value: Option<&str> = row.try_get(name)?;
-        Ok(value.map(literals::parse).transpose()?.flatten())
+        // NOTE: Unlike for other types, `NULL` is a valid string and must not be read as null.
+        Ok(row.try_get(name)?)
     }
 
     fn decode_binary(row: &Self::Row, name: &str) -> DucklakeResult<Option<Vec<u8>>> {
@@ -208,7 +210,7 @@ impl TypeEncoder for SqliteDialect {
     }
 
     fn encode_i128(value: Option<i128>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_u8(value: Option<u8>) -> impl Bindable<Self::Database> {
@@ -224,51 +226,51 @@ impl TypeEncoder for SqliteDialect {
     }
 
     fn encode_u64(value: Option<u64>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_u128(value: Option<u128>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_f32(value: Option<f32>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_f64(value: Option<f64>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_decimal(value: Option<Decimal>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_time(value: Option<NaiveTime>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_time_tz(value: Option<TimeWithTimezone>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_date(value: Option<NaiveDate>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_timestamp(value: Option<NaiveDateTime>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_timestamp_tz(value: Option<DateTime<Utc>>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_interval(value: Option<Interval>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_string(value: Option<&str>) -> impl Bindable<Self::Database> {
-        literals::format(value.map(|s| s.to_string()).as_ref())
+        value.map(str::to_string)
     }
 
     fn encode_binary(value: Option<&[u8]>) -> impl Bindable<Self::Database> {
@@ -276,7 +278,7 @@ impl TypeEncoder for SqliteDialect {
     }
 
     fn encode_uuid(value: Option<Uuid>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_text(value: Option<&str>) -> impl Bindable<Self::Database> {

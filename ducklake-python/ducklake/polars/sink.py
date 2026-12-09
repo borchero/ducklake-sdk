@@ -63,7 +63,7 @@ def sink_ducklake(
     catalog_key = base64.b64encode(encryption_key).decode("ascii") if encryption_key else None
 
     # 2) Then, we prepare the lazy frame contents
-    lf = lf.pipe(_prepare_frame, table)
+    lf = lf.pipe(_prepare_frame, table, sort=table_metadata["sort_on_insert"])
 
     # 3) Then, we need to derive partitions from the table. If a partition applies a transform,
     #    we need to apply the transform to the lazyframe. In order to not include those transformed
@@ -134,7 +134,11 @@ def write_ducklake(df: pl.DataFrame, table: Table | TransactionTable) -> None:
     would_inline = inline_limit > 0 and df.height <= inline_limit
     if would_inline and supports_inlining:
         # Inline the data
-        df = df.lazy().pipe(_prepare_frame, table).collect(optimizations=pl.QueryOptFlags._eager())
+        df = (
+            df.lazy()
+            .pipe(_prepare_frame, table, sort=table_metadata["sort_on_insert"])
+            .collect(optimizations=pl.QueryOptFlags._eager())
+        )
         table._write_inline_data(df)
     else:
         # Write data files
@@ -157,7 +161,9 @@ def write_ducklake(df: pl.DataFrame, table: Table | TransactionTable) -> None:
 # ----------------------------------------------------------------------------------------------- #
 
 
-def _prepare_frame(lf: pl.LazyFrame, table: Table | TransactionTable) -> pl.LazyFrame:
+def _prepare_frame(
+    lf: pl.LazyFrame, table: Table | TransactionTable, *, sort: bool
+) -> pl.LazyFrame:
     target_schema = pl.Schema(table.schema)
 
     # Polars considers datetimes with different time units or timezones to be distinct types, so
@@ -177,7 +183,7 @@ def _prepare_frame(lf: pl.LazyFrame, table: Table | TransactionTable) -> pl.Lazy
         lf = lf.with_columns(default_exprs)
 
     # Make sure that we sort if necessary
-    if (sort_info := table.sort_info) is not None:
+    if sort and (sort_info := table.sort_info) is not None:
         lf = lf.sort(
             # NOTE: We currently assume that all expressions are simple column names. Specification
             #  v1.0 restricts expressions as such.

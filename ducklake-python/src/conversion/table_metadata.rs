@@ -30,6 +30,9 @@ impl<'py> IntoPyObject<'py> for Wrap<TableMetadata> {
         kwargs.set_item("hive_file_pattern", self.0.hive_file_pattern)?;
         kwargs.set_item("rewrite_delete_threshold", self.0.rewrite_delete_threshold)?;
         kwargs.set_item("auto_compact", self.0.auto_compact)?;
+        kwargs.set_item("sort_on_insert", self.0.sort_on_insert)?;
+        // NOTE: Field IDs are resolved to column names in Python.
+        kwargs.set_item("skip_stats_columns", self.0.skip_stats_columns)?;
         cls.call((), Some(&kwargs))
     }
 }
