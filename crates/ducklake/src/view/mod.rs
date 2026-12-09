@@ -1,5 +1,7 @@
 mod sql;
 
+use std::collections::HashMap;
+
 use itertools::{Either, Itertools};
 pub(crate) use sql::{
     SqlMacro,
@@ -77,6 +79,44 @@ impl View {
         let snapshot = self.conn.current_snapshot();
         let catalog = snapshot.catalog().await?;
         Ok(catalog.view(self.id)?.tags())
+    }
+
+    /// Get the tags of the view's columns by column name.
+    pub async fn column_tags(&self) -> DucklakeResult<HashMap<String, crate::Tags>> {
+        let snapshot = self.conn.current_snapshot();
+        let catalog = snapshot.catalog().await?;
+        Ok(catalog.view(self.id)?.column_tags())
+    }
+
+    /// Add a tag to a column of the view, overwriting any existing tag with the same key.
+    ///
+    /// The column is referenced by its (case-insensitive) name and is not validated against the
+    /// view's query.
+    pub async fn add_column_tag(
+        &self,
+        column: &str,
+        key: &str,
+        value: &str,
+    ) -> DucklakeResult<()> {
+        self.within_transaction(|tx, name| tx.add_view_column_tag(name, column, key, value))
+            .await
+    }
+
+    /// Remove a tag from a column of the view.
+    pub async fn remove_column_tag(&self, column: &str, key: &str) -> DucklakeResult<()> {
+        self.within_transaction(|tx, name| tx.remove_view_column_tag(name, column, key))
+            .await
+    }
+
+    /// Apply a change to the view, given its current name, in a new transaction.
+    async fn within_transaction(
+        &self,
+        change: impl FnOnce(&mut crate::Transaction<'_>, QualifiedName) -> DucklakeResult<()>,
+    ) -> DucklakeResult<()> {
+        let mut tx = self.conn.transaction().await?;
+        let name = tx.catalog().view(self.id)?.name().clone();
+        change(&mut tx, name)?;
+        tx.commit().await
     }
 
     /// Get the definition of the view, consisting of its SQL query and the catalog relations
