@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use itertools::Itertools;
 use sea_query::{Asterisk, ExprTrait, Query};
@@ -99,10 +99,10 @@ impl Catalog {
 
         #[allow(clippy::type_complexity)]
         let (
-            mut fetched_schemas,
-            mut fetched_tables,
-            mut fetched_views,
-            mut fetched_macros,
+            fetched_schemas,
+            fetched_tables,
+            fetched_views,
+            fetched_macros,
             fetched_macro_impls,
             fetched_macro_parameters,
             fetched_columns,
@@ -142,22 +142,6 @@ impl Catalog {
             pool.fetch_all(&sort_expressions_query),
         )?;
 
-        // NOTE: Nested schemas (introduced in DuckLake v1.1) are not supported yet. They are
-        //  hidden along with all of their contents.
-        let nested_schemas: HashSet<i64> = fetched_schemas
-            .iter()
-            .filter(|schema| schema.parent_schema_id.is_some())
-            .map(|schema| schema.schema_id)
-            .collect();
-        let parent_schemas: HashSet<i64> = fetched_schemas
-            .iter()
-            .filter_map(|schema| schema.parent_schema_id)
-            .collect();
-        fetched_schemas.retain(|schema| !nested_schemas.contains(&schema.schema_id));
-        fetched_tables.retain(|table| !nested_schemas.contains(&table.schema_id));
-        fetched_views.retain(|view| !nested_schemas.contains(&view.schema_id));
-        fetched_macros.retain(|macro_| !nested_schemas.contains(&macro_.schema_id));
-
         // Group all relevant data by the keys we need to filter by below. This avoids a bunch
         // of linear searches and memcopies later on.
         let mut grouped_columns = fetched_columns
@@ -188,7 +172,7 @@ impl Catalog {
 
         // Initialize a new catalog and populate it with the fetched data
         let mut catalog = Catalog::new();
-        catalog.set_schemas(fetched_schemas, &parent_schemas);
+        catalog.set_schemas(fetched_schemas);
         catalog.set_tables(
             fetched_tables,
             &mut grouped_columns,
@@ -209,7 +193,7 @@ impl Catalog {
         Ok(catalog)
     }
 
-    fn set_schemas(&mut self, schemas: Vec<DucklakeSchema>, parent_schemas: &HashSet<i64>) {
+    fn set_schemas(&mut self, schemas: Vec<DucklakeSchema>) {
         for schema in schemas {
             let schema_name = schema.schema_name;
 
@@ -224,7 +208,6 @@ impl Catalog {
                     &default_empty_string(&schema.path, || format!("{}/", schema_name)),
                     schema.path_is_relative,
                 ),
-                has_nested_schemas: parent_schemas.contains(&schema.schema_id),
             };
 
             // 2) Add the schema to the catalog

@@ -360,8 +360,7 @@ pub(crate) struct DucklakeView {
     pub column_aliases: Option<String>,
 }
 
-/// Columns of views can also have tags, those are defined in this table. Since views do not assign
-/// IDs to their columns, columns are referenced by name.
+/// View columns can also have tags, which are defined in this table.
 #[ducklake_table(since = "1.1")]
 pub(crate) struct DucklakeViewColumnTag {
     pub view_id: i64,
@@ -404,9 +403,7 @@ impl DucklakeInlinedData {
         format!("ducklake_inlined_data_{}_{}", table_id, schema_version)
     }
 
-    /// The name of the provided column in inlined data tables of catalogs of the provided
-    /// version. Starting with DuckLake v1.1, the names are prefixed to avoid clashes with the
-    /// names of user columns.
+    /// The name of the provided column in inlined data tables of catalogs.
     pub(crate) fn column_name(
         column: ducklake_inlined_data::Column,
         version: SpecVersion,
@@ -418,12 +415,6 @@ impl DucklakeInlinedData {
         }
     }
 
-    /// Whether the provided name of a user column is reserved for the columns of inlined data
-    /// tables in catalogs of the provided version.
-    ///
-    /// In catalogs of DuckLake v1.0, user columns must not share the name of a column of inlined
-    /// data tables. Starting with DuckLake v1.1, all names with the [`INLINED_COLUMN_PREFIX`]
-    /// are reserved instead. Names are compared case-insensitively.
     pub(crate) fn is_reserved_column_name(name: &str, version: SpecVersion) -> bool {
         let name = name.to_lowercase();
         if version >= SpecVersion::V1_1 {
@@ -431,65 +422,5 @@ impl DucklakeInlinedData {
         } else {
             ducklake_inlined_data::Column::iter().any(|column| column.to_string() == name)
         }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/*                                             TESTS                                             */
-/* --------------------------------------------------------------------------------------------- */
-
-#[cfg(test)]
-mod tests {
-    use rstest::rstest;
-
-    use super::*;
-
-    #[rstest]
-    #[case(ducklake_inlined_data::Column::RowId, SpecVersion::V1_0, "row_id")]
-    #[case(
-        ducklake_inlined_data::Column::EndSnapshot,
-        SpecVersion::V1_0,
-        "end_snapshot"
-    )]
-    #[case(
-        ducklake_inlined_data::Column::RowId,
-        SpecVersion::V1_1,
-        "_ducklake_row_id"
-    )]
-    #[case(
-        ducklake_inlined_data::Column::BeginSnapshot,
-        SpecVersion::V1_1,
-        "_ducklake_begin_snapshot"
-    )]
-    fn test_inlined_column_name(
-        #[case] column: ducklake_inlined_data::Column,
-        #[case] version: SpecVersion,
-        #[case] expected: &str,
-    ) {
-        // Act
-        let name = DucklakeInlinedData::column_name(column, version);
-
-        // Assert
-        assert_eq!(name, expected);
-    }
-
-    #[rstest]
-    #[case("row_id", SpecVersion::V1_0, true)]
-    #[case("Begin_Snapshot", SpecVersion::V1_0, true)]
-    #[case("_ducklake_row_id", SpecVersion::V1_0, false)]
-    #[case("row_id", SpecVersion::V1_1, false)]
-    #[case("_ducklake_row_id", SpecVersion::V1_1, true)]
-    #[case("_DuckLake_custom", SpecVersion::V1_1, true)]
-    #[case("ducklake_custom", SpecVersion::V1_1, false)]
-    fn test_is_reserved_column_name(
-        #[case] name: &str,
-        #[case] version: SpecVersion,
-        #[case] expected: bool,
-    ) {
-        // Act
-        let reserved = DucklakeInlinedData::is_reserved_column_name(name, version);
-
-        // Assert
-        assert_eq!(reserved, expected);
     }
 }

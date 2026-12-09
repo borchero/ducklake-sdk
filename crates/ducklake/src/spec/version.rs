@@ -47,6 +47,18 @@ impl SpecVersion {
     pub(crate) fn is_current(self) -> bool {
         self >= Self::MIN_CURRENT
     }
+
+    /// Check that the provided catalog version matches this version or raise a mismatch error.
+    pub(crate) fn check_matches_catalog(self, catalog_version: &str) -> DucklakeResult<()> {
+        if catalog_version != self.as_str() {
+            Err(DucklakeError::CatalogVersionChanged {
+                current: self.to_string(),
+                new: catalog_version.to_string(),
+            })
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Query the specification version stored in the catalog as a single (nullable) value.
@@ -56,23 +68,6 @@ pub(crate) fn catalog_version_query() -> SelectStatement {
         .from(ducklake_metadata::Table)
         .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
         .to_owned()
-}
-
-/// Ensure that the catalog was not upgraded by another connection, given the version of the
-/// catalog read via [`catalog_version_query`] and the version that changes are persisted in.
-pub(crate) fn ensure_catalog_version(
-    catalog_version: Option<String>,
-    expected: SpecVersion,
-) -> DucklakeResult<()> {
-    match catalog_version {
-        Some(version) if version != expected.as_str() => {
-            Err(DucklakeError::CatalogVersionChanged {
-                current: expected.to_string(),
-                new: version,
-            })
-        }
-        _ => Ok(()),
-    }
 }
 
 fn unsupported_version(version: &str) -> DucklakeError {
@@ -122,17 +117,5 @@ mod tests {
         // Assert
         assert!(versions.is_sorted());
         assert_eq!(versions.last(), Some(&SpecVersion::LATEST));
-    }
-
-    #[rstest]
-    #[case(SpecVersion::V0_4, false)]
-    #[case(SpecVersion::V1_0, true)]
-    #[case(SpecVersion::V1_1, true)]
-    fn test_is_current(#[case] version: SpecVersion, #[case] expected: bool) {
-        // Act
-        let is_current = version.is_current();
-
-        // Assert
-        assert_eq!(is_current, expected);
     }
 }

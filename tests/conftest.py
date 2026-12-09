@@ -62,12 +62,15 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
                 item.add_marker(pytest.mark.skip(reason=reason))
 
 
-# ------------------------------------------- CATALOG ------------------------------------------- #
+# ------------------------------------------- OPTIONS ------------------------------------------- #
 
 
 @pytest.fixture(scope="session")
 def spec_version(request: pytest.FixtureRequest) -> str:
     return request.config.getoption("--spec-version")
+
+
+# ------------------------------------------- CATALOG ------------------------------------------- #
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -65,7 +65,7 @@ jobs:
 
   unit-tests-py:
     name: |
-      Unit Tests (${{ matrix.python-version }} - ${{ matrix.database }} - ${{ matrix.storage }} - v${{ matrix.spec-version || '1.1' }})
+      Unit Tests (${{ matrix.python-version }} - ${{ matrix.database }} - ${{ matrix.storage }} - v${{ matrix.spec-version }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -94,19 +94,24 @@ jobs:
           - python-version: py313
             database: sqlite
             storage: local
+            spec-version: "1.1"
           - python-version: py312
             database: sqlite
             storage: local
+            spec-version: "1.1"
           - python-version: py311
             database: sqlite
             storage: local
+            spec-version: "1.1"
           # Exercise the oldest and newest supported polars versions.
           - python-version: polars-minimal
             database: sqlite
             storage: local
+            spec-version: "1.1"
           - python-version: polars-latest
             database: sqlite
             storage: local
+            spec-version: "1.1"
     services:
       postgres:
         image: ${{ case(matrix.database == 'postgres', 'postgres:latest', '') }}

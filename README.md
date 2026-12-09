@@ -130,21 +130,16 @@ The Python SDK additionally provides:
 
 **DuckLake Specification Versions** <!-- rumdl-disable-line -->
 
-| Version | Status                            |
-| ------- | --------------------------------- |
-| 1.1     | 🟧 (default for new catalogs\*)   |
-| 1.0     | ✅ (supported without upgrading)  |
-| 0.4     | ⬆️ (requires upgrade)             |
-| 0.3     | ⬆️ (requires upgrade)             |
-| 0.2     | ⬆️ (requires upgrade)             |
-| 0.1     | ⬆️ (requires upgrade)             |
+| Version | Status                                            |
+| ------- | ------------------------------------------------- |
+| 1.1     | ✅ (actively supported, default for new catalogs) |
+| 1.0     | ✅ (actively supported)                           |
+| 0.4     | ⬆️ (requires upgrade)                             |
+| 0.3     | ⬆️ (requires upgrade)                             |
+| 0.2     | ⬆️ (requires upgrade)                             |
+| 0.1     | ⬆️ (requires upgrade)                             |
 
-<!-- rumdl-disable-next-line -->
-<sub>\*Nested schemas, inlining of `VARIANT` columns, the `NULL` type, epoch partition transforms, exact string
-statistics, and view column tags are not supported yet.</sub>
-
-Catalogs are upgraded to the latest version by passing `upgrade=True` when connecting. See the DuckLake
-[release calendar](https://ducklake.select/release_calendar) for upcoming versions.
+See the DuckLake [release calendar](https://ducklake.select/release_calendar) for upcoming versions.
 
 ## Project Status
 

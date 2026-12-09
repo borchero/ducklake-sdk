@@ -213,7 +213,7 @@ impl SnapshotInfo {
             .limit(1)
             .to_owned();
         let latest: LatestSnapshot = conn.fetch_one(&query).await?;
-        ensure_catalog_version(latest.catalog_version, spec_version)?;
+        spec_version.check_matches_catalog(latest.catalog_version.as_deref())?;
 
         // Translate into snapshot struct
         Ok(latest.snapshot.into())

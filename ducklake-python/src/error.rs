@@ -38,9 +38,6 @@ pub(crate) fn into_pyerr(error: DucklakeError) -> PyErr {
         InvalidNullabilityChange { .. } => {
             InvalidNullabilityChangeError::new_err(error.to_string())
         }
-        NestedSchemasUnsupported => {
-            pyo3::exceptions::PyNotImplementedError::new_err(error.to_string())
-        }
         TransactionConflict(_) => TransactionConflictError::new_err(error.to_string()),
         MigrationConflict(_) => MigrationConflictError::new_err(error.to_string()),
         ReadonlyDucklake => ReadonlyDucklakeError::new_err(error.to_string()),

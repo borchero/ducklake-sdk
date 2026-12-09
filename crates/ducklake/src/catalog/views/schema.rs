@@ -108,11 +108,6 @@ impl<'a, C: Deref<Target = Catalog>> SchemaView<'a, C> {
         &self.inner().name
     }
 
-    /// Whether the schema contains nested schemas, which are hidden from the catalog.
-    pub(crate) fn has_nested_schemas(&self) -> bool {
-        self.inner().has_nested_schemas
-    }
-
     pub(crate) fn list_tables(&self) -> Vec<super::TableView<'_>> {
         let catalog: &Catalog = &self.catalog;
         self.inner()

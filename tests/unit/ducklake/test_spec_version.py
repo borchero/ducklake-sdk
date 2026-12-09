@@ -121,61 +121,6 @@ def test_unreserved_column_name_roundtrips(
     assert_frame_equal(table.scan_duckdb().pl().sort("x"), data)
 
 
-# --------------------------------------- NESTED SCHEMAS ---------------------------------------- #
-
-
-@pytest.fixture()
-def nested_schema_ducklake(
-    catalog_url: str, ducklake: dl.Ducklake, spec_version: str
-) -> Iterator[dl.Ducklake]:
-    if spec_version == "1.0":
-        pytest.skip("Nested schemas require DuckLake v1.1.")
-    ducklake.create_table("test", {"x": dl.Int64()})
-    ducklake.execute_sql("CREATE SCHEMA parent")
-    ducklake.execute_sql("CREATE SCHEMA parent.child")
-    ducklake.execute_sql("CREATE TABLE parent.child.test AS SELECT 1 AS x")
-    with dl.connect(catalog_url) as nested_schema_ducklake:
-        yield nested_schema_ducklake
-
-
-@pytest.mark.differential
-def test_nested_schemas_are_hidden(nested_schema_ducklake: dl.Ducklake) -> None:
-    # Act
-    schemas = nested_schema_ducklake.list_schemas()
-    tables = [table.name for table in nested_schema_ducklake.list_tables()]
-
-    # Assert
-    assert sorted(schemas) == ["main", "parent"]
-    assert tables == [dl.QualifiedName("main", "test")]
-
-
-@pytest.mark.differential
-@pytest.mark.parametrize(
-    "maintenance",
-    [
-        lambda ducklake: ducklake.expire_snapshots(versions=[1]),
-        lambda ducklake: ducklake.delete_orphaned_files(cleanup_all=True),
-    ],
-    ids=["expire_snapshots", "delete_orphaned_files"],
-)
-def test_maintenance_rejects_nested_schemas(
-    nested_schema_ducklake: dl.Ducklake, maintenance: Callable[[dl.Ducklake], object]
-) -> None:
-    # Act & Assert
-    with pytest.raises(NotImplementedError, match="nested schemas"):
-        maintenance(nested_schema_ducklake)
-
-
-@pytest.mark.differential
-@pytest.mark.parametrize("cascade", [False, True])
-def test_delete_schema_with_nested_schemas_raises(
-    nested_schema_ducklake: dl.Ducklake, cascade: bool
-) -> None:
-    # Act & Assert
-    with pytest.raises(NotImplementedError, match="nested schemas"):
-        nested_schema_ducklake.delete_schema("parent", cascade=cascade)
-
-
 # -------------------------------------------- STATS -------------------------------------------- #
 
 

@@ -17,7 +17,7 @@ use sea_query::{
 };
 
 use super::DryRun;
-use super::utils::{LookupTableHandle, ensure_no_nested_schemas};
+use super::utils::LookupTableHandle;
 use crate::catalog::Catalog;
 use crate::db::sea_query_ext::CreatableEntity;
 use crate::ducklake::SnapshotAccess;
@@ -86,7 +86,6 @@ impl Ducklake {
         filter: SnapshotFilter,
         dry_run: DryRun,
     ) -> DucklakeResult<Vec<SnapshotMetadata>> {
-        ensure_no_nested_schemas(self.conn.pool(), self.conn.spec_version()).await?;
 
         // NOTE: We must fetch the catalog before we start the transaction as we could otherwise
         //  deadlock if there's only one connection in the connection pool.

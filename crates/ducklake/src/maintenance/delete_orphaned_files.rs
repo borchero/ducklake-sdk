@@ -6,7 +6,6 @@ use object_store::path::Path as ObjectStorePath;
 use sea_query::{Query, UnionType};
 
 use super::DryRun;
-use super::utils::ensure_no_nested_schemas;
 use crate::ducklake::SnapshotAccess;
 use crate::spec::*;
 use crate::{Ducklake, DucklakeResult, io};
@@ -58,7 +57,6 @@ impl Ducklake {
         max_age: Option<chrono::DateTime<chrono::Utc>>,
         dry_run: DryRun,
     ) -> DucklakeResult<Vec<String>> {
-        ensure_no_nested_schemas(self.conn.pool(), self.conn.spec_version()).await?;
         let data_path = self.conn.metadata().data_path();
 
         // 1) Collect all object store locations referenced by the catalog.

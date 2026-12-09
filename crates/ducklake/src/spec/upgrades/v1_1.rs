@@ -74,27 +74,31 @@ async fn upgrade_data(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
 async fn ensure_no_reserved_user_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     let reserved = INLINED_COLUMNS.map(|name| format!("{INLINED_COLUMN_PREFIX}{name}"));
     let query = Query::select()
-        .expr(Expr::col(("tbl", "table_name")))
-        .expr(Expr::col(("col", "column_name")))
-        .from_as("ducklake_column", "col")
-        .join_as(
+        .expr(Expr::col(("ducklake_table", "table_name")))
+        .expr(Expr::col(("ducklake_column", "column_name")))
+        .from("ducklake_column")
+        .join(
             JoinType::InnerJoin,
             "ducklake_table",
-            "tbl",
-            Expr::col(("col", "table_id"))
-                .equals(("tbl", "table_id"))
-                .and(Expr::col(("tbl", "end_snapshot")).is_null()),
+            Expr::col(("ducklake_column", "table_id"))
+                .equals(("ducklake_table", "table_id"))
+                .and(Expr::col(("ducklake_table", "end_snapshot")).is_null()),
         )
-        .and_where(Expr::col(("col", "end_snapshot")).is_null())
-        .and_where(Expr::col(("col", "parent_column")).is_null())
-        .and_where(Expr::expr(Func::lower(Expr::col(("col", "column_name")))).is_in(reserved))
+        .and_where(Expr::col(("ducklake_column", "end_snapshot")).is_null())
+        .and_where(Expr::col(("ducklake_column", "parent_column")).is_null())
+        .and_where(
+            Expr::expr(Func::lower(Expr::col(("ducklake_column", "column_name")))).is_in(reserved),
+        )
         .limit(1)
         .to_owned();
     let clash: Option<(String, String)> = tx.fetch_all(&query).await?.into_iter().next();
     match clash {
-        Some((table, column)) => Err(upgrade_failed(format!(
-            "table '{table}' has a column '{column}' which clashes with an internal column of inlined data, rename the column before upgrading"
-        ))),
+        Some((table, column)) => Err(DucklakeError::upgrade_failed(
+            "1.1",
+            format_args!(
+                "table '{table}' has a column '{column}' which clashes with an internal column of inlined data, rename the column before upgrading"
+            ),
+        )),
         None => Ok(()),
     }
 }
@@ -102,16 +106,15 @@ async fn ensure_no_reserved_user_columns(tx: &mut db::Transaction<'_>) -> Duckla
 /// Prefix the internal columns of all inlined data tables.
 async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     let query = Query::select()
-        .expr(Expr::col(("idt", "table_name")))
-        .expr(Expr::col(("tbl", "table_name")))
-        .from_as("ducklake_inlined_data_tables", "idt")
-        .join_as(
-            JoinType::LeftJoin,
+        .expr(Expr::col(("ducklake_inlined_data_tables", "table_name")))
+        .expr(Expr::col(("ducklake_table", "table_name")))
+        .from("ducklake_inlined_data_tables")
+        .join(
+            JoinType::InnerJoin,
             "ducklake_table",
-            "tbl",
-            Expr::col(("idt", "table_id"))
-                .equals(("tbl", "table_id"))
-                .and(Expr::col(("tbl", "end_snapshot")).is_null()),
+            Expr::col(("ducklake_inlined_data_tables", "table_id"))
+                .equals(("ducklake_table", "table_id"))
+                .and(Expr::col(("ducklake_table", "end_snapshot")).is_null()),
         )
         .to_owned();
     let tables: Vec<(String, Option<String>)> = tx.fetch_all(&query).await?;
@@ -135,16 +138,19 @@ async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<
                 return Err(unexpected_layout(&inlined_table));
             }
             if user_columns.contains(&new_name) {
-                return Err(upgrade_failed(format!(
-                    "table '{}' has a column '{new_name}' which clashes with an internal column of inlined data, rename the column and flush the inlined data before upgrading",
-                    user_table.as_deref().unwrap_or(&inlined_table)
-                )));
+                return Err(DucklakeError::upgrade_failed(
+                    "1.1",
+                    format_args!(
+                        "table '{}' has a column '{new_name}' which clashes with an internal column of inlined data, rename the column and flush the inlined data before upgrading",
+                        user_table.as_deref().unwrap_or(&inlined_table)
+                    ),
+                ));
             }
             execute_upgrade!(
                 tx,
                 Table::alter()
                     .table(Alias::new(&inlined_table))
-                    .rename_column(Alias::new(old_name), Alias::new(new_name))
+                    .rename_column(old_name, new_name)
             );
         }
     }
@@ -152,16 +158,10 @@ async fn rename_inlined_columns(tx: &mut db::Transaction<'_>) -> DucklakeResult<
 }
 
 fn unexpected_layout(inlined_table: &str) -> DucklakeError {
-    upgrade_failed(format!(
-        "inlined data table '{inlined_table}' has an unexpected column layout"
-    ))
-}
-
-fn upgrade_failed(reason: String) -> DucklakeError {
-    DucklakeError::UpgradeFailed {
-        version: "1.1".to_string(),
-        reason,
-    }
+    DucklakeError::upgrade_failed(
+        "1.1",
+        format_args!("inlined data table '{inlined_table}' has an unexpected column layout"),
+    )
 }
 
 /* -------------------------------------- SCHEMA VERSIONS -------------------------------------- */
@@ -172,18 +172,19 @@ async fn add_inlined_schema_versions(tx: &mut db::Transaction<'_>) -> DucklakeRe
     // NOTE: The commit of an inlined data table is only known if the snapshot before the commit
     //  still exists. Find all commits that changed the schema version of the catalog.
     let commits_query = Query::select()
-        .expr(Expr::col(("cur", "snapshot_id")))
-        .expr(Expr::col(("prev", "schema_version")))
-        .expr(Expr::col(("cur", "schema_version")))
-        .from_as("ducklake_snapshot", "cur")
+        .expr(Expr::col(("current", "snapshot_id")))
+        .expr(Expr::col(("previous", "schema_version")))
+        .expr(Expr::col(("current", "schema_version")))
+        .from_as("ducklake_snapshot", "current")
         .join_as(
             JoinType::InnerJoin,
             "ducklake_snapshot",
-            "prev",
-            Expr::col(("prev", "snapshot_id"))
-                .eq(Expr::col(("cur", "snapshot_id")).sub(1))
+            "previous",
+            Expr::col(("previous", "snapshot_id"))
+                .eq(Expr::col(("current", "snapshot_id")).sub(1))
                 .and(
-                    Expr::col(("prev", "schema_version")).lt(Expr::col(("cur", "schema_version"))),
+                    Expr::col(("previous", "schema_version"))
+                        .lt(Expr::col(("current", "schema_version"))),
                 ),
         )
         .to_owned();
@@ -253,6 +254,9 @@ async fn add_inlined_schema_versions(tx: &mut db::Transaction<'_>) -> DucklakeRe
 /// Restore the defaults of struct fields which lost their defaults when they were renamed. As the
 /// defaults of struct fields cannot change, a renamed field takes the defaults of the most recent
 /// earlier row of the field that has defaults.
+///
+/// NOTE: This is only necessary because a previous bug in the official DuckDB extension. The SDK
+///  never had this bug.
 async fn restore_renamed_field_defaults(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     #[derive(sqlx::FromRow)]
     struct FieldRow {

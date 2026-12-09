@@ -59,7 +59,6 @@ impl Catalog {
             views: HashMap::new(),
             macros: HashMap::new(),
             path,
-            has_nested_schemas: false,
         };
         let idx = self.schema_arena.push(schema, None);
         self.schemas.insert(name.to_string(), idx);

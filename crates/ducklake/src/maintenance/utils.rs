@@ -1,33 +1,6 @@
 use sea_query::{ColumnDef, Condition, Expr, ExprTrait, Query, Table};
 
-use crate::db::sea_query_ext::EntityColumn;
-use crate::spec::{SpecVersion, ducklake_schema};
-use crate::{DucklakeError, DucklakeResult, db};
-
-/// Ensure that the catalog does not contain any nested schemas.
-///
-/// Nested schemas (introduced in DuckLake v1.1) are not supported yet and hidden from the catalog.
-/// Maintenance operations which resolve the paths of files cannot correctly resolve the paths of
-/// files belonging to tables in nested schemas and must therefore not run.
-pub(super) async fn ensure_no_nested_schemas(
-    pool: &db::Pool,
-    spec_version: SpecVersion,
-) -> DucklakeResult<()> {
-    if spec_version < ducklake_schema::Column::ParentSchemaId.since() {
-        return Ok(());
-    }
-    let query = Query::select()
-        .column(ducklake_schema::Column::SchemaId)
-        .from(ducklake_schema::Table)
-        .and_where(ducklake_schema::Column::ParentSchemaId.col().is_not_null())
-        .limit(1)
-        .to_owned();
-    let nested_schema: Option<(i64,)> = pool.fetch_optional(&query).await?;
-    match nested_schema {
-        Some(_) => Err(DucklakeError::NestedSchemasUnsupported),
-        None => Ok(()),
-    }
-}
+use crate::{DucklakeResult, db};
 
 /// Handle to a table that can be used for `IS IN` queries targeting IDs.
 ///

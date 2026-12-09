@@ -19,8 +19,6 @@ pub enum DucklakeError {
         "the catalog was upgraded from version {current} to {new} by another connection, reconnect to use the new version"
     )]
     CatalogVersionChanged { current: String, new: String },
-    #[error("the catalog contains nested schemas which are not supported yet")]
-    NestedSchemasUnsupported,
     #[error("failed to upgrade the catalog to version {version}: {reason}")]
     UpgradeFailed { version: String, reason: String },
     #[error("{entity} with name '{name}' already exists")]
@@ -249,6 +247,13 @@ impl DucklakeError {
         DucklakeError::NotFound {
             entity: "column",
             name: format_identifier(path),
+        }
+    }
+
+    pub(crate) fn upgrade_failed(version: &str, reason: std::fmt::Arguments<'_>) -> Self {
+        DucklakeError::UpgradeFailed {
+            version: version.to_string(),
+            reason: reason.to_string(),
         }
     }
 }
