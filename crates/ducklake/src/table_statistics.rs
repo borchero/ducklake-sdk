@@ -45,15 +45,14 @@ impl Ducklake {
         let ids: Vec<_> = tables.iter().map(|table| table.id).collect();
         let mut statistics = HashMap::new();
         for batch in ids.chunks(BATCH_SIZE) {
-            statistics.extend(
-                load_statistics(
-                    self.conn.pool(),
-                    self.conn.spec_version(),
-                    batch,
-                    snapshot.info().id,
-                )
-                .await?,
-            );
+            let stats = load_statistics(
+                self.conn.pool(),
+                self.conn.spec_version(),
+                batch,
+                snapshot.info().id,
+            )
+            .await?;
+            statistics.extend(stats);
         }
         Ok(tables
             .into_iter()

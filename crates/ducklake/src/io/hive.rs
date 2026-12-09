@@ -78,7 +78,6 @@ pub(crate) const HIVE_DEFAULT_PARTITION: &str = "__HIVE_DEFAULT_PARTITION__";
 /// the value itself must follow the catalog's encoding of values. This is stricter than DuckDB's
 /// casts, which e.g. also read `t` as a boolean or `1.0` as an integer.
 pub(crate) fn parse_value(value: &str, dtype: &DataType) -> DucklakeResult<Option<Value>> {
-    // NOTE: Like DuckDB (>= 2.0), only the default partition denotes null, i.e. `NULL` is a string.
     if value == HIVE_DEFAULT_PARTITION {
         return Ok(None);
     }

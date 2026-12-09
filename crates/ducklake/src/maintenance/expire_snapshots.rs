@@ -86,7 +86,6 @@ impl Ducklake {
         filter: SnapshotFilter,
         dry_run: DryRun,
     ) -> DucklakeResult<Vec<SnapshotMetadata>> {
-
         // NOTE: We must fetch the catalog before we start the transaction as we could otherwise
         //  deadlock if there's only one connection in the connection pool.
         let catalog = if matches!(dry_run, DryRun::No) {

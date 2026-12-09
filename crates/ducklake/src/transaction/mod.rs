@@ -364,8 +364,8 @@ impl<'a> Transaction<'a> {
         tx: &mut db::Transaction<'_>,
         spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
-        let (version,): (Option<String>,) = tx.fetch_one(&catalog_version_query()).await?;
-        spec_version.check_matches_catalog(version.as_deref())
+        let (version,): (String,) = tx.fetch_one(&catalog_version_query()).await?;
+        spec_version.check_matches_catalog(&version)
     }
 
     async fn finalize_commit(

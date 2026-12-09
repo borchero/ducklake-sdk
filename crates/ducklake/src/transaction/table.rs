@@ -177,7 +177,7 @@ impl<'a> Transaction<'a> {
             .ok()
             .and_then(|schema| schema.id());
         for column in &columns {
-            self.ensure_column_name_not_reserved(&column.name, schema_id, None)?;
+            self.check_column_name_not_reserved(&column.name, schema_id, None)?;
         }
 
         // Prepare the path
@@ -719,7 +719,7 @@ impl<'a> Transaction<'a> {
         parent_path: &ColumnName,
     ) -> DucklakeResult<()> {
         if parent_path.as_ref().is_empty() {
-            self.ensure_table_column_name_not_reserved(table_name, &column.name)?;
+            self.check_table_column_name_not_reserved(table_name, &column.name)?;
         }
         let mut table = Arc::make_mut(&mut self.catalog).table_mut(table_name)?;
         table.ensure_next_column_id(&self.pool).await?;
@@ -746,52 +746,6 @@ impl<'a> Transaction<'a> {
             self.changes.push(Change::RemoveTableColumn { column_ref });
         }
         Ok(())
-    }
-}
-
-/* ------------------------------------- RESERVED COLUMNS ------------------------------------- */
-
-impl Transaction<'_> {
-    /// Ensure that the name of a new top-level column of the provided table does not clash with
-    /// the internal columns of inlined data tables.
-    fn ensure_table_column_name_not_reserved(
-        &self,
-        table_name: &QualifiedName,
-        name: &str,
-    ) -> DucklakeResult<()> {
-        let table = self.catalog().table(table_name)?;
-        self.ensure_column_name_not_reserved(name, table.parent_schema().id(), table.id())
-    }
-
-    /// Ensure that the name of a new top-level column of a table in the provided schema does not
-    /// clash with the internal columns of inlined data tables.
-    fn ensure_column_name_not_reserved(
-        &self,
-        name: &str,
-        schema_id: Option<i64>,
-        table_id: Option<i64>,
-    ) -> DucklakeResult<()> {
-        let version = self.spec_version;
-        if !DucklakeInlinedData::is_reserved_column_name(name, version) {
-            return Ok(());
-        }
-        let reason = if version >= SpecVersion::V1_1 {
-            "names starting with '_ducklake_' are reserved for internal use"
-        } else if self
-            .metadata
-            .table_metadata(schema_id, table_id)
-            .data_inlining_row_limit
-            > 0
-        {
-            // NOTE: Before DuckLake v1.1, the names are only reserved if data inlining is enabled
-            "the name is reserved for internal use while data inlining is enabled, disable data inlining by setting 'data_inlining_row_limit' to 0 or upgrade the catalog"
-        } else {
-            return Ok(());
-        };
-        Err(DucklakeError::InvalidColumnName {
-            name: name.to_string(),
-            reason,
-        })
     }
 }
 
@@ -867,7 +821,7 @@ impl<'a> Transaction<'a> {
             return Ok(());
         }
         if column.0.len() == 1 {
-            self.ensure_table_column_name_not_reserved(table_name, new_name)?;
+            self.check_table_column_name_not_reserved(table_name, new_name)?;
         }
 
         let mut table = self.catalog_mut().table_mut(table_name)?;
@@ -1261,5 +1215,55 @@ impl<'a> Transaction<'a> {
         };
         self.changes.push(change);
         Ok(())
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             UTILS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
+/* ------------------------------------- RESERVED COLUMNS ------------------------------------- */
+
+impl Transaction<'_> {
+    /// Ensure that the name of a new top-level column of the provided table does not clash with
+    /// the internal columns of inlined data tables.
+    fn check_table_column_name_not_reserved(
+        &self,
+        table_name: &QualifiedName,
+        name: &str,
+    ) -> DucklakeResult<()> {
+        let table = self.catalog().table(table_name)?;
+        self.check_column_name_not_reserved(name, table.parent_schema().id(), table.id())
+    }
+
+    /// Ensure that the name of a new top-level column of a table in the provided schema does not
+    /// clash with the internal columns of inlined data tables.
+    fn check_column_name_not_reserved(
+        &self,
+        name: &str,
+        schema_id: Option<i64>,
+        table_id: Option<i64>,
+    ) -> DucklakeResult<()> {
+        let version = self.spec_version;
+        if !DucklakeInlinedData::is_reserved_column_name(name, version) {
+            return Ok(());
+        }
+        let reason = if version >= SpecVersion::V1_1 {
+            "names starting with '_ducklake_' are reserved for internal use"
+        } else if self
+            .metadata
+            .table_metadata(schema_id, table_id)
+            .data_inlining_row_limit
+            > 0
+        {
+            // NOTE: Before DuckLake v1.1, the names are only reserved if data inlining is enabled
+            "the name is reserved for internal use while data inlining is enabled, disable data inlining by setting 'data_inlining_row_limit' to 0 or upgrade the catalog"
+        } else {
+            return Ok(());
+        };
+        Err(DucklakeError::InvalidColumnName {
+            name: name.to_string(),
+            reason,
+        })
     }
 }

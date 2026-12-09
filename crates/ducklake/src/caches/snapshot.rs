@@ -189,7 +189,7 @@ impl SnapshotInfo {
         struct LatestSnapshot {
             #[sqlx(flatten)]
             snapshot: DucklakeSnapshot,
-            catalog_version: Option<String>,
+            catalog_version: String,
         }
 
         // Read the latest snapshot along with the catalog version. The version allows detecting
@@ -213,7 +213,7 @@ impl SnapshotInfo {
             .limit(1)
             .to_owned();
         let latest: LatestSnapshot = conn.fetch_one(&query).await?;
-        spec_version.check_matches_catalog(latest.catalog_version.as_deref())?;
+        spec_version.check_matches_catalog(&latest.catalog_version)?;
 
         // Translate into snapshot struct
         Ok(latest.snapshot.into())

@@ -29,9 +29,6 @@ impl CreateOptions {
 
     /// Set the version of the DuckLake specification that the catalog is created with.
     ///
-    /// This is only meant to be used for testing: catalogs are always created with the latest
-    /// version of the specification by default.
-    ///
     /// # Errors
     ///
     /// Returns [`crate::DucklakeError::UnsupportedVersion`] if the version does not exist or
