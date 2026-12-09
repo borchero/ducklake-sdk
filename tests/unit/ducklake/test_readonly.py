@@ -105,9 +105,11 @@ def test_readonly_blocks_duckdb_write(
         readonly.execute_sql(f"INSERT INTO {random_table_name} VALUES (1)")
 
 
-def test_connect_readonly(catalog_url: str, storage_path: str, random_table_name: str) -> None:
+def test_connect_readonly(
+    catalog_url: str, storage_path: str, spec_version: str, random_table_name: str
+) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=storage_path) as ducklake:
+    with dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as ducklake:
         table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
         table.sink_polars(pl.LazyFrame({"x": [1, 2, 3]}))
 

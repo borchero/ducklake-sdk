@@ -3,7 +3,6 @@ from collections.abc import Callable, Iterator
 import polars as pl
 import pytest
 import sqlalchemy as sa
-from _testutils import use_spec_version
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
@@ -12,7 +11,7 @@ import ducklake.exceptions as dlexc
 
 @pytest.fixture()
 def catalog_url_v10(catalog_url: str, storage_path: str) -> str:
-    with use_spec_version("1.0"), dl.create(catalog_url, data_path=storage_path):
+    with dl.create(catalog_url, data_path=storage_path, _spec_version="1.0"):
         pass
     return catalog_url
 
@@ -23,10 +22,7 @@ def versioned_ducklake(
     catalog_url: str,
     storage_path: str,
 ) -> Iterator[dl.Ducklake]:
-    with (
-        use_spec_version(request.param),
-        dl.create(catalog_url, data_path=storage_path) as ducklake,
-    ):
+    with dl.create(catalog_url, data_path=storage_path, _spec_version=request.param) as ducklake:
         yield ducklake
 
 

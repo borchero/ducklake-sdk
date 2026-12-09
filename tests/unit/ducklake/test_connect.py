@@ -12,7 +12,6 @@ from _testutils import (
     assert_ducklake_catalogs_equal,
     make_catalog_url,
     make_storage_path,
-    use_spec_version,
 )
 from polars.testing import assert_frame_equal
 
@@ -22,24 +21,30 @@ from ducklake.connect import _sanitize_url
 from ducklake.ducklake import _make_duckdb_connection
 
 
-def test_create_connect(catalog_url: str, storage_path: str) -> None:
+def test_create_connect(catalog_url: str, storage_path: str, spec_version: str) -> None:
     # Act & Assert
-    dl.create(catalog_url, data_path=storage_path)
+    dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version)
     dl.connect(catalog_url)
 
 
-def test_create_connect_sqlalchemy_url(catalog_url: str, storage_path: str) -> None:
+def test_create_connect_sqlalchemy_url(
+    catalog_url: str, storage_path: str, spec_version: str
+) -> None:
     # Arrange
     sa_url = sa.make_url(catalog_url)
 
     # Act & Assert
-    dl.create(sa_url, data_path=storage_path)
+    dl.create(sa_url, data_path=storage_path, _spec_version=spec_version)
     dl.connect(sa_url)
 
 
-def test_connection_time_zone_is_not_persisted(catalog_url: str, storage_path: str) -> None:
+def test_connection_time_zone_is_not_persisted(
+    catalog_url: str, storage_path: str, spec_version: str
+) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=storage_path, time_zone="Europe/Berlin") as created:
+    with dl.create(
+        catalog_url, data_path=storage_path, time_zone="Europe/Berlin", _spec_version=spec_version
+    ) as created:
         # Act
         readonly = created.readonly()
         with (
@@ -54,20 +59,22 @@ def test_connection_time_zone_is_not_persisted(catalog_url: str, storage_path: s
 
 
 def test_invalid_connection_time_zone_fails_before_creation(
-    catalog_url: str, storage_path: str
+    catalog_url: str, storage_path: str, spec_version: str
 ) -> None:
     # Act & Assert
     with pytest.raises(ValueError, match="invalid time zone 'invalid'"):
-        dl.create(catalog_url, data_path=storage_path, time_zone="invalid")
+        dl.create(
+            catalog_url, data_path=storage_path, time_zone="invalid", _spec_version=spec_version
+        )
 
 
-def test_fail_recreate(catalog_url: str, storage_path: str) -> None:
+def test_fail_recreate(catalog_url: str, storage_path: str, spec_version: str) -> None:
     # Arrange
-    dl.create(catalog_url, data_path=storage_path)
+    dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version)
 
     # Act & Assert
     with pytest.raises(dlexc.AlreadyInitializedError):
-        dl.create(catalog_url, data_path=storage_path)
+        dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version)
 
 
 def test_fail_connect_when_not_created(catalog_url: str) -> None:
@@ -102,7 +109,7 @@ def test_ducklake_repr(url: str, expected: str) -> None:
     assert actual == expected
 
 
-def test_data_path(catalog: str, tmp_path: Path) -> None:
+def test_data_path(catalog: str, spec_version: str, tmp_path: Path) -> None:
     # The data path is normalized on creation into a directory, which is only deterministic for a
     # known local path, so this assertion is restricted to the SQLite catalog.
     if catalog != "sqlite":
@@ -113,7 +120,7 @@ def test_data_path(catalog: str, tmp_path: Path) -> None:
     data_path = tmp_path / "data"
 
     # Act
-    with dl.create(catalog_url, data_path=str(data_path)) as lake:
+    with dl.create(catalog_url, data_path=str(data_path), _spec_version=spec_version) as lake:
         # Assert
         assert lake.metadata["data_path"] == f"{data_path.as_posix()}/"
 
@@ -214,8 +221,6 @@ def catalog_latest(catalog: str, storage: str) -> Iterator[str]:
         tempfile.TemporaryDirectory() as tmpdir,
         make_catalog_url(catalog, Path(tmpdir)) as catalog_url,
         make_storage_path(storage, Path(tmpdir)) as storage_path,
-        # NOTE: Upgrades always target the latest version, regardless of the `--spec-version`.
-        use_spec_version(None),
         dl.create(catalog_url, data_path=storage_path),
     ):
         yield catalog_url

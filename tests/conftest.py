@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -73,15 +72,6 @@ def spec_version(request: pytest.FixtureRequest) -> str:
 # ------------------------------------------- CATALOG ------------------------------------------- #
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _create_with_spec_version(spec_version: str) -> Iterator[None]:
-    # NOTE: `_testutils.use_spec_version` is not used as `_testutils` imports dependencies that
-    #  the minimal test environment does not provide.
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(importlib.import_module("ducklake.connect"), "_SPEC_VERSION", spec_version)
-        yield
-
-
 @pytest.fixture(scope="session")
 def catalog(request: pytest.FixtureRequest) -> str:
     return request.config.getoption("--catalog")
@@ -115,20 +105,20 @@ def storage_path(storage: str, tmp_path: Path) -> Iterator[str]:
 
 
 @pytest.fixture()
-def ducklake(catalog_url: str, storage_path: str) -> Iterator[dl.Ducklake]:
-    with dl.create(catalog_url, data_path=storage_path) as ducklake:
+def ducklake(catalog_url: str, storage_path: str, spec_version: str) -> Iterator[dl.Ducklake]:
+    with dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as ducklake:
         yield ducklake
 
 
 @pytest.fixture(scope="session")
-def shared_ducklake(catalog: str, storage: str) -> Iterator[dl.Ducklake]:
+def shared_ducklake(catalog: str, storage: str, spec_version: str) -> Iterator[dl.Ducklake]:
     from _testutils import make_catalog_url, make_storage_path
 
     with (
         tempfile.TemporaryDirectory() as tmpdir,
         make_catalog_url(catalog, Path(tmpdir)) as catalog_url,
         make_storage_path(storage, Path(tmpdir)) as storage_path,
-        dl.create(catalog_url, data_path=storage_path) as ducklake,
+        dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as ducklake,
     ):
         yield ducklake
 
