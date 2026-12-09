@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -76,6 +77,9 @@ pub(crate) struct ColumnStats {
     contains_nan: Option<bool>,
     min_value: Option<crate::Value>,
     max_value: Option<crate::Value>,
+    /// Whether the bounds are unknown, i.e. absent although the table has rows. Unknown bounds
+    /// remain unknown as the values that they are missing for cannot be recovered.
+    bounds_unknown: bool,
     // TODO: Add support for `extra_stats`
     /// Whether the column stats have been persisted to the database. This is used to determine
     /// whether to insert or update upon changes.
@@ -103,6 +107,7 @@ impl Default for ColumnStats {
             contains_nan: Some(false),
             min_value: None,
             max_value: None,
+            bounds_unknown: false,
             is_persisted: false,
         }
     }
@@ -150,17 +155,21 @@ impl SnapshotTableStats {
                 .get(&stat.table_id)
                 .and_then(|d| d.get(&stat.column_id))
                 .expect("column dtype not found for column in statistics");
+            let min_value = stat
+                .min_value
+                .and_then(|v| crate::Value::parse(dtype, &v).transpose())
+                .transpose()?;
+            let max_value = stat
+                .max_value
+                .and_then(|v| crate::Value::parse(dtype, &v).transpose())
+                .transpose()?;
+            let table_has_rows = table_stats_map[&stat.table_id].record_count != Some(0);
             let stats = ColumnStats {
                 contains_null: stat.contains_null,
                 contains_nan: stat.contains_nan,
-                min_value: stat
-                    .min_value
-                    .and_then(|v| crate::Value::parse(dtype, &v).transpose())
-                    .transpose()?,
-                max_value: stat
-                    .max_value
-                    .and_then(|v| crate::Value::parse(dtype, &v).transpose())
-                    .transpose()?,
+                bounds_unknown: table_has_rows && min_value.is_none() && max_value.is_none(),
+                min_value,
+                max_value,
                 is_persisted: true,
             };
             table_stats_map
@@ -312,21 +321,83 @@ impl ColumnStats {
         };
     }
 
-    pub(crate) fn update_min_value(&mut self, min_value: Option<&crate::Value>) {
-        self.min_value = match (self.min_value.take(), min_value) {
-            (Some(old), Some(new)) => old
-                .partial_cmp(new)
-                .map(|ord| if ord.is_gt() { new.clone() } else { old }),
-            (old, new) => old.or(new.cloned()),
-        };
+    /// Merge the bounds of new values into the bounds of the column. A bound that is absent
+    /// while the other bound is present cannot be recovered and remains absent.
+    pub(crate) fn update_bounds(
+        &mut self,
+        min_value: Option<&crate::Value>,
+        max_value: Option<&crate::Value>,
+    ) {
+        if self.bounds_unknown {
+            return;
+        }
+        if self.min_value.is_none() && self.max_value.is_none() {
+            // The column does not have any non-null values yet
+            self.min_value = min_value.cloned();
+            self.max_value = max_value.cloned();
+            return;
+        }
+        self.min_value = merge_bound(self.min_value.take(), min_value, Ordering::Less);
+        self.max_value = merge_bound(self.max_value.take(), max_value, Ordering::Greater);
+    }
+}
+
+/// Merge a bound with the bound of new values, keeping the bound that compares as `keep`. The
+/// bound is dropped if the bounds are not comparable.
+fn merge_bound(
+    old: Option<crate::Value>,
+    new: Option<&crate::Value>,
+    keep: Ordering,
+) -> Option<crate::Value> {
+    let old = old?;
+    let Some(new) = new else {
+        return Some(old);
+    };
+    new.partial_cmp(&old)
+        .map(|ord| if ord == keep { new.clone() } else { old })
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+    use crate::Value;
+
+    fn column_stats(min: Option<i64>, max: Option<i64>, bounds_unknown: bool) -> ColumnStats {
+        ColumnStats {
+            min_value: min.map(Value::Int64),
+            max_value: max.map(Value::Int64),
+            bounds_unknown,
+            ..Default::default()
+        }
     }
 
-    pub(crate) fn update_max_value(&mut self, max_value: Option<&crate::Value>) {
-        self.max_value = match (self.max_value.take(), max_value) {
-            (Some(old), Some(new)) => old
-                .partial_cmp(new)
-                .map(|ord| if ord.is_lt() { new.clone() } else { old }),
-            (old, new) => old.or(new.cloned()),
-        };
+    #[rstest]
+    #[case::empty(column_stats(None, None, false), Some(1), Some(5), (Some(1), Some(5)))]
+    #[case::widen(column_stats(Some(2), Some(4), false), Some(1), Some(5), (Some(1), Some(5)))]
+    #[case::narrow(column_stats(Some(0), Some(9), false), Some(1), Some(5), (Some(0), Some(9)))]
+    #[case::all_null(column_stats(Some(2), Some(4), false), None, None, (Some(2), Some(4)))]
+    #[case::missing_min(column_stats(None, Some(4), false), Some(1), Some(5), (None, Some(5)))]
+    #[case::unknown(column_stats(None, None, true), Some(1), Some(5), (None, None))]
+    fn test_update_bounds(
+        #[case] mut stats: ColumnStats,
+        #[case] min: Option<i64>,
+        #[case] max: Option<i64>,
+        #[case] expected: (Option<i64>, Option<i64>),
+    ) {
+        // Act
+        stats.update_bounds(
+            min.map(Value::Int64).as_ref(),
+            max.map(Value::Int64).as_ref(),
+        );
+
+        // Assert
+        assert_eq!(stats.min_value(), expected.0.map(Value::Int64).as_ref());
+        assert_eq!(stats.max_value(), expected.1.map(Value::Int64).as_ref());
     }
 }

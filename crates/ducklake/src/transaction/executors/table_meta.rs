@@ -331,8 +331,7 @@ pub(crate) async fn add_table_column(
                 Value::Float64(value) => value.is_nan(),
                 _ => false,
             }));
-            stats.update_min_value(value);
-            stats.update_max_value(value);
+            stats.update_bounds(value, value);
             changes
                 .written_columns
                 .entry(table_id)
