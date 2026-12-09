@@ -28,12 +28,37 @@ pub(crate) fn map_statistics_by_name(
     hive_partitions: &HashMap<&str, &str>,
 ) -> DucklakeResult<Vec<NameMapping>> {
     // The table's field IDs of the leaf columns of the file, in the order of the columns
-    let mut field_ids = Vec::new();
-    let mapping = map_fields(schema.fields(), columns, hive_partitions, &mut field_ids)?;
+    let mut leaves = Leaves::default();
+    let mapping = map_fields(
+        schema.fields(),
+        columns,
+        hive_partitions,
+        false,
+        &mut leaves,
+    )?;
     statistics.column_stats = std::mem::take(&mut statistics.column_stats)
         .into_iter()
-        .map(|(index, stats)| (field_ids[index as usize], stats))
+        .map(|(index, stats)| (leaves.field_ids[index as usize], stats))
         .collect();
+
+    // Like in DuckLake, the leaf columns of columns that are missing from the file are recorded
+    // as null unless they are read as an initial default whose statistics are unknown. Columns
+    // within list or map elements do not have one value per row, so their null count is unknown.
+    for (column, repeated) in leaves.missing {
+        let stats = FileColumnStats {
+            size_bytes: Some(0),
+            null_count: (column.initial_default.is_none() && !repeated)
+                .then_some(statistics.num_rows),
+            min: None,
+            max: None,
+            contains_nan: None,
+        };
+        for leaf in column.walk().filter(|c| !c.dtype.is_nested()) {
+            statistics
+                .column_stats
+                .insert(leaf.field_id.unwrap(), stats.clone());
+        }
+    }
 
     // Columns that are read from Hive partitions are constant, even if they exist in the file
     for entry in mapping.iter().filter(|entry| entry.is_hive_partition) {
@@ -60,11 +85,24 @@ pub(crate) fn map_statistics_by_name(
     Ok(mapping)
 }
 
-fn map_fields(
+/// The leaf columns of the table encountered while mapping the fields of a file.
+#[derive(Default)]
+struct Leaves<'a> {
+    /// The table's field IDs of the leaf columns of the file, in the order of the columns.
+    field_ids: Vec<i64>,
+    /// The columns that are missing from the file along with whether they are repeated, i.e.
+    /// within the element of a list or map.
+    missing: Vec<(&'a Column, bool)>,
+}
+
+/// Map the `fields` of a file to the table's `columns`, collecting the encountered `leaves`.
+/// Columns are `repeated` if they are within the element of a list or map.
+fn map_fields<'a>(
     fields: &Fields,
-    columns: &[&Column],
+    columns: &[&'a Column],
     hive_partitions: &HashMap<&str, &str>,
-    field_ids: &mut Vec<i64>,
+    repeated: bool,
+    leaves: &mut Leaves<'a>,
 ) -> DucklakeResult<Vec<NameMapping>> {
     let hive_entry = |key: &str, column: &Column| NameMapping {
         source_name: key.into(),
@@ -84,7 +122,7 @@ fn map_fields(
             )));
         };
         let column = unmapped.swap_remove(index);
-        let mut entry = map_field(field, column, field_ids)?;
+        let mut entry = map_field(field, column, repeated, leaves)?;
         // Like in DuckLake, a Hive partition takes precedence over the file's column.
         if hive_partitions.contains_key(field.name().as_str()) {
             entry = hive_entry(field.name(), column);
@@ -101,25 +139,28 @@ fn map_fields(
                 "column '{}' is not nullable and has no default but is missing from the file",
                 column.name
             )));
+        } else {
+            leaves.missing.push((column, repeated));
         }
     }
     Ok(mapping)
 }
 
-fn map_field(
+fn map_field<'a>(
     field: &Field,
-    column: &Column,
-    field_ids: &mut Vec<i64>,
+    column: &'a Column,
+    repeated: bool,
+    leaves: &mut Leaves<'a>,
 ) -> DucklakeResult<NameMapping> {
     let field_id = column.field_id.unwrap();
     let children = match (field.data_type(), &column.dtype) {
         (ArrowType::Struct(fields), DataType::Struct(columns)) => {
             // NOTE: Hive partitions only name top-level columns.
             let columns = columns.iter().collect::<Vec<_>>();
-            map_fields(fields, &columns, &HashMap::new(), field_ids)?
+            map_fields(fields, &columns, &HashMap::new(), repeated, leaves)?
         }
         (ArrowType::List(inner) | ArrowType::LargeList(inner), DataType::List(column)) => {
-            let mut entry = map_field(inner, column, field_ids)?;
+            let mut entry = map_field(inner, column, true, leaves)?;
             // DuckDB's Parquet reader uses `list` for the logical element.
             entry.source_name = "list".into();
             vec![entry]
@@ -128,7 +169,7 @@ fn map_field(
             let ArrowType::Struct(fields) = entries.data_type() else {
                 unreachable!()
             };
-            map_fields(fields, &[key, value], &HashMap::new(), field_ids)?
+            map_fields(fields, &[key, value], &HashMap::new(), true, leaves)?
         }
         (_, target) => {
             // A dictionary is read just like its values.
@@ -146,7 +187,7 @@ fn map_field(
                 )));
             }
             // NOTE: Fields are visited in the order of the leaf columns.
-            field_ids.push(field_id);
+            leaves.field_ids.push(field_id);
             Vec::new()
         }
     };
@@ -201,9 +242,65 @@ mod tests {
 
         // Act
         let columns = columns.iter().collect::<Vec<_>>();
-        let result = map_fields(schema.fields(), &columns, &HashMap::new(), &mut Vec::new());
+        let result = map_fields(
+            schema.fields(),
+            &columns,
+            &HashMap::new(),
+            false,
+            &mut Leaves::default(),
+        );
 
         // Assert
         assert!(result.is_err_and(|err| err.to_string().contains(message)));
+    }
+
+    #[rstest]
+    #[case::top_level(5, Some(2))]
+    #[case::list_element(4, None)]
+    fn test_map_statistics_by_name_records_missing_columns(
+        #[case] field_id: i64,
+        #[case] expected_null_count: Option<usize>,
+    ) {
+        // Arrange
+        let element = DataType::Struct(vec![
+            Column::new("a".into(), DataType::Int64).field_id(Some(3)),
+            Column::new("b".into(), DataType::Int64).field_id(Some(4)),
+        ]);
+        let columns = [
+            Column::new("id".into(), DataType::Int64).field_id(Some(1)),
+            Column::new(
+                "l".into(),
+                DataType::List(Box::new(
+                    Column::new("element".into(), element).field_id(Some(6)),
+                )),
+            )
+            .field_id(Some(2)),
+            Column::new("v".into(), DataType::Varchar).field_id(Some(5)),
+        ];
+        let inner = Fields::from(vec![Field::new("a", ArrowType::Int64, true)]);
+        let schema = Schema::new(vec![
+            Field::new("id", ArrowType::Int64, true),
+            Field::new_list(
+                "l",
+                Field::new("element", ArrowType::Struct(inner), true),
+                true,
+            ),
+        ]);
+        let mut statistics = DataFileStatistics {
+            num_rows: 2,
+            file_size_bytes: None,
+            footer_size_bytes: None,
+            num_row_groups: None,
+            column_stats: HashMap::new(),
+        };
+
+        // Act
+        let columns = columns.iter().collect::<Vec<_>>();
+        map_statistics_by_name(&mut statistics, &schema, &columns, &HashMap::new()).unwrap();
+
+        // Assert
+        let stats = &statistics.column_stats[&field_id];
+        assert_eq!(stats.null_count, expected_null_count);
+        assert!(stats.min.is_none() && stats.max.is_none());
     }
 }

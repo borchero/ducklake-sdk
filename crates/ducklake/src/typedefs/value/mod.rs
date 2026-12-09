@@ -293,6 +293,22 @@ mod tests {
     }
 
     #[test]
+    fn test_format_nested_children_verbatim() {
+        // Arrange
+        let dtype = DataType::list(DataType::struct_(vec![
+            Column::new("a".into(), DataType::Int32),
+            Column::new("b".into(), DataType::list(DataType::Varchar)),
+        ]));
+        let literal = "[{'a': 3, 'b': [x, 'y, z']}, NULL]";
+
+        // Act
+        let parsed = parse(&dtype, literal);
+
+        // Assert
+        assert_eq!(parsed.to_string(), literal);
+    }
+
+    #[test]
     fn test_parse_struct_unknown_field_errors() {
         let dtype = DataType::struct_(vec![Column::new("a".into(), DataType::Int32)]);
         assert!(Value::parse(&dtype, "{a: 1, b: 2}").is_err());

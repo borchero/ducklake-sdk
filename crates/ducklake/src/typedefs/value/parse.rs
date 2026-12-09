@@ -18,9 +18,10 @@ impl Value {
     /// format rather than in hex.
     fn parse_element(dtype: &crate::DataType, element: Element) -> DucklakeResult<Option<Self>> {
         element
+            .as_deref()
             .map(|value| match dtype {
-                crate::DataType::Blob => Ok(Value::Blob(BlobText::parse(&value)?.into())),
-                _ => Self::parse_non_null(dtype, &value),
+                crate::DataType::Blob => Ok(Value::Blob(BlobText::parse(value)?.into())),
+                _ => Self::parse_non_null(dtype, value),
             })
             .transpose()
     }

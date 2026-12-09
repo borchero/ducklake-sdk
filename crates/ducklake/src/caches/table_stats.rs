@@ -319,6 +319,11 @@ impl ColumnStats {
     /// values, because they are not tracked for new values.
     pub(crate) fn forget_value_stats(&mut self) {
         self.contains_nan = None;
+        self.forget_bounds();
+    }
+
+    /// Forget the bounds of the column because the bounds of new values are unknown.
+    pub(crate) fn forget_bounds(&mut self) {
         self.min = None;
         self.max = None;
         self.bounds_unknown = true;
