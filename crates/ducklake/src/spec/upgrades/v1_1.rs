@@ -14,6 +14,8 @@ use sea_query::{
     Value,
 };
 
+#[cfg(feature = "postgres")]
+use crate::DataType;
 use crate::spec::{
     SpecVersion,
     ducklake_column,
@@ -81,6 +83,10 @@ async fn upgrade_data(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     add_inlined_schema_versions(tx).await?;
     restore_renamed_field_defaults(tx).await?;
     clear_retyped_bounds(tx).await?;
+    #[cfg(feature = "postgres")]
+    if matches!(tx.dialect(), db::Dialect::Postgres) {
+        convert_native_inlined_types(tx).await?;
+    }
     Ok(())
 }
 
@@ -179,6 +185,98 @@ fn unexpected_layout(inlined_table: &str) -> DucklakeError {
         "1.1",
         format_args!("inlined data table '{inlined_table}' has an unexpected column layout"),
     )
+}
+
+/* --------------------------------------- INLINED TYPES --------------------------------------- */
+
+/// Convert the columns of inlined data tables on Postgres which were created with the native
+/// Postgres type of their DuckLake type, as done by DuckLake 0.3, to the type used for storage.
+#[cfg(feature = "postgres")]
+async fn convert_native_inlined_types(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
+    // NOTE: An inlined data table stores the columns of its table at its schema version, i.e. at
+    //  the latest schema change of the table up to this schema version. If the table did not
+    //  register any schema version, its columns are the ones at its creation.
+    let snapshot = Expr::cust(
+        "COALESCE((SELECT MAX(sv.begin_snapshot) FROM ducklake_schema_versions sv WHERE sv.table_id = idt.table_id AND sv.schema_version <= idt.schema_version), (SELECT MIN(t.begin_snapshot) FROM ducklake_table t WHERE t.table_id = idt.table_id))",
+    );
+    let query = Query::select()
+        .expr(Expr::col(("idt", "table_name")))
+        .expr(Expr::col(("col", "column_name")))
+        .expr(Expr::col(("col", "column_type")))
+        .expr(Expr::cust("isc.data_type::text"))
+        .from_as("ducklake_inlined_data_tables", "idt")
+        .join_as(
+            JoinType::InnerJoin,
+            "ducklake_column",
+            "col",
+            Expr::col(("col", "table_id"))
+                .equals(("idt", "table_id"))
+                .and(Expr::col(("col", "parent_column")).is_null()),
+        )
+        .join_as(
+            JoinType::InnerJoin,
+            ("information_schema", "columns"),
+            "isc",
+            Expr::cust("isc.table_schema = current_schema()")
+                .and(Expr::col(("isc", "table_name")).equals(("idt", "table_name")))
+                .and(Expr::col(("isc", "column_name")).equals(("col", "column_name"))),
+        )
+        .and_where(Expr::col(("col", "begin_snapshot")).lte(snapshot.clone()))
+        .cond_where(
+            Condition::any()
+                .add(Expr::col(("col", "end_snapshot")).is_null())
+                .add(Expr::col(("col", "end_snapshot")).gt(snapshot)),
+        )
+        .to_owned();
+    let columns: Vec<(String, String, String, String)> = tx.fetch_all(&query).await?;
+    let conversions = columns
+        .into_iter()
+        .filter_map(|(table, column, ducklake_type, stored_type)| {
+            let dtype = DataType::parse_primitive(&ducklake_type).ok()?;
+            let conversion = native_type_conversion(&dtype, &stored_type)?;
+            Some((table, (column, dtype, conversion)))
+        })
+        .into_group_map();
+
+    for (inlined_table, columns) in conversions {
+        let mut alter = Table::alter();
+        alter.table(Alias::new(&inlined_table));
+        for (column, dtype, conversion) in columns {
+            let column_type = tx.dialect().column_type_for_data_inlining(&dtype)?;
+            alter.modify_column(
+                ColumnDef::new_with_type(Alias::new(&column), column_type).using(
+                    Expr::cust_with_expr(conversion, Expr::col(Alias::new(&column))),
+                ),
+            );
+        }
+        execute_upgrade!(tx, alter);
+    }
+    Ok(())
+}
+
+/// Get the expression that converts values of the provided DuckLake type that are stored with
+/// the provided native Postgres type to their representation for storage, if a conversion is
+/// required.
+#[cfg(feature = "postgres")]
+fn native_type_conversion(dtype: &DataType, stored_type: &str) -> Option<&'static str> {
+    // NOTE: `to_char` yields NULL for non-finite values, these are kept as `[-]infinity`.
+    Some(match (dtype, stored_type) {
+        // NOTE: Postgres stores strings as BYTEA to preserve NUL bytes.
+        (DataType::Varchar | DataType::Json, "character varying" | "text" | "json" | "jsonb") => {
+            "convert_to($1::text, 'UTF8')"
+        }
+        (DataType::Date, "date") => {
+            "CASE WHEN isfinite($1) THEN to_char($1::timestamp, 'YYYY-MM-DD') ELSE $1::text END"
+        }
+        (DataType::Timestamp { .. }, "timestamp without time zone") => {
+            "CASE WHEN isfinite($1) THEN to_char($1, 'YYYY-MM-DD HH24:MI:SS.US') ELSE $1::text END"
+        }
+        (DataType::TimestampTz, "timestamp with time zone") => {
+            "CASE WHEN isfinite($1) THEN to_char($1 AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00' ELSE $1::text END"
+        }
+        (DataType::UInt64 | DataType::Int128 | DataType::UInt128, "numeric") => "$1::text",
+        _ => return None,
+    })
 }
 
 /* -------------------------------------- SCHEMA VERSIONS -------------------------------------- */
