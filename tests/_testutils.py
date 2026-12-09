@@ -9,7 +9,6 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 import boto3
-import pytest
 import sqlalchemy as sa
 from azure.storage.blob import BlobServiceClient
 from botocore.exceptions import ClientError
@@ -22,11 +21,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import ducklake as dl
-
-# NOTE: Marks tests of features that catalogs of DuckLake v1.0 do not support.
-REQUIRES_V1_1 = pytest.mark.skip_config(
-    spec_version="1.0", reason="The feature requires DuckLake v1.1."
-)
 
 # ----------------------------------------------------------------------------------------------- #
 #                                              SETUP                                              #

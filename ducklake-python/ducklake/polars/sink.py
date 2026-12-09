@@ -269,6 +269,8 @@ def _apply_default_value(expr: pl.Expr, column: Column) -> pl.Expr:
 
 # ------------------------------------------ PARTITIONS ----------------------------------------- #
 
+_UNITS_PER_HOUR = {"ms": 3_600_000, "us": 3_600_000_000, "ns": 3_600_000_000_000}
+
 
 def _prepare_partitions(
     lf: pl.LazyFrame, partitioning: Partitioning
@@ -297,7 +299,7 @@ def _prepare_partitions(
             lf = lf.with_columns(pl.col(partition_col.name).dt.day().alias(partition_name))
         elif partition_col.transform == "hour":
             lf = lf.with_columns(pl.col(partition_col.name).dt.hour().alias(partition_name))
-        elif partition_col.transform in _EPOCH_TRANSFORMS:
+        elif partition_col.transform in get_args(typedefs._EpochPartitionTransform):
             lf = lf.pipe_with_schema(
                 partial(
                     _apply_epoch_partition,
@@ -310,10 +312,6 @@ def _prepare_partitions(
             lf = lf.with_columns(pl.col(partition_col.name).alias(partition_name))
 
     return lf, result
-
-
-_EPOCH_TRANSFORMS = frozenset(get_args(typedefs._EpochPartitionTransform))
-_UNITS_PER_HOUR = {"ms": 3_600_000, "us": 3_600_000_000, "ns": 3_600_000_000_000}
 
 
 def _apply_epoch_partition(

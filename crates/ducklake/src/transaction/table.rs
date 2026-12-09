@@ -179,7 +179,7 @@ impl<'a> Transaction<'a> {
         for column in &columns {
             self.check_column_name_not_reserved(&column.name, schema_id, None)?;
         }
-        self.ensure_partitioning_supported(partition_columns.as_deref())?;
+        self.check_partitioning_supported(partition_columns.as_deref())?;
 
         // Prepare the path
         let path: io::DucklakePath = path.unwrap_or_else(|| name.name.clone()).parse()?;
@@ -1048,7 +1048,7 @@ impl<'a> Transaction<'a> {
         table_name: &QualifiedName,
         partition_columns: Option<Vec<PartitionColumn>>,
     ) -> DucklakeResult<()> {
-        self.ensure_partitioning_supported(partition_columns.as_deref())?;
+        self.check_partitioning_supported(partition_columns.as_deref())?;
         let mut table = self.catalog_mut().table_mut(table_name)?;
         let partition_column_refs =
             table.update_partitioning(partition_columns.clone().map(|c| c.into()))?;
@@ -1064,12 +1064,12 @@ impl<'a> Transaction<'a> {
 
 impl Transaction<'_> {
     /// Ensure that the catalog supports the transforms of the provided partition columns.
-    fn ensure_partitioning_supported(
+    fn check_partitioning_supported(
         &self,
         partition_columns: Option<&[PartitionColumn]>,
     ) -> DucklakeResult<()> {
         for column in partition_columns.unwrap_or_default() {
-            self.spec_version.ensure_supports(&column.transform)?;
+            self.spec_version.check_supports(&column.transform)?;
         }
         Ok(())
     }

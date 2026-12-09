@@ -60,7 +60,7 @@ impl VersionedFeature for PartitionTransform {
             | PartitionTransform::Year
             | PartitionTransform::Month
             | PartitionTransform::Day
-            | PartitionTransform::Hour => SpecVersion::V0_1,
+            | PartitionTransform::Hour => SpecVersion::V1_0,
             PartitionTransform::EpochYear
             | PartitionTransform::EpochMonth
             | PartitionTransform::EpochDay

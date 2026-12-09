@@ -61,7 +61,7 @@ impl SpecVersion {
     }
 
     /// Ensure that catalogs of this version support the provided feature.
-    pub(crate) fn ensure_supports(self, feature: &impl VersionedFeature) -> DucklakeResult<()> {
+    pub(crate) fn check_supports(self, feature: &impl VersionedFeature) -> DucklakeResult<()> {
         let since = feature.since();
         if self < since {
             return Err(DucklakeError::UnsupportedByVersion {
@@ -169,7 +169,7 @@ mod tests {
         #[case] expected_error: Option<&str>,
     ) {
         // Act
-        let result = version.ensure_supports(&Feature(since));
+        let result = version.check_supports(&Feature(since));
 
         // Assert
         assert_eq!(

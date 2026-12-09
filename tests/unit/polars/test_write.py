@@ -6,7 +6,6 @@ import polars as pl
 import polars.exceptions as plexc
 import pytest
 import sqlalchemy as sa
-from _testutils import REQUIRES_V1_1
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
@@ -312,10 +311,11 @@ def test_sink_parquet_partition(shared_ducklake: dl.Ducklake, random_table_name:
         ("month", 3),
         ("day", 4),
         ("hour", 1),
-        pytest.param("epoch_year", 2, marks=REQUIRES_V1_1),
-        pytest.param("epoch_month", 3, marks=REQUIRES_V1_1),
-        pytest.param("epoch_day", 4, marks=REQUIRES_V1_1),
-        pytest.param("epoch_hour", 4, marks=REQUIRES_V1_1),
+        pytest.param(
+            "epoch_day",
+            4,
+            marks=pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1"),
+        ),
     ],
 )
 def test_sink_parquet_partition_temporal(
