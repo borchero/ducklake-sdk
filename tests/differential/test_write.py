@@ -1,12 +1,14 @@
 import datetime as dt
 from collections.abc import Callable
+from typing import get_args
 
 import duckdb
 import polars as pl
 import pytest
-from _testutils import assert_ducklake_catalogs_equal
+from _testutils import REQUIRES_V1_1, assert_ducklake_catalogs_equal
 
 import ducklake as dl
+from ducklake.typedefs import _EpochPartitionTransform
 
 
 @pytest.mark.differential
@@ -48,6 +50,12 @@ _BUCKET_PARTITION_IGNORED_COLUMNS = {
 }
 
 
+_TIMESTAMP_STATS_IGNORED_COLUMNS = {
+    "ducklake_table_column_stats": ["min_value", "max_value"],
+    "ducklake_file_column_stats": ["min_value", "max_value"],
+}
+
+
 @pytest.mark.differential
 @pytest.mark.parametrize(
     ("ducklake_dtype", "sql_type", "values", "to_sql_literal", "extra_ignored_columns"),
@@ -85,10 +93,7 @@ _BUCKET_PARTITION_IGNORED_COLUMNS = {
             # TODO: `ducklake-sdk` formats `Timestamp` stats as RFC3339 (with a `+00:00` offset),
             #  while the reference extension formats them without an offset (`'2020-01-01
             #  00:00:00'`).
-            {
-                "ducklake_table_column_stats": ["min_value", "max_value"],
-                "ducklake_file_column_stats": ["min_value", "max_value"],
-            },
+            _TIMESTAMP_STATS_IGNORED_COLUMNS,
             id="timestamp",
         ),
         pytest.param(
@@ -161,3 +166,81 @@ def test_match_reference_write_inline(
 
     # Assert
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+
+
+@pytest.mark.differential
+@REQUIRES_V1_1
+@pytest.mark.parametrize("transform", get_args(_EpochPartitionTransform))
+@pytest.mark.parametrize(
+    ("ducklake_dtype", "sql_type", "values", "to_sql_literal", "extra_ignored_columns"),
+    [
+        pytest.param(
+            dl.Date(),
+            "DATE",
+            [dt.date(1969, 12, 31), dt.date(1970, 1, 1), dt.date(2024, 2, 29)],
+            lambda v: f"DATE '{v.isoformat()}'",
+            {},
+            id="date",
+        ),
+        pytest.param(
+            dl.Timestamp("microseconds"),
+            "TIMESTAMP",
+            [
+                dt.datetime(1969, 12, 31, 23, 30),
+                dt.datetime(1970, 1, 1, 0, 59, 59),
+                dt.datetime(2024, 3, 1, 12),
+            ],
+            lambda v: f"TIMESTAMP '{v.isoformat(sep=' ')}'",
+            # TODO: See `test_match_reference_write_bucket_partition`
+            _TIMESTAMP_STATS_IGNORED_COLUMNS,
+            id="timestamp",
+        ),
+        pytest.param(
+            dl.TimestampTz(),
+            "TIMESTAMPTZ",
+            [
+                dt.datetime(2023, 12, 31, 20, tzinfo=dt.timezone(dt.timedelta(hours=-5))),
+                dt.datetime(2024, 1, 1, 0, 30, tzinfo=dt.timezone(dt.timedelta(hours=2))),
+            ],
+            lambda v: f"TIMESTAMPTZ '{v.isoformat(sep=' ')}'",
+            _TIMESTAMP_STATS_IGNORED_COLUMNS,
+            id="timestamptz",
+        ),
+    ],
+)
+def test_match_reference_write_epoch_partition(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    transform: _EpochPartitionTransform,
+    ducklake_dtype: dl.DataType,
+    sql_type: str,
+    values: list,
+    to_sql_literal: Callable[[object], str],
+    extra_ignored_columns: dict[str, list[str]],
+) -> None:
+    # Arrange
+    ducklake.set_metadata(data_inlining_row_limit=0)
+    table = ducklake.create_table("test", {"x": ducklake_dtype})
+    table.update_partitioning(dl.Partitioning(dl.PartitionColumn("x", transform=transform)))
+    reference_duckdb_connection.execute(
+        "CALL my_ducklake.set_option('data_inlining_row_limit', 0)"
+    )
+    reference_duckdb_connection.execute(f"CREATE TABLE test (x {sql_type})")
+    reference_duckdb_connection.execute(f"ALTER TABLE test SET PARTITIONED BY ({transform}(x))")
+
+    # Act
+    pl_dtype = pl.Schema(dl.Schema({"x": ducklake_dtype}))["x"]
+    table.sink_polars(pl.LazyFrame({"x": values}, schema={"x": pl_dtype}))
+    reference_duckdb_connection.execute(
+        "INSERT INTO test VALUES " + ", ".join(f"({to_sql_literal(v)})" for v in values)
+    )
+
+    # Assert
+    ignored_columns = {k: list(v) for k, v in _BUCKET_PARTITION_IGNORED_COLUMNS.items()}
+    for table_name, columns in extra_ignored_columns.items():
+        ignored_columns.setdefault(table_name, []).extend(columns)
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url, catalog_url, extra_ignored_columns=ignored_columns
+    )

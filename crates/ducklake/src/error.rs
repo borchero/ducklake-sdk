@@ -19,6 +19,14 @@ pub enum DucklakeError {
         "the catalog was upgraded from version {current} to {new} by another connection, reconnect to use the new version"
     )]
     CatalogVersionChanged { current: String, new: String },
+    #[error(
+        "{feature} requires DuckLake v{required} but the catalog implements v{version}, upgrade the catalog to use it"
+    )]
+    UnsupportedByVersion {
+        feature: String,
+        version: String,
+        required: String,
+    },
     #[error("failed to upgrade the catalog to version {version}: {reason}")]
     UpgradeFailed { version: String, reason: String },
     #[error("{entity} with name '{name}' already exists")]

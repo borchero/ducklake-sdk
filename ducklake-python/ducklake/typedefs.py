@@ -447,7 +447,10 @@ class Map(DataType):
 # ------------------------------------------ PARTITION ------------------------------------------ #
 
 
-_ParamLessPartitionTransform = Literal[None, "year", "month", "day", "hour"]
+_EpochPartitionTransform = Literal["epoch_year", "epoch_month", "epoch_day", "epoch_hour"]
+_ParamLessPartitionTransform = (
+    Literal[None, "year", "month", "day", "hour"] | _EpochPartitionTransform
+)
 PartitionTransform = _ParamLessPartitionTransform | Literal["bucket"]
 
 

@@ -117,6 +117,30 @@ def test_unreserved_column_name_roundtrips(
     assert_frame_equal(table.scan_duckdb().pl().sort("x"), data)
 
 
+# ------------------------------------------ PARTITIONS ----------------------------------------- #
+
+_PARTITION_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.PartitionColumn], object]] = {
+    "create_table": lambda ducklake, column: ducklake.create_table(
+        "test", {"x": dl.Date()}, partition_by=column
+    ),
+    "update_partitioning": lambda ducklake, column: ducklake.create_table(
+        "test", {"x": dl.Date()}
+    ).update_partitioning(dl.Partitioning(column)),
+}
+
+
+@pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
+@pytest.mark.parametrize("operation", list(_PARTITION_OPERATIONS))
+def test_epoch_partition_transform_requires_v11(
+    versioned_ducklake: dl.Ducklake, operation: str
+) -> None:
+    # Act & Assert
+    with pytest.raises(dlexc.OutdatedVersionError, match="epoch_day partition transform"):
+        _PARTITION_OPERATIONS[operation](
+            versioned_ducklake, dl.PartitionColumn("x", transform="epoch_day")
+        )
+
+
 # -------------------------------------------- STATS -------------------------------------------- #
 
 

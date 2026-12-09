@@ -2,7 +2,7 @@ import base64
 import secrets
 import warnings
 from functools import partial
-from typing import Literal, overload
+from typing import Literal, cast, get_args, overload
 
 import polars as pl
 import polars.datatypes as pld
@@ -297,10 +297,59 @@ def _prepare_partitions(
             lf = lf.with_columns(pl.col(partition_col.name).dt.day().alias(partition_name))
         elif partition_col.transform == "hour":
             lf = lf.with_columns(pl.col(partition_col.name).dt.hour().alias(partition_name))
+        elif partition_col.transform in _EPOCH_TRANSFORMS:
+            lf = lf.pipe_with_schema(
+                partial(
+                    _apply_epoch_partition,
+                    column=partition_col.name,
+                    partition_name=partition_name,
+                    transform=cast(typedefs._EpochPartitionTransform, partition_col.transform),
+                )
+            )
         else:
             lf = lf.with_columns(pl.col(partition_col.name).alias(partition_name))
 
     return lf, result
+
+
+_EPOCH_TRANSFORMS = frozenset(get_args(typedefs._EpochPartitionTransform))
+_UNITS_PER_HOUR = {"ms": 3_600_000, "us": 3_600_000_000, "ns": 3_600_000_000_000}
+
+
+def _apply_epoch_partition(
+    lf: pl.LazyFrame,
+    schema: pl.Schema,
+    *,
+    column: str,
+    partition_name: str,
+    transform: typedefs._EpochPartitionTransform,
+) -> pl.LazyFrame:
+    expr = pl.col(column)
+    dtype = schema[column]
+    if not isinstance(dtype, (pl.Date, pl.Datetime)):
+        raise NotImplementedError(
+            f"The `{transform}` partition transform is not supported for columns of type "
+            f"`{dtype}`. Only date and datetime columns are supported."
+        )
+
+    if transform in ("epoch_year", "epoch_month"):
+        if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+            # NOTE: Like Iceberg, DuckLake computes epoch transforms on the UTC instant.
+            expr = expr.dt.convert_time_zone("UTC")
+        years = expr.dt.year().cast(pl.Int64) - 1970
+        if transform == "epoch_month":
+            years = years * 12 + expr.dt.month().cast(pl.Int64) - 1
+        return lf.with_columns(years.alias(partition_name))
+
+    # NOTE: Dates and datetimes (also time zone-aware ones) are stored relative to the UTC epoch.
+    #  Floor division yields the number of units since the epoch, also for earlier values.
+    if isinstance(dtype, pl.Date):
+        hours = expr.cast(pl.Int64) * 24
+    else:
+        hours = expr.cast(pl.Int64) // _UNITS_PER_HOUR[dtype.time_unit]
+    if transform == "epoch_day":
+        hours = hours // 24
+    return lf.with_columns(hours.alias(partition_name))
 
 
 def _apply_bucket_partition(
