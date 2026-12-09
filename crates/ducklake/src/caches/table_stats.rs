@@ -167,7 +167,7 @@ impl SnapshotTableStats {
             let stats = ColumnStats {
                 contains_null: stat.contains_null,
                 contains_nan: stat.contains_nan,
-                bounds_unknown: min_value.is_none() && max_value.is_none() && table_has_rows,
+                bounds_unknown: table_has_rows && min_value.is_none() && max_value.is_none(),
                 min_value,
                 max_value,
                 is_persisted: true,
@@ -353,13 +353,8 @@ fn merge_bound(
     let Some(new) = new else {
         return Some(old);
     };
-    old.partial_cmp(new).map(|ord| {
-        if ord == keep.reverse() {
-            new.clone()
-        } else {
-            old
-        }
-    })
+    new.partial_cmp(&old)
+        .map(|ord| if ord == keep { new.clone() } else { old })
 }
 
 /* --------------------------------------------------------------------------------------------- */
