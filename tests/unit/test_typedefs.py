@@ -17,6 +17,8 @@ from ducklake.typedefs import _serialize_metadata_value
         ("with space", "name", '"with space"."name"'),
         ("schema", 'with"quote', '"schema"."with""quote"'),
         ('with"quote', 'and"quote', '"with""quote"."and""quote"'),
+        ("parent.child", "name", '"parent"."child"."name"'),
+        ('"with.dot"', "name", '"with.dot"."name"'),
     ],
 )
 def test_qualified_name_str(schema: str, name: str, expected: str) -> None:

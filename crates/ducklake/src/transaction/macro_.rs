@@ -301,7 +301,10 @@ mod tests {
         // Assert
         let expected = vec![("main.m".parse().unwrap(), macro_type)];
         assert_eq!(tx.list_macros(None).unwrap(), expected);
-        assert_eq!(tx.list_macros(Some("main")).unwrap(), expected);
+        assert_eq!(
+            tx.list_macros(Some(&crate::SchemaName::main())).unwrap(),
+            expected
+        );
         assert!(lake.list_macros(None).await.unwrap().is_empty());
         tx.commit().await.unwrap();
         let macro_ = lake.macro_("m", macro_type).await.unwrap();

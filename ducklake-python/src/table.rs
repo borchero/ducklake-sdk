@@ -24,9 +24,10 @@ impl PyTable {
 #[pymethods]
 impl PyTable {
     #[getter]
-    pub fn name(&self, py: Python) -> PyResult<(String, String)> {
-        let name = block_on(py, self.0.name()).map_err(error::into_pyerr)?;
-        Ok((name.schema, name.name))
+    pub fn name(&self, py: Python) -> PyResult<Wrap<ducklake::QualifiedName>> {
+        block_on(py, self.0.name())
+            .map(Wrap)
+            .map_err(error::into_pyerr)
     }
 
     #[getter]

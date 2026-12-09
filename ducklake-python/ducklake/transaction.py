@@ -61,7 +61,8 @@ class Transaction:
 
         Args:
             name: The name of the schema to delete.
-            cascade: Whether to also delete all tables and views in the schema.
+            cascade: Whether to also delete all tables, views, macros, and nested schemas in
+                the schema.
             if_not_exists: The strategy to apply if the schema does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.

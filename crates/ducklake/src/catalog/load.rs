@@ -232,18 +232,28 @@ impl Catalog {
     }
 
     fn set_schemas(&mut self, schemas: Vec<DucklakeSchema>) {
-        for schema in schemas {
-            let schema_name = schema.schema_name;
+        let by_id: HashMap<i64, &DucklakeSchema> =
+            schemas.iter().map(|s| (s.schema_id, s)).collect();
+        for schema in &schemas {
+            // Resolve the full name of the schema by following its parent schemas
+            let mut components = vec![schema.schema_name.clone()];
+            let mut current = schema;
+            while let Some(parent_id) = current.parent_schema_id {
+                current = by_id[&parent_id];
+                components.push(current.schema_name.clone());
+            }
+            components.reverse();
+            let name = crate::SchemaName::new(components);
 
             // 1) Create the catalog schema
             let catalog_schema = CatalogSchema {
                 id: Some(schema.schema_id),
-                name: schema_name.clone(),
+                name: name.clone(),
                 tables: HashMap::new(),
                 views: HashMap::new(),
                 macros: HashMap::new(),
                 path: io::DucklakePath::new(
-                    &default_empty_string(&schema.path, || format!("{}/", schema_name)),
+                    &default_empty_string(&schema.path, || format!("{}/", schema.schema_name)),
                     schema.path_is_relative,
                 ),
             };
@@ -252,7 +262,7 @@ impl Catalog {
             let idx = self
                 .schema_arena
                 .push(catalog_schema, Some(schema.schema_id));
-            self.schemas.insert(schema_name, idx);
+            self.schemas.insert(name, idx);
         }
     }
 
@@ -339,7 +349,7 @@ impl Catalog {
             let catalog_table = CatalogTable {
                 id: Some(table.table_id),
                 name: crate::QualifiedName {
-                    schema: schema.name().to_string(),
+                    schema: schema.name().clone(),
                     name: table_name.clone(),
                 },
                 columns: table_columns,
@@ -384,7 +394,7 @@ impl Catalog {
             let catalog_view = CatalogView {
                 id: Some(view.view_id),
                 name: crate::QualifiedName {
-                    schema: schema.name().to_string(),
+                    schema: schema.name().clone(),
                     name: view_name.clone(),
                 },
                 sql: view.sql,
@@ -431,7 +441,7 @@ impl Catalog {
             let catalog_macro = CatalogMacro::from_ducklake(
                 macro_.macro_id,
                 crate::QualifiedName {
-                    schema: schema.name().to_string(),
+                    schema: schema.name().clone(),
                     name: macro_.macro_name.clone(),
                 },
                 implementations.remove(&macro_.macro_id).unwrap_or_default(),

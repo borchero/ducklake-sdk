@@ -119,6 +119,19 @@ def test_unreserved_column_name_roundtrips(
     assert_frame_equal(table.scan_duckdb().pl().sort("x"), data)
 
 
+# --------------------------------------- NESTED SCHEMAS ---------------------------------------- #
+
+
+@pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
+def test_nested_schema_requires_v11(versioned_ducklake: dl.Ducklake) -> None:
+    # Arrange
+    versioned_ducklake.create_schema("parent")
+
+    # Act & Assert
+    with pytest.raises(dlexc.OutdatedVersionError, match="nested schemas"):
+        versioned_ducklake.create_schema("parent.child")
+
+
 # ------------------------------------------ PARTITIONS ----------------------------------------- #
 
 

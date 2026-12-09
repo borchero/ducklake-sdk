@@ -7,7 +7,7 @@ use crate::io;
 #[derive(Debug, Clone)]
 pub(in crate::catalog) struct CatalogSchema {
     pub id: Option<i64>,
-    pub name: String,
+    pub name: crate::SchemaName,
     pub tables: HashMap<String, ArenaIdx>,
     pub views: HashMap<String, ArenaIdx>,
     pub macros: HashMap<(String, crate::MacroType), ArenaIdx>,

@@ -363,7 +363,10 @@ impl Ducklake {
     }
 
     /// List all tables in the catalog, optionally restricted to a specific schema.
-    pub async fn list_tables(&self, schema: Option<&str>) -> DucklakeResult<Vec<Table>> {
+    pub async fn list_tables(
+        &self,
+        schema: Option<&crate::SchemaName>,
+    ) -> DucklakeResult<Vec<Table>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         self.list_tables_from_catalog(catalog, schema)
@@ -372,7 +375,7 @@ impl Ducklake {
     pub(crate) fn list_tables_from_catalog(
         &self,
         catalog: &Catalog,
-        schema: Option<&str>,
+        schema: Option<&crate::SchemaName>,
     ) -> DucklakeResult<Vec<Table>> {
         let tables = if let Some(schema) = schema {
             self.list_tables_in_schema(catalog.schema(schema)?)
@@ -420,7 +423,10 @@ impl Ducklake {
     }
 
     /// List all views in the catalog, optionally restricted to a specific schema.
-    pub async fn list_views(&self, schema: Option<&str>) -> DucklakeResult<Vec<View>> {
+    pub async fn list_views(
+        &self,
+        schema: Option<&crate::SchemaName>,
+    ) -> DucklakeResult<Vec<View>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         let views = if let Some(schema) = schema {
@@ -473,7 +479,10 @@ impl Ducklake {
     }
 
     /// List all macros in the catalog, optionally restricted to a specific schema.
-    pub async fn list_macros(&self, schema: Option<&str>) -> DucklakeResult<Vec<Macro>> {
+    pub async fn list_macros(
+        &self,
+        schema: Option<&crate::SchemaName>,
+    ) -> DucklakeResult<Vec<Macro>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         let macros = if let Some(schema) = schema {
@@ -497,13 +506,13 @@ impl Ducklake {
     }
 
     /// List the names of all schemas in the catalog.
-    pub async fn list_schemas(&self) -> DucklakeResult<Vec<String>> {
+    pub async fn list_schemas(&self) -> DucklakeResult<Vec<crate::SchemaName>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         Ok(catalog
             .list_schemas()
             .into_iter()
-            .map(|s| s.name().to_string())
+            .map(|s| s.name().clone())
             .collect())
     }
 }
@@ -679,9 +688,10 @@ macro_rules! within_transaction {
 
 within_transaction! {
     /// Create a new schema in the catalog.
-    fn create_schema(name: &str, path: Option<String>, if_exists: IfExistsStrategy) -> DucklakeResult<()>;
-    /// Delete an existing schema from the catalog, optionally deleting all of its tables and views.
-    fn delete_schema(name: &str, cascade: bool, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn create_schema(name: impl IntoSchemaName, path: Option<String>, if_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    /// Delete an existing schema from the catalog, optionally deleting all of its tables, views,
+    /// macros and nested schemas.
+    fn delete_schema(name: impl IntoSchemaName, cascade: bool, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing table from the catalog.
     fn delete_table(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing view from the catalog.
@@ -813,7 +823,7 @@ impl Ducklake {
         &self,
         key: &str,
         value: &str,
-        schema: Option<&str>,
+        schema: Option<&crate::SchemaName>,
     ) -> DucklakeResult<()> {
         self.conn.check_writable()?;
         if let Some(schema_name) = schema {
@@ -836,7 +846,11 @@ impl Ducklake {
     }
 
     /// Unset a metadata option at the global or schema scope.
-    pub async fn unset_metadata(&self, key: &str, schema: Option<&str>) -> DucklakeResult<()> {
+    pub async fn unset_metadata(
+        &self,
+        key: &str,
+        schema: Option<&crate::SchemaName>,
+    ) -> DucklakeResult<()> {
         self.conn.check_writable()?;
         if let Some(schema_name) = schema {
             let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;

@@ -180,6 +180,28 @@ def test_transfer_multiple_tables(
     assert_frame_equal(transferred[1].read_polars(), pl.DataFrame({"y": ["a", "b"]}))
 
 
+@pytest.mark.requires_spec(">=1.1")
+@pytest.mark.parametrize("operation", ["copy_tables", "move_tables"])
+def test_transfer_creates_missing_nested_schemas(
+    shared_ducklake: dl.Ducklake,
+    source_tables: tuple[dl.Table, dl.Table],
+    transfer_target: dl.Ducklake,
+    operation: str,
+) -> None:
+    # Arrange
+    first, _ = source_tables
+
+    # Act
+    transferred = getattr(shared_ducklake, operation)(
+        {("parent.child", "first"): first}, transfer_target
+    )
+
+    # Assert
+    assert [table.name for table in transferred] == [("parent.child", "first")]
+    assert {"parent", "parent.child"} <= set(transfer_target.list_schemas())
+    assert_frame_equal(transferred[0].read_polars(), pl.DataFrame({"x": [1, 2, 3]}))
+
+
 def test_transfer_is_atomic_when_target_exists(
     shared_ducklake: dl.Ducklake,
     source_tables: tuple[dl.Table, dl.Table],

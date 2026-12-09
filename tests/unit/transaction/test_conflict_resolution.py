@@ -110,6 +110,27 @@ def test_conflict_create_table_and_drop_schema(
                 tx2.delete_schema(random_schema_name)
 
 
+@pytest.mark.requires_spec(">=1.1")
+@pytest.mark.parametrize("drop_first", [False, True])
+def test_conflict_drop_schema_and_create_nested_schema_in_it(
+    shared_ducklake: dl.Ducklake, random_schema_name: str, drop_first: bool
+) -> None:
+    # Arrange
+    shared_ducklake.create_schema(random_schema_name)
+    operations = [
+        lambda tx: tx.delete_schema(random_schema_name),
+        lambda tx: tx.create_schema(f"{random_schema_name}.child"),
+    ]
+    first, second = operations if drop_first else reversed(operations)
+
+    # Act / Assert
+    with pytest.raises(dlexc.TransactionConflictError):
+        with shared_ducklake.transaction() as tx1:
+            first(tx1)
+            with shared_ducklake.transaction() as tx2:
+                second(tx2)
+
+
 def test_conflict_concurrent_create_same_table(
     shared_ducklake: dl.Ducklake, random_table_name: str
 ) -> None:
