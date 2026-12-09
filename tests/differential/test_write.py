@@ -7,6 +7,7 @@ import pytest
 from _testutils import assert_ducklake_catalogs_equal
 
 import ducklake as dl
+from ducklake.typedefs import _EpochPartitionTransform
 
 
 @pytest.mark.differential
@@ -161,3 +162,38 @@ def test_match_reference_write_inline(
 
     # Assert
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize("transform", ["epoch_year", "epoch_month", "epoch_day", "epoch_hour"])
+def test_match_reference_write_epoch_partition(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    transform: _EpochPartitionTransform,
+) -> None:
+    # Arrange
+    values = [dt.date(1969, 12, 31), dt.date(1970, 1, 1), dt.date(2024, 2, 29)]
+    ducklake.set_metadata(data_inlining_row_limit=0)
+    table = ducklake.create_table("test", {"x": dl.Date()})
+    table.update_partitioning(dl.Partitioning(dl.PartitionColumn("x", transform=transform)))
+    reference_duckdb_connection.execute(
+        "CALL my_ducklake.set_option('data_inlining_row_limit', 0)"
+    )
+    reference_duckdb_connection.execute("CREATE TABLE test (x DATE)")
+    reference_duckdb_connection.execute(f"ALTER TABLE test SET PARTITIONED BY ({transform}(x))")
+
+    # Act
+    table.sink_polars(pl.LazyFrame({"x": values}))
+    reference_duckdb_connection.execute(
+        "INSERT INTO test VALUES " + ", ".join(f"(DATE '{v.isoformat()}')" for v in values)
+    )
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns=_BUCKET_PARTITION_IGNORED_COLUMNS,
+    )

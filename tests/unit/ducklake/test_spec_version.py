@@ -117,6 +117,18 @@ def test_unreserved_column_name_roundtrips(
     assert_frame_equal(table.scan_duckdb().pl().sort("x"), data)
 
 
+# ------------------------------------------ PARTITIONS ----------------------------------------- #
+
+
+@pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
+def test_epoch_partition_transform_requires_v11(versioned_ducklake: dl.Ducklake) -> None:
+    # Act & Assert
+    with pytest.raises(dlexc.OutdatedVersionError, match="epoch_day partition transform"):
+        versioned_ducklake.create_table(
+            "test", {"x": dl.Date()}, partition_by=dl.PartitionColumn("x", transform="epoch_day")
+        )
+
+
 # -------------------------------------------- STATS -------------------------------------------- #
 
 

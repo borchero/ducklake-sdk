@@ -305,9 +305,20 @@ def test_sink_parquet_partition(shared_ducklake: dl.Ducklake, random_table_name:
 
 
 @pytest.mark.parametrize(
-    ("transform", "num_data_files"), [("year", 2), ("month", 3), ("day", 4), ("hour", 1)]
+    ("transform", "num_data_files"),
+    [
+        ("year", 2),
+        ("month", 3),
+        ("day", 4),
+        ("hour", 1),
+        pytest.param(
+            "epoch_day",
+            4,
+            marks=pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1"),
+        ),
+    ],
 )
-def test_sink_parquet_partition_year(
+def test_sink_parquet_partition_temporal(
     shared_ducklake: dl.Ducklake,
     random_table_name: str,
     transform: _ParamLessPartitionTransform,

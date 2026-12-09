@@ -59,6 +59,28 @@ impl SpecVersion {
             Ok(())
         }
     }
+
+    /// Ensure that catalogs of this version support the provided feature.
+    pub(crate) fn check_supports(self, feature: &impl VersionedFeature) -> DucklakeResult<()> {
+        let since = feature.since();
+        if self < since {
+            return Err(DucklakeError::UnsupportedByVersion {
+                feature: feature.describe(),
+                version: self.to_string(),
+                required: since.to_string(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// A feature that is only available in catalogs of a certain version of the specification.
+pub(crate) trait VersionedFeature {
+    /// The version of the specification which introduced the feature.
+    fn since(&self) -> SpecVersion;
+
+    /// A human-readable description of the feature for error messages.
+    fn describe(&self) -> String;
 }
 
 /// Query the specification version stored in the catalog as a single (nullable) value.
@@ -117,5 +139,42 @@ mod tests {
         // Assert
         assert!(versions.is_sorted());
         assert_eq!(versions.last(), Some(&SpecVersion::LATEST));
+    }
+
+    struct Feature(SpecVersion);
+
+    impl VersionedFeature for Feature {
+        fn since(&self) -> SpecVersion {
+            self.0
+        }
+
+        fn describe(&self) -> String {
+            "the feature".to_string()
+        }
+    }
+
+    #[rstest]
+    #[case(SpecVersion::V1_1, SpecVersion::V1_0, None)]
+    #[case(SpecVersion::V1_1, SpecVersion::V1_1, None)]
+    #[case(
+        SpecVersion::V1_0,
+        SpecVersion::V1_1,
+        Some(
+            "the feature requires DuckLake v1.1 but the catalog implements v1.0, upgrade the catalog to use it"
+        )
+    )]
+    fn test_ensure_supports(
+        #[case] version: SpecVersion,
+        #[case] since: SpecVersion,
+        #[case] expected_error: Option<&str>,
+    ) {
+        // Act
+        let result = version.check_supports(&Feature(since));
+
+        // Assert
+        assert_eq!(
+            result.err().map(|e| e.to_string()).as_deref(),
+            expected_error
+        );
     }
 }
