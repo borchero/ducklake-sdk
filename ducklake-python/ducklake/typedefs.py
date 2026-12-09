@@ -82,6 +82,11 @@ class TableMetadata(TypedDict):
     #: Whether a table is included when compaction functions are called without a specific table
     #: argument.
     auto_compact: bool
+    #: Whether data is sorted by the table's sort key when it is inserted.
+    sort_on_insert: bool
+    #: Names of the top-level columns for which no min/max statistics are collected, e.g. because
+    #: their values are large. This also applies to all nested fields of these columns.
+    skip_stats_columns: list[str]
 
 
 class TableMetadataUpdate(TypedDict, total=False):
@@ -97,6 +102,13 @@ class TableMetadataUpdate(TypedDict, total=False):
     hive_file_pattern: bool | None
     rewrite_delete_threshold: float | None
     auto_compact: bool | None
+    sort_on_insert: bool | None
+
+
+class TableScopeMetadataUpdate(TableMetadataUpdate, total=False):
+    """Metadata properties that can only be updated for individual tables."""
+
+    skip_stats_columns: Sequence[str] | None
 
 
 class GlobalMetadataUpdate(TypedDict, total=False):

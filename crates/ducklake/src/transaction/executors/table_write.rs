@@ -19,6 +19,7 @@ pub(crate) async fn write_table_data(
     data_files: &Vec<CommitDataFile>,
 ) -> DucklakeResult<()> {
     let table_id = state.table_id(*table_ref);
+    let skipped_columns = skipped_stats_columns(state, *table_ref);
 
     // Accumulate metadata by catalog relation across every table write in the commit.
     let files = &mut changes.files;
@@ -41,7 +42,7 @@ pub(crate) async fn write_table_data(
         let file_id = state.file_id();
         let row_id_start = {
             let start = state.table_stats(table_id).await?.next_row_id();
-            update_table_stats_from_file(state, table_id, data_file).await?;
+            update_table_stats_from_file(state, table_id, data_file, &skipped_columns).await?;
             start
         };
         let ducklake_data_file = DucklakeDataFile {
@@ -115,6 +116,12 @@ pub(crate) async fn write_table_data(
         for (column_ref, stats) in &data_file.column_stats {
             let column_id = state.column_id(*column_ref);
             all_column_ids.insert(column_id);
+            let skip_values = skipped_columns.contains(&column_id);
+            let (min, max) = if skip_values {
+                (None, None)
+            } else {
+                (stats.min.as_ref(), stats.max.as_ref())
+            };
             let ducklake_column_stat = DucklakeFileColumnStats {
                 data_file_id: file_id,
                 table_id,
@@ -122,12 +129,12 @@ pub(crate) async fn write_table_data(
                 column_size_bytes: stats.size_bytes.map(|s| s as i64),
                 value_count: None, // TODO: Populate this by updating DataFile
                 null_count: stats.null_count.map(|c| c as i64),
-                min_value: stats.min.as_ref().map(|bound| bound.value.to_string()),
-                max_value: stats.max.as_ref().map(|bound| bound.value.to_string()),
-                contains_nan: stats.contains_nan,
+                min_value: min.map(|bound| bound.value.to_string()),
+                max_value: max.map(|bound| bound.value.to_string()),
+                contains_nan: stats.contains_nan.filter(|_| !skip_values),
                 extra_stats: None, // TODO: Support extra stats
-                min_is_exact: stats.min.as_ref().map(|bound| bound.is_exact),
-                max_is_exact: stats.max.as_ref().map(|bound| bound.is_exact),
+                min_is_exact: min.map(|bound| bound.is_exact),
+                max_is_exact: max.map(|bound| bound.is_exact),
             };
             files.column_stats.push(ducklake_column_stat);
         }
@@ -201,6 +208,7 @@ pub(crate) async fn write_table_inline_data(
     let table_id = state.table_id(*table_ref);
     let schema = state.table_schema(*table_ref);
     let arrow_schema = schema.to_arrow();
+    let skipped_columns = skipped_stats_columns(state, *table_ref);
     // Assign row IDs while collecting; persistence can then group writes by table.
     let snapshot_id = state.snapshot_id();
     let mut all_column_ids = HashSet::new();
@@ -226,7 +234,14 @@ pub(crate) async fn write_table_inline_data(
         let num_rows = batch.num_rows();
         let row_ids = {
             let row_ids = table_stats.next_row_id()..(table_stats.next_row_id() + num_rows as i64);
-            update_table_stats_from_inline_data(state, table_id, num_rows, &column_stats).await?;
+            update_table_stats_from_inline_data(
+                state,
+                table_id,
+                num_rows,
+                &column_stats,
+                &skipped_columns,
+            )
+            .await?;
             row_ids
         };
         let begin_snapshot = std::iter::repeat_n(snapshot_id, num_rows);
@@ -280,10 +295,20 @@ pub(crate) async fn write_table_inline_data(
 
 /* ------------------------------------ TABLE STATS - UPDATE ----------------------------------- */
 
+/// Get the IDs of the columns for which no value statistics are collected.
+fn skipped_stats_columns(state: &CommitState<'_>, table_ref: TableRef) -> HashSet<i64> {
+    let skipped = state.table_metadata(table_ref).skip_stats_columns;
+    if skipped.is_empty() {
+        return HashSet::new();
+    }
+    state.table_schema(table_ref).field_ids_within(&skipped)
+}
+
 async fn update_table_stats_from_file(
     state: &mut CommitState<'_>,
     table_id: i64,
     data_file: &CommitDataFile,
+    skipped_columns: &HashSet<i64>,
 ) -> DucklakeResult<()> {
     let stats = state.table_stats(table_id).await?;
     stats.advance_row_id(data_file.num_rows as i64);
@@ -298,6 +323,10 @@ async fn update_table_stats_from_file(
             .column_stats_mut(column_id);
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
+        if skipped_columns.contains(&column_id) {
+            stats.forget_value_stats();
+            continue;
+        }
         stats.update_contains_nan(column_stats.contains_nan);
         stats.update_bounds(
             column_stats.min.clone(),
@@ -315,6 +344,7 @@ async fn update_table_stats_from_inline_data(
     table_id: i64,
     num_rows: usize,
     column_stats: &HashMap<i64, ArrayColumnStats>,
+    skipped_columns: &HashSet<i64>,
 ) -> DucklakeResult<()> {
     let stats = state.table_stats(table_id).await?;
     stats.advance_row_id(num_rows as i64);
@@ -324,6 +354,10 @@ async fn update_table_stats_from_inline_data(
         let stats = stats.column_stats_mut(*column_id);
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
+        if skipped_columns.contains(column_id) {
+            stats.forget_value_stats();
+            continue;
+        }
         stats.update_contains_nan(column_stats.contains_nan);
         // NOTE: The bounds of inline data are computed from all values and, thus, exact.
         stats.update_bounds(

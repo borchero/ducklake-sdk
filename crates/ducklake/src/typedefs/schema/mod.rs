@@ -2,7 +2,7 @@ mod arrow;
 mod column;
 mod dtype;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use column::{Column, ColumnDefault};
 pub use dtype::{DataType, TimestampPrecision};
@@ -42,6 +42,21 @@ impl Schema {
             walk(column, &mut result);
         }
         result
+    }
+
+    /// Get the field IDs of the top-level columns with the provided field IDs along with the
+    /// field IDs of all of their descendants.
+    pub(crate) fn field_ids_within(&self, top_level_ids: &[i64]) -> HashSet<i64> {
+        self.columns
+            .values()
+            .filter(|column| {
+                column
+                    .field_id
+                    .is_some_and(|id| top_level_ids.contains(&id))
+            })
+            .flat_map(Column::flatten)
+            .filter_map(|flattened| flattened.column.field_id)
+            .collect()
     }
 }
 

@@ -15,7 +15,7 @@ from .typedefs import (
     SortColumn,
     SortInfo,
     TableMetadata,
-    TableMetadataUpdate,
+    TableScopeMetadataUpdate,
     Value,
     WriteDataFile,
     _serialize_metadata_value,
@@ -110,7 +110,13 @@ class Table:
     @property
     def metadata(self) -> TableMetadata:
         """The metadata associated with the table."""
-        return self._pytable.metadata
+        metadata = self._pytable.metadata
+        # NOTE: The native metadata references columns to skip statistics for by their field IDs.
+        if field_ids := metadata["skip_stats_columns"]:
+            metadata["skip_stats_columns"] = [
+                column.name for column in self.schema.columns if column.field_id in field_ids
+            ]
+        return metadata
 
     @property
     def _duckdb_connection(self) -> duckdb.DuckDBPyConnection:
@@ -439,24 +445,39 @@ class Table:
             key,
         )
 
-    def set_metadata(self, **options: Unpack[TableMetadataUpdate]) -> None:
+    def set_metadata(self, **options: Unpack[TableScopeMetadataUpdate]) -> None:
         """Set one or more metadata options for this table.
 
         Provide options as keyword arguments. Pass `None` as a value to remove the option
         from the metadata (i.e. revert it to its default).
 
         Raises:
-            ValueError: If a key is read-only and cannot be set.
+            ValueError: If a key is read-only and cannot be set or if `skip_stats_columns`
+                references a column that is not a top-level column of the table.
 
         See Also:
             :meth:`Ducklake.set_metadata` for setting metadata options at the global or schema
             scope.
         """
         for key, value in options.items():
+            if key == "skip_stats_columns" and value is not None:
+                value = self._serialize_skip_stats_columns(value)  # ty: ignore[invalid-argument-type]
             self._pytable.set_metadata(
                 key,
                 _serialize_metadata_value(value),  # ty: ignore[invalid-argument-type]
             )
+
+    def _serialize_skip_stats_columns(self, columns: str | Sequence[str]) -> str | None:
+        # NOTE: Like DuckDB, we reference columns by their field IDs such that the option is
+        #  retained when columns are renamed.
+        if isinstance(columns, str):
+            columns = [columns]
+        field_ids = {column.name: column.field_id for column in self.schema.columns}
+        if unknown := [column for column in columns if column not in field_ids]:
+            raise ValueError(f"cannot skip statistics for unknown columns {unknown}")
+        if not columns:
+            return None
+        return ",".join(str(field_ids[column]) for column in columns)
 
     # ------------------------------------------------------------------------------------------- #
     #                                         MAINTENANCE                                         #
