@@ -41,9 +41,11 @@ pub(super) fn column_type_for_data_type(data_type: &DataType) -> ColumnType {
         }
         DataType::Time => ColumnType::Time,
         DataType::TimeTz => ColumnType::custom("TIMETZ"),
-        DataType::Date | DataType::Timestamp { .. } | DataType::TimestampTz => {
-            ColumnType::String(Default::default())
-        }
+        DataType::TimeNs
+        | DataType::Date
+        | DataType::Timestamp { .. }
+        | DataType::TimestampTz
+        | DataType::TimestampTzNs => ColumnType::String(Default::default()),
         DataType::Interval => ColumnType::Interval(None, None),
         // NOTE: Variants are stored in their Parquet encoding
         DataType::Varchar | DataType::Json | DataType::Blob | DataType::Variant => {
@@ -205,7 +207,7 @@ impl TypeDecoder for PostgresDialect {
         Ok(row.try_get(name)?)
     }
 
-    fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>> {
+    fn decode_text<'r>(row: &'r Self::Row, name: &str) -> DucklakeResult<Option<&'r str>> {
         Ok(row.try_get(name)?)
     }
 }
@@ -321,7 +323,7 @@ impl TypeEncoder for PostgresDialect {
         value
     }
 
-    fn encode_text(value: Option<&str>) -> impl Bindable<Self::Database> {
-        value.map(str::to_string)
+    fn encode_text(value: Option<String>) -> impl Bindable<Self::Database> {
+        value
     }
 }

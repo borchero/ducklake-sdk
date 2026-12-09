@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::DucklakeResult;
 use crate::primitives::{Interval, TimeWithTimezone};
+use crate::spec::literals::Literal;
 
 /* ---------------------------------- STEP 1: DATABASE -> RUST --------------------------------- */
 
@@ -47,7 +48,12 @@ pub(in crate::db) trait TypeDecoder: Send + Sync + 'static {
     /// Decodes a column whose value is always serialized as text by the underlying
     /// database (used to decode nested types — lists, structs, maps). This might be
     /// different to strings which might be stored as native text of binary.
-    fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>>;
+    fn decode_text<'r>(row: &'r Self::Row, name: &str) -> DucklakeResult<Option<&'r str>>;
+
+    /// Decodes a value which is stored as its literal representation in a text column.
+    fn decode_literal<T: Literal>(row: &Self::Row, name: &str) -> DucklakeResult<Option<T>> {
+        Self::decode_text(row, name)?.map(T::parse).transpose()
+    }
 }
 
 /* ----------------------------------- STEP 2: RUST -> ARROW ----------------------------------- */

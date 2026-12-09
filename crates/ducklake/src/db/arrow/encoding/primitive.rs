@@ -150,8 +150,12 @@ macro_rules! primitive_time_unit_extractor {
     };
 }
 
-primitive_time_unit_extractor! {TimeMicrosecondArrayExtractor, arrow_array::Time64MicrosecondArray, NaiveTime, encode_time, TimeUnit::Microsecond}
-primitive_time_unit_extractor! {TimeNanosecondArrayExtractor, arrow_array::Time64NanosecondArray, NaiveTime, encode_time, TimeUnit::Nanosecond}
+primitive_time_unit_extractor! {TimeArrayExtractor, arrow_array::Time64MicrosecondArray, NaiveTime, encode_time, TimeUnit::Microsecond}
+
+// NOTE: Values with nanosecond precision are stored as text since no catalog database supports
+//  nanosecond precision natively.
+primitive_time_unit_extractor! {TimeNsArrayExtractor, arrow_array::Time64NanosecondArray, NaiveTime, encode_literal, TimeUnit::Nanosecond}
+primitive_time_unit_extractor! {TimestampTzNsArrayExtractor, arrow_array::TimestampNanosecondArray, DateTime<Utc>, encode_literal, TimeUnit::Nanosecond}
 
 /* ----------------------------------------- TIMESTAMP ----------------------------------------- */
 

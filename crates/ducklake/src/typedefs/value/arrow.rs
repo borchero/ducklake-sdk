@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use arrow_array::*;
+use arrow_schema::TimeUnit;
 
 use super::Value;
 use crate::io::arrow::conversion::{IntoPhysical, IntoPhysicalWithContext};
@@ -38,7 +39,11 @@ impl Value {
                     .with_precision_and_scale(38, v.scale() as i8)?,
             ),
             Value::Date(v) => Arc::new(Date32Array::from_value(v.into_physical(), 1)),
-            Value::Time(v) => Arc::new(Time64MicrosecondArray::from_value(v.into_physical(), 1)),
+            // NOTE: Times are built with nanosecond precision and cast to the target precision.
+            Value::Time(v) => Arc::new(Time64NanosecondArray::from_value(
+                v.into_physical_with_context(&TimeUnit::Nanosecond),
+                1,
+            )),
             Value::Timestamp(v) => {
                 let DataType::Timestamp { precision } = dtype else {
                     return Err(DucklakeError::SchemaError(
@@ -50,9 +55,16 @@ impl Value {
                     1,
                 ))
             }
-            Value::TimestampTz(v) => Arc::new(
-                TimestampMicrosecondArray::from_value(v.into_physical(), 1).with_timezone("UTC"),
-            ),
+            Value::TimestampTz(v) => {
+                let unit = match dtype {
+                    DataType::TimestampTzNs => TimeUnit::Nanosecond,
+                    _ => TimeUnit::Microsecond,
+                };
+                Arc::new(Int64Array::from_value(
+                    v.naive_utc().into_physical_with_context(&unit),
+                    1,
+                ))
+            }
             Value::Interval(v) => Arc::new(IntervalMonthDayNanoArray::from_value(
                 v.clone().into_physical(),
                 1,
@@ -95,6 +107,10 @@ mod tests {
     #[rstest]
     #[case::decimal(DataType::Decimal { precision: 6, scale: 2 }, Value::Decimal(rust_decimal::Decimal::new(123, 1)))]
     #[case::timestamp(DataType::Timestamp { precision: crate::TimestampPrecision::Nanoseconds }, Value::Timestamp(chrono::DateTime::from_timestamp(-123, 456_789).unwrap().naive_utc()))]
+    #[case::time(DataType::Time, Value::Time(chrono::NaiveTime::from_hms_micro_opt(1, 2, 3, 456_789).unwrap()))]
+    #[case::time_ns(DataType::TimeNs, Value::Time(chrono::NaiveTime::from_hms_nano_opt(1, 2, 3, 456_789_123).unwrap()))]
+    #[case::timestamp_tz(DataType::TimestampTz, Value::TimestampTz(chrono::DateTime::from_timestamp(253_402_300_799, 999_999_000).unwrap()))]
+    #[case::timestamp_tz_ns(DataType::TimestampTzNs, Value::TimestampTz(chrono::DateTime::from_timestamp(-123, 456_789_123).unwrap()))]
     #[case::string(DataType::Varchar, Value::Varchar("a default string longer than twelve bytes".into()))]
     fn broadcast_defaults(#[case] dtype: DataType, #[case] value: Value) {
         // Arrange

@@ -1,11 +1,10 @@
 use arrow_array::{Array, ArrayRef, LargeListArray, MapArray, StructArray};
-use arrow_schema::Field;
 use indexmap::IndexMap;
 use sqlx::Arguments;
 
 use super::{ArrayExtractor, TypeEncoder, factory};
-use crate::DucklakeResult;
 use crate::spec::literals::{Element, Literal};
+use crate::{Column, DucklakeResult};
 
 /* -------------------------------------------- LIST ------------------------------------------- */
 
@@ -15,13 +14,13 @@ pub(super) struct LargeListArrayExtractor<E: TypeEncoder> {
 }
 
 impl<E: TypeEncoder> LargeListArrayExtractor<E> {
-    pub(super) fn new(array: &ArrayRef, inner_field: &Field) -> DucklakeResult<Self> {
+    pub(super) fn new(array: &ArrayRef, inner: &Column) -> DucklakeResult<Self> {
         let array = array
             .as_any()
             .downcast_ref::<LargeListArray>()
             .unwrap()
             .clone();
-        let inner = factory::make_column_encoder::<E>(inner_field, array.values().clone())?;
+        let inner = factory::make_column_encoder::<E>(inner, array.values().clone())?;
         Ok(Self { array, inner })
     }
 
@@ -42,7 +41,7 @@ impl<E: TypeEncoder> LargeListArrayExtractor<E> {
 impl<E: TypeEncoder> ArrayExtractor<E> for LargeListArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
         let text = ArrayExtractor::<E>::extract_text(self, row_idx);
-        args.add(E::encode_text(text.as_deref()))
+        args.add(E::encode_text(text))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
@@ -64,7 +63,7 @@ pub(super) struct StructArrayExtractor<E: TypeEncoder> {
 }
 
 impl<E: TypeEncoder> StructArrayExtractor<E> {
-    pub(super) fn new(array: &ArrayRef, fields: &[arrow_schema::Field]) -> DucklakeResult<Self> {
+    pub(super) fn new(array: &ArrayRef, fields: &[Column]) -> DucklakeResult<Self> {
         let array = array
             .as_any()
             .downcast_ref::<StructArray>()
@@ -75,7 +74,7 @@ impl<E: TypeEncoder> StructArrayExtractor<E> {
             .enumerate()
             .map(|(i, f)| {
                 factory::make_column_encoder::<E>(f, array.column(i).clone())
-                    .map(|enc| (f.name().clone(), enc))
+                    .map(|enc| (f.name.clone(), enc))
             })
             .collect::<DucklakeResult<Vec<_>>>()?;
         Ok(Self { array, children })
@@ -97,7 +96,7 @@ impl<E: TypeEncoder> StructArrayExtractor<E> {
 impl<E: TypeEncoder> ArrayExtractor<E> for StructArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
         let text = ArrayExtractor::<E>::extract_text(self, row_idx);
-        args.add(E::encode_text(text.as_deref()))
+        args.add(E::encode_text(text))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
@@ -120,15 +119,10 @@ pub(super) struct MapArrayExtractor<E: TypeEncoder> {
 }
 
 impl<E: TypeEncoder> MapArrayExtractor<E> {
-    pub(super) fn new(
-        array: &ArrayRef,
-        key_field: &Field,
-        value_field: &Field,
-    ) -> DucklakeResult<Self> {
+    pub(super) fn new(array: &ArrayRef, key: &Column, value: &Column) -> DucklakeResult<Self> {
         let array = array.as_any().downcast_ref::<MapArray>().unwrap().clone();
-        let key_encoder = factory::make_column_encoder::<E>(key_field, array.keys().clone())?;
-        let value_encoder =
-            factory::make_column_encoder::<E>(value_field, array.values().clone())?;
+        let key_encoder = factory::make_column_encoder::<E>(key, array.keys().clone())?;
+        let value_encoder = factory::make_column_encoder::<E>(value, array.values().clone())?;
         Ok(Self {
             array,
             key_encoder,
@@ -157,7 +151,7 @@ impl<E: TypeEncoder> MapArrayExtractor<E> {
 impl<E: TypeEncoder> ArrayExtractor<E> for MapArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
         let text = ArrayExtractor::<E>::extract_text(self, row_idx);
-        args.add(E::encode_text(text.as_deref()))
+        args.add(E::encode_text(text))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }

@@ -36,10 +36,12 @@ pub(super) fn column_type_for_data_type(data_type: &DataType) -> ColumnType {
         | DataType::Float64
         | DataType::Decimal { .. }
         | DataType::Time
+        | DataType::TimeNs
         | DataType::TimeTz
         | DataType::Date
         | DataType::Timestamp { .. }
         | DataType::TimestampTz
+        | DataType::TimestampTzNs
         | DataType::Interval
         | DataType::Varchar
         | DataType::Json
@@ -172,7 +174,7 @@ impl TypeDecoder for SqliteDialect {
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
-    fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>> {
+    fn decode_text<'r>(row: &'r Self::Row, name: &str) -> DucklakeResult<Option<&'r str>> {
         Ok(row.try_get(name)?)
     }
 }
@@ -281,8 +283,8 @@ impl TypeEncoder for SqliteDialect {
         value.as_ref().map(Literal::format)
     }
 
-    fn encode_text(value: Option<&str>) -> impl Bindable<Self::Database> {
-        value.map(str::to_string)
+    fn encode_text(value: Option<String>) -> impl Bindable<Self::Database> {
+        value
     }
 }
 
