@@ -27,19 +27,29 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="local",
         help="The storage backend to run tests against.",
     )
+    parser.addoption(
+        "--spec-version",
+        choices=["1.0", "1.1"],
+        default="1.1",
+        help="The version of the DuckLake specification that new catalogs implement.",
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     catalog = config.getoption("--catalog")
     storage = config.getoption("--storage")
+    spec_version = config.getoption("--spec-version")
     for item in items:
         # Skip tests based on `skip_config`
         for marker in item.iter_markers():
             if marker.name == "skip_config":
                 skip_catalog = marker.kwargs.get("catalog")
                 skip_storage = marker.kwargs.get("storage")
-                if (skip_catalog is None or skip_catalog == catalog) and (
-                    skip_storage is None or skip_storage == storage
+                skip_spec_version = marker.kwargs.get("spec_version")
+                if (
+                    (skip_catalog is None or skip_catalog == catalog)
+                    and (skip_storage is None or skip_storage == storage)
+                    and (skip_spec_version is None or skip_spec_version == spec_version)
                 ):
                     reason = marker.kwargs.get("reason", "skipped by skip_config marker")
                     item.add_marker(pytest.mark.skip(reason=reason))
@@ -49,6 +59,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             if catalog == "mysql":
                 reason = "The DuckDB MySQL connector is unreliable."
                 item.add_marker(pytest.mark.skip(reason=reason))
+
+
+# ------------------------------------------- OPTIONS ------------------------------------------- #
+
+
+@pytest.fixture(scope="session")
+def spec_version(request: pytest.FixtureRequest) -> str:
+    return request.config.getoption("--spec-version")
 
 
 # ------------------------------------------- CATALOG ------------------------------------------- #
@@ -87,20 +105,20 @@ def storage_path(storage: str, tmp_path: Path) -> Iterator[str]:
 
 
 @pytest.fixture()
-def ducklake(catalog_url: str, storage_path: str) -> Iterator[dl.Ducklake]:
-    with dl.create(catalog_url, data_path=storage_path) as ducklake:
+def ducklake(catalog_url: str, storage_path: str, spec_version: str) -> Iterator[dl.Ducklake]:
+    with dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as ducklake:
         yield ducklake
 
 
 @pytest.fixture(scope="session")
-def shared_ducklake(catalog: str, storage: str) -> Iterator[dl.Ducklake]:
+def shared_ducklake(catalog: str, storage: str, spec_version: str) -> Iterator[dl.Ducklake]:
     from _testutils import make_catalog_url, make_storage_path
 
     with (
         tempfile.TemporaryDirectory() as tmpdir,
         make_catalog_url(catalog, Path(tmpdir)) as catalog_url,
         make_storage_path(storage, Path(tmpdir)) as storage_path,
-        dl.create(catalog_url, data_path=storage_path) as ducklake,
+        dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as ducklake,
     ):
         yield ducklake
 

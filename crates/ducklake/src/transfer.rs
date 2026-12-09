@@ -80,6 +80,7 @@ impl Table {
         // Scan the table
         let scan = scan::scan_table_for_transfer(
             self.conn.pool(),
+            self.conn.spec_version(),
             self.id,
             snapshot,
             self.conn.snapshot_cache(),

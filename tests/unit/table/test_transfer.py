@@ -23,11 +23,13 @@ def transfer_target_url(catalog: str, tmp_path: Path) -> Iterator[str]:
 
 @pytest.fixture()
 def transfer_target(
-    transfer_target_url: str, storage: str, tmp_path: Path
+    transfer_target_url: str, storage: str, spec_version: str, tmp_path: Path
 ) -> Iterator[dl.Ducklake]:
     with (
         make_storage_path(storage, tmp_path) as storage_path,
-        dl.create(transfer_target_url, data_path=storage_path) as ducklake,
+        dl.create(
+            transfer_target_url, data_path=storage_path, _spec_version=spec_version
+        ) as ducklake,
     ):
         yield ducklake
 
@@ -125,6 +127,7 @@ def test_copy_to_local_data_path(
     transfer_target_url: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    spec_version: str,
     relative_path: bool,
 ) -> None:
     # Arrange
@@ -134,7 +137,7 @@ def test_copy_to_local_data_path(
     ducklake._duckdb_connection.execute(f"DELETE FROM {source.name} WHERE x = 1")
     monkeypatch.chdir(tmp_path)
     data_path = "target_data" if relative_path else str(tmp_path / "target_data")
-    with dl.create(transfer_target_url, data_path=data_path) as target:
+    with dl.create(transfer_target_url, data_path=data_path, _spec_version=spec_version) as target:
         # Act
         copied = ducklake.copy_tables([source], target)[0]
 
@@ -193,7 +196,7 @@ def test_transfer_is_atomic_when_target_exists(
 
 
 def test_transfer_rejects_tables_from_different_catalogs(
-    ducklake: dl.Ducklake, transfer_target: dl.Ducklake, tmp_path: Path
+    ducklake: dl.Ducklake, transfer_target: dl.Ducklake, spec_version: str, tmp_path: Path
 ) -> None:
     # Arrange
     first = ducklake.create_table("first", {"x": dl.Int64()})
@@ -202,7 +205,7 @@ def test_transfer_rejects_tables_from_different_catalogs(
     with (
         make_catalog_url("sqlite", other_path) as catalog_url,
         make_storage_path("local", other_path) as storage_path,
-        dl.create(catalog_url, data_path=storage_path) as other,
+        dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as other,
     ):
         second = other.create_table("second", {"y": dl.Varchar()})
 

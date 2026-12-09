@@ -100,10 +100,12 @@ def test_read_polars_with_file_paths(shared_ducklake: dl.Ducklake, random_table_
 
 
 def test_read_polars_uses_connection_time_zone(
-    catalog_url: str, storage_path: str, random_table_name: str
+    catalog_url: str, storage_path: str, spec_version: str, random_table_name: str
 ) -> None:
     # Arrange
-    ducklake = dl.create(catalog_url, data_path=storage_path, time_zone="Europe/Berlin")
+    ducklake = dl.create(
+        catalog_url, data_path=storage_path, time_zone="Europe/Berlin", _spec_version=spec_version
+    )
     table = ducklake.create_table(random_table_name, {"x": dl.TimestampTz()})
     df = pl.DataFrame(
         {
@@ -129,10 +131,12 @@ def test_read_polars_uses_connection_time_zone(
 
 
 def test_read_polars_applies_time_zone_to_nested_timestamps(
-    catalog_url: str, storage_path: str, random_table_name: str
+    catalog_url: str, storage_path: str, spec_version: str, random_table_name: str
 ) -> None:
     # Arrange
-    ducklake = dl.create(catalog_url, data_path=storage_path, time_zone="Europe/Berlin")
+    ducklake = dl.create(
+        catalog_url, data_path=storage_path, time_zone="Europe/Berlin", _spec_version=spec_version
+    )
     table = ducklake.create_table(
         random_table_name,
         {"events": dl.List(dl.Struct({"at": dl.TimestampTz()}))},

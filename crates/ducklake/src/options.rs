@@ -10,6 +10,7 @@ pub struct CreateOptions {
     pub(crate) storage_options: Vec<(String, String)>,
     pub(crate) time_zone: chrono_tz::Tz,
     pub(crate) database_options: DatabaseOptions,
+    pub(crate) spec_version: crate::spec::SpecVersion,
 }
 
 impl CreateOptions {
@@ -22,7 +23,26 @@ impl CreateOptions {
             storage_options: Vec::new(),
             time_zone: chrono_tz::UTC,
             database_options: DatabaseOptions::default(),
+            spec_version: crate::spec::SpecVersion::LATEST,
         }
+    }
+
+    /// Set the version of the DuckLake specification that the catalog is created with.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::DucklakeError::UnsupportedVersion`] if the version does not exist or
+    /// cannot be used without upgrading the catalog.
+    #[doc(hidden)]
+    pub fn with_spec_version(mut self, version: &str) -> crate::DucklakeResult<Self> {
+        let spec_version = version.parse::<crate::spec::SpecVersion>()?;
+        if !spec_version.is_current() {
+            return Err(crate::DucklakeError::UnsupportedVersion(
+                version.to_string(),
+            ));
+        }
+        self.spec_version = spec_version;
+        Ok(self)
     }
 
     /// Set whether Parquet files written to this catalog must be encrypted (default: false).
@@ -124,7 +144,11 @@ impl ConnectOptions {
         Ok(self)
     }
 
-    /// Set whether to automatically upgrade the catalog if the catalog version is outdated.
+    /// Set whether to upgrade the catalog to the latest version of the DuckLake specification.
+    ///
+    /// Catalogs implementing DuckLake v1.0 or newer can be used without upgrading them; features
+    /// that require a newer version of the specification are unavailable for such catalogs.
+    /// Catalogs implementing older versions must be upgraded. Upgrades are irreversible.
     pub fn with_upgrade(mut self, upgrade: bool) -> Self {
         self.upgrade = upgrade;
         self

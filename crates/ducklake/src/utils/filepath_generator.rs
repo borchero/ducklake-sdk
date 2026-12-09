@@ -33,8 +33,10 @@ impl DataFilePathGenerator {
         } else {
             let mut components = Vec::with_capacity(partition_values.len() + 1);
             for (col, val) in partition_values {
-                let val_str = Value::to_string_opt(val.as_ref());
-                let encoded = utf8_percent_encode(&val_str, ENCODE_SET);
+                let encoded = match val {
+                    Some(val) => utf8_percent_encode(&val.to_string(), ENCODE_SET).to_string(),
+                    None => io::hive::HIVE_DEFAULT_PARTITION.to_string(),
+                };
                 components.push(format!("{}={}", col, encoded));
             }
             components.push(Self::last_path_component());
@@ -115,7 +117,7 @@ mod tests {
         let mut partitions = IndexMap::new();
         partitions.insert("year".to_string(), None);
         let path = generator.generate_relative(&partitions);
-        assert!(path.starts_with("year=NULL/ducklake-"));
+        assert!(path.starts_with("year=__HIVE_DEFAULT_PARTITION__/ducklake-"));
     }
 
     #[test]

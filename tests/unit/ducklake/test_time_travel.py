@@ -134,10 +134,10 @@ def test_time_travel_list_snapshots_returns_only_traveled(
 
 
 def test_time_travel_connect_at(
-    catalog_url: str, storage_path: str, random_table_name: str
+    catalog_url: str, storage_path: str, spec_version: str, random_table_name: str
 ) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=storage_path) as ducklake:
+    with dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version) as ducklake:
         table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
         table.sink_polars(pl.LazyFrame({"x": [1, 2, 3]}))
         snapshot_id = ducklake.get_latest_snapshot().id

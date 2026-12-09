@@ -13,6 +13,8 @@ pub struct DataFileStatistics {
     pub file_size_bytes: Option<usize>,
     /// The size of the data file's footer in bytes.
     pub footer_size_bytes: Option<usize>,
+    /// The number of row groups in the data file.
+    pub num_row_groups: Option<usize>,
     /// Per-column statistics, keyed by field ID.
     pub column_stats: HashMap<i64, FileColumnStats>,
 }

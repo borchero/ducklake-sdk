@@ -9,7 +9,7 @@ platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]
 [dependencies]
 
 [feature.optionals.dependencies]
-duckdb = ">=1.5.3"
+duckdb = ">=2.0.1"
 duckdb-engine = "*"
 # NOTE: This is the oldest supported polars version. It should always match the version in
 # feature.polars-minimal. The latest polars version is in feature.polars-latest.
@@ -192,6 +192,10 @@ duckdb-cli = "=1.5.1"
 duckdb = "=1.5.3"
 duckdb-cli = "=1.5.3"
 
+[feature.ducklake-v1-1.dependencies]
+duckdb = "=2.0.1"
+duckdb-cli = "=2.0.1"
+
 # ----------------------------------------------------------------------------------------------- #
 #                                           ENVIRONMENTS                                          #
 # ----------------------------------------------------------------------------------------------- #
@@ -218,3 +222,4 @@ ducklake-v0-2 = { features = ["ducklake", "ducklake-v0-2"], no-default-feature =
 ducklake-v0-3 = { features = ["ducklake", "ducklake-v0-3"], no-default-feature = true }
 ducklake-v0-4 = { features = ["ducklake", "ducklake-v0-4"], no-default-feature = true }
 ducklake-v1-0 = { features = ["ducklake", "ducklake-v1-0"], no-default-feature = true }
+ducklake-v1-1 = { features = ["ducklake", "ducklake-v1-1"], no-default-feature = true }

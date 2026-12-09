@@ -5,9 +5,13 @@ from _testutils import storage_file_exists
 import ducklake as dl
 
 
-def test_delete(catalog_url: str, storage_path: str, catalog_engine: sa.Engine) -> None:
+def test_delete(
+    catalog_url: str, storage_path: str, spec_version: str, catalog_engine: sa.Engine
+) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=f"{storage_path}/lake") as lake:
+    with dl.create(
+        catalog_url, data_path=f"{storage_path}/lake", _spec_version=spec_version
+    ) as lake:
         table = lake.create_table("data", {"x": dl.Int64()})
         table.sink_polars(pl.LazyFrame({"x": [1, 2, 3]}))
         files = [file.path for file in table.scan().data_files]

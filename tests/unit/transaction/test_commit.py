@@ -221,7 +221,11 @@ def test_inline_write_then_add_unsupported_type_rejects_commit(
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize("inline_first", [False, True], ids=["file-first", "inline-first"])
 def test_mixed_writes_allocate_row_ids_in_request_order(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine, existing_table: bool, inline_first: bool
+    ducklake: dl.Ducklake,
+    catalog_engine: sa.Engine,
+    spec_version: str,
+    existing_table: bool,
+    inline_first: bool,
 ) -> None:
     # Arrange
     inline_data = pl.DataFrame({"x": [1, 2]})
@@ -247,12 +251,9 @@ def test_mixed_writes_allocate_row_ids_in_request_order(
         inline_name = connection.scalar(
             sa.text("SELECT table_name FROM ducklake_inlined_data_tables")
         )
-        inline_table = sa.table(inline_name, sa.column("row_id"))
-        inline_ids = (
-            connection.execute(sa.select(inline_table.c.row_id).order_by(inline_table.c.row_id))
-            .scalars()
-            .all()
-        )
+        row_id_name = "row_id" if spec_version == "1.0" else "_ducklake_row_id"
+        row_id = sa.table(inline_name, sa.column(row_id_name)).c[row_id_name]
+        inline_ids = connection.execute(sa.select(row_id).order_by(row_id)).scalars().all()
     assert file_start == (2 if inline_first else 0)
     assert inline_ids == ([0, 1] if inline_first else [3, 4])
 

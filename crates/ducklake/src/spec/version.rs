@@ -1,4 +1,7 @@
-use crate::DucklakeError;
+use sea_query::{ExprTrait, Query, SelectStatement};
+
+use super::{ducklake_metadata, metadata};
+use crate::{DucklakeError, DucklakeResult};
 
 /// A version of the DuckLake specification.
 #[derive(
@@ -24,11 +27,13 @@ pub(crate) enum SpecVersion {
     V0_4,
     #[strum(serialize = "1.0")]
     V1_0,
+    #[strum(serialize = "1.1")]
+    V1_1,
 }
 
 impl SpecVersion {
     /// The most recent version of the specification. New catalogs are created with this version.
-    pub(crate) const LATEST: Self = Self::V1_0;
+    pub(crate) const LATEST: Self = Self::V1_1;
 
     /// The oldest version of the specification that can be used without upgrading the catalog.
     pub(crate) const MIN_CURRENT: Self = Self::V1_0;
@@ -42,6 +47,27 @@ impl SpecVersion {
     pub(crate) fn is_current(self) -> bool {
         self >= Self::MIN_CURRENT
     }
+
+    /// Check that the provided catalog version matches this version or raise a mismatch error.
+    pub(crate) fn check_matches_catalog(self, catalog_version: &str) -> DucklakeResult<()> {
+        if catalog_version != self.as_str() {
+            Err(DucklakeError::CatalogVersionChanged {
+                current: self.to_string(),
+                new: catalog_version.to_string(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Query the specification version stored in the catalog as a single (nullable) value.
+pub(crate) fn catalog_version_query() -> SelectStatement {
+    Query::select()
+        .expr(ducklake_metadata::Column::Value.col().max())
+        .from(ducklake_metadata::Table)
+        .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
+        .to_owned()
 }
 
 fn unsupported_version(version: &str) -> DucklakeError {
