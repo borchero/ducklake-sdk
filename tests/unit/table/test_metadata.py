@@ -1,3 +1,5 @@
+import pytest
+
 import ducklake as dl
 
 
@@ -8,6 +10,8 @@ def test_default_table_metadata(shared_ducklake: dl.Ducklake, random_table_name:
     # Assert
     assert table.metadata["data_inlining_row_limit"] == 10
     assert table.metadata["parquet_compression"] == "snappy"
+    assert table.metadata["sort_on_insert"] is True
+    assert table.metadata["skip_stats_columns"] == []
 
 
 def test_table_metadata_overwrite(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
@@ -100,3 +104,58 @@ def test_table_metadata_boolean_setting(
 
     # Assert
     assert table.metadata["auto_compact"] is False
+
+
+def test_table_metadata_skip_stats_columns(
+    shared_ducklake: dl.Ducklake, random_table_name: str
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(
+        random_table_name, {"x": dl.Int64(), "y": dl.Varchar(), "z": dl.Float64()}
+    )
+
+    # Act
+    table.set_metadata(skip_stats_columns=["z", "y"])
+
+    # Assert
+    assert table.metadata["skip_stats_columns"] == ["y", "z"]
+
+
+def test_table_metadata_skip_stats_columns_follow_renames(
+    shared_ducklake: dl.Ducklake, random_table_name: str
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64(), "y": dl.Varchar()})
+    table.set_metadata(skip_stats_columns=["y"])
+
+    # Act
+    table.rename_column("y", "w")
+
+    # Assert
+    assert table.metadata["skip_stats_columns"] == ["w"]
+
+
+@pytest.mark.parametrize("value", [None, []])
+def test_table_metadata_skip_stats_columns_reset(
+    shared_ducklake: dl.Ducklake, random_table_name: str, value: list[str] | None
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table.set_metadata(skip_stats_columns=["x"])
+
+    # Act
+    table.set_metadata(skip_stats_columns=value)
+
+    # Assert
+    assert table.metadata["skip_stats_columns"] == []
+
+
+def test_table_metadata_skip_stats_columns_unknown_column(
+    shared_ducklake: dl.Ducklake, random_table_name: str
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
+
+    # Act & Assert
+    with pytest.raises(ValueError, match="unknown columns"):
+        table.set_metadata(skip_stats_columns=["x", "missing"])
