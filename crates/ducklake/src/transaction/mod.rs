@@ -343,7 +343,6 @@ impl<'a> Transaction<'a> {
 
         // Only at this point, we start the database transaction and persist changes
         let mut tx = pool.begin().await?;
-        Self::ensure_catalog_version(&mut tx, state.spec_version()).await?;
         changes.persist(&mut tx, state).await?;
         let snapshot_info =
             Self::finalize_commit(&mut tx, state, &applied_changes, author_info).await?;
@@ -355,17 +354,6 @@ impl<'a> Transaction<'a> {
         tx.commit().await?;
 
         Ok(snapshot_info)
-    }
-
-    /// Ensure that the catalog was not upgraded by another connection: changes are persisted in
-    /// the layout of the provided specification version. As upgrades do not create snapshots,
-    /// this is not detected by the snapshot that the transaction builds on.
-    async fn ensure_catalog_version(
-        tx: &mut db::Transaction<'_>,
-        spec_version: SpecVersion,
-    ) -> DucklakeResult<()> {
-        let (version,): (String,) = tx.fetch_one(&catalog_version_query()).await?;
-        spec_version.check_matches_catalog(&version)
     }
 
     async fn finalize_commit(
