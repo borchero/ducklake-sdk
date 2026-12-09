@@ -236,7 +236,7 @@ jobs:
 
   benchmark-py:
     name: Benchmark (Python)
-    runs-on: ubuntu-latest
+    runs-on: codspeed-macro-arm64-graviton-ubuntu-22-04
     timeout-minutes: 60
     permissions:
       contents: read
