@@ -5,6 +5,7 @@ use itertools::Itertools;
 use sea_query::{Asterisk, ExprTrait, Query};
 
 use super::*;
+use crate::db::sea_query_ext::CreatableEntity;
 use crate::spec::*;
 use crate::{db, io};
 
@@ -18,6 +19,15 @@ macro_rules! snapshot_query {
                 $entity::Column::EndSnapshot.col(),
                 $snapshot_id,
             )
+            .to_owned()
+    };
+}
+
+// NOTE: DuckDB removes tags by recording them with a NULL value.
+macro_rules! tag_snapshot_query {
+    ($entity:ident, $snapshot_id:expr) => {
+        snapshot_query!($entity, $snapshot_id)
+            .and_where($entity::Column::Value.col().is_not_null())
             .to_owned()
     };
 }
@@ -38,7 +48,11 @@ impl Catalog {
 
     /// Load the current catalog from the DuckLake catalog database referenced by the pool, at the
     /// given snapshot.
-    pub(crate) async fn load(pool: &db::Pool, snapshot_id: i64) -> DucklakeResult<Self> {
+    pub(crate) async fn load(
+        pool: &db::Pool,
+        spec_version: SpecVersion,
+        snapshot_id: i64,
+    ) -> DucklakeResult<Self> {
         // Fetch all relevant data in parallel. Since we're using snapshot filtering,
         // we don't need a transaction for consistency - each query filters by the same
         // snapshot_id which ensures we get a consistent view of the data.
@@ -70,8 +84,9 @@ impl Catalog {
             )
             .to_owned();
         let columns_query = snapshot_query!(ducklake_column, snapshot_id);
-        let tags_query = snapshot_query!(ducklake_tag, snapshot_id);
-        let column_tags_query = snapshot_query!(ducklake_column_tag, snapshot_id);
+        let tags_query = tag_snapshot_query!(ducklake_tag, snapshot_id);
+        let column_tags_query = tag_snapshot_query!(ducklake_column_tag, snapshot_id);
+        let view_column_tags_query = tag_snapshot_query!(ducklake_view_column_tag, snapshot_id);
         let partition_infos_query = snapshot_query!(ducklake_partition_info, snapshot_id);
         let partition_columns_query = Query::select()
             .column(Asterisk)
@@ -108,6 +123,7 @@ impl Catalog {
             fetched_columns,
             fetched_tags,
             fetched_column_tags,
+            fetched_view_column_tags,
             fetched_partition_infos,
             fetched_partition_columns,
             fetched_sort_infos,
@@ -122,6 +138,7 @@ impl Catalog {
             Vec<DucklakeColumn>,
             Vec<DucklakeTag>,
             Vec<DucklakeColumnTag>,
+            Vec<DucklakeViewColumnTag>,
             Vec<DucklakePartitionInfo>,
             Vec<DucklakePartitionColumn>,
             Vec<DucklakeSortInfo>,
@@ -136,6 +153,13 @@ impl Catalog {
             pool.fetch_all(&columns_query),
             pool.fetch_all(&tags_query),
             pool.fetch_all(&column_tags_query),
+            async {
+                if DucklakeViewColumnTag::SINCE <= spec_version {
+                    pool.fetch_all(&view_column_tags_query).await
+                } else {
+                    Ok(Vec::new())
+                }
+            },
             pool.fetch_all(&partition_infos_query),
             pool.fetch_all(&partition_columns_query),
             pool.fetch_all(&sort_infos_query),
@@ -148,6 +172,16 @@ impl Catalog {
             .into_iter()
             .into_group_map_by(|c| c.table_id);
         let mut grouped_tags = fetched_tags.into_iter().into_group_map_by(|t| t.object_id);
+        let mut grouped_view_column_tags: HashMap<i64, HashMap<String, crate::Tags>> =
+            HashMap::new();
+        for tag in fetched_view_column_tags {
+            grouped_view_column_tags
+                .entry(tag.view_id)
+                .or_default()
+                .entry(tag.column_name.clone())
+                .or_default()
+                .insert(tag.into());
+        }
         let mut grouped_column_tags = fetched_column_tags
             .into_iter()
             .into_group_map_by(|ct| ct.table_id);
@@ -183,7 +217,11 @@ impl Catalog {
             &mut grouped_sort_expressions,
             &mut grouped_tags,
         )?;
-        catalog.set_views(fetched_views, &mut grouped_tags)?;
+        catalog.set_views(
+            fetched_views,
+            &mut grouped_tags,
+            &mut grouped_view_column_tags,
+        )?;
         catalog.set_macros(
             fetched_macros,
             &mut grouped_macro_impls,
@@ -332,6 +370,7 @@ impl Catalog {
         &mut self,
         views: Vec<DucklakeView>,
         tags: &mut HashMap<i64, Vec<DucklakeTag>>,
+        column_tags: &mut HashMap<i64, HashMap<String, crate::Tags>>,
     ) -> DucklakeResult<()> {
         for view in views {
             let view_name = view.view_name;
@@ -362,6 +401,7 @@ impl Catalog {
                     .remove(&view.view_id)
                     .map(|v| v.into_iter().map(crate::Tag::from).collect())
                     .unwrap_or_default(),
+                column_tags: column_tags.remove(&view.view_id).unwrap_or_default(),
             };
 
             // 3) Add the view to the catalog

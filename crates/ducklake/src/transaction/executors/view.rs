@@ -1,5 +1,6 @@
 use crate::catalog::{SchemaRef, ViewRef};
 use crate::spec::*;
+use crate::transaction::transaction_changes::TagChange;
 use crate::transaction::{CommitState, TransactionChanges};
 use crate::{DucklakeResult, db};
 
@@ -58,5 +59,37 @@ pub(crate) fn delete_view<'a>(
 
     changes.dropped_views.insert(view_id);
 
+    Ok(())
+}
+
+pub(crate) fn add_view_column_tag<'a>(
+    changes: &mut TransactionChanges,
+    state: &mut CommitState<'a>,
+    view_ref: &ViewRef,
+    column: &str,
+    tag: &crate::Tag,
+) -> DucklakeResult<()> {
+    let view_id = state.view_id(*view_ref);
+    changes
+        .view_column_tags
+        .entry((view_id, column.to_owned()))
+        .or_default()
+        .push(TagChange::set(tag));
+    Ok(())
+}
+
+pub(crate) fn remove_view_column_tag<'a>(
+    changes: &mut TransactionChanges,
+    state: &mut CommitState<'a>,
+    view_ref: &ViewRef,
+    column: &str,
+    key: &str,
+) -> DucklakeResult<()> {
+    let view_id = state.view_id(*view_ref);
+    changes
+        .view_column_tags
+        .entry((view_id, column.to_owned()))
+        .or_default()
+        .push(TagChange::unset(key));
     Ok(())
 }

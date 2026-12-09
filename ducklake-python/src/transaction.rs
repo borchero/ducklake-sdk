@@ -94,6 +94,29 @@ impl PyTransaction {
             .map_err(error::into_pyerr)
     }
 
+    fn add_view_column_tag(
+        &mut self,
+        name: Wrap<ducklake::QualifiedName>,
+        column: &str,
+        key: &str,
+        value: &str,
+    ) -> PyResult<()> {
+        self.tx()
+            .add_view_column_tag(name.0, column, key, value)
+            .map_err(error::into_pyerr)
+    }
+
+    fn remove_view_column_tag(
+        &mut self,
+        name: Wrap<ducklake::QualifiedName>,
+        column: &str,
+        key: &str,
+    ) -> PyResult<()> {
+        self.tx()
+            .remove_view_column_tag(name.0, column, key)
+            .map_err(error::into_pyerr)
+    }
+
     fn list_schemas(&mut self) -> Vec<String> {
         self.tx().list_schemas()
     }

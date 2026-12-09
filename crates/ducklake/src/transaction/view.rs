@@ -1,7 +1,8 @@
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
-use crate::spec::DUCKDB_DIALECT;
-use crate::{DucklakeError, DucklakeResult, QualifiedName, Tags, ViewInfo, view};
+use crate::db::sea_query_ext::CreatableEntity;
+use crate::spec::{DUCKDB_DIALECT, DucklakeViewColumnTag, SpecVersion, VersionedFeature};
+use crate::{DucklakeError, DucklakeResult, QualifiedName, Tag, Tags, ViewInfo, view};
 
 /* --------------------------------------------------------------------------------------------- */
 /*                                           LIFECYCLE                                           */
@@ -80,6 +81,72 @@ impl<'a> Transaction<'a> {
         view.delete();
         let change = Change::DeleteView {
             view_ref: view.ref_(),
+        };
+        self.changes.push(change);
+        Ok(())
+    }
+}
+
+/* ------------------------------------------- COLUMN ------------------------------------------ */
+
+/// Tags on the columns of views, introduced in DuckLake v1.1.
+struct ViewColumnTags;
+
+impl VersionedFeature for ViewColumnTags {
+    fn since(&self) -> SpecVersion {
+        DucklakeViewColumnTag::SINCE
+    }
+
+    fn describe(&self) -> String {
+        "tags on view columns".to_string()
+    }
+}
+
+impl<'a> Transaction<'a> {
+    /// Add a tag to a column of the view with the given name, overwriting any existing tag with
+    /// the same key.
+    ///
+    /// The column is referenced by its (case-insensitive) name and is not validated against the
+    /// view's query.
+    pub fn add_view_column_tag(
+        &mut self,
+        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        column: &str,
+        key: &str,
+        value: &str,
+    ) -> DucklakeResult<()> {
+        let name = name.try_into().map_err(|e| e.into())?;
+        self.spec_version.check_supports(&ViewColumnTags)?;
+        let tag = Tag {
+            key: key.to_string(),
+            value: value.to_string(),
+        };
+        let mut view = self.catalog_mut().view_mut(&name)?;
+        let column = view.add_column_tag(column, tag.clone());
+        let change = Change::AddViewColumnTag {
+            view_ref: view.ref_(),
+            column,
+            tag,
+        };
+        self.changes.push(change);
+        Ok(())
+    }
+
+    /// Remove a tag from a column of the view with the given name.
+    pub fn remove_view_column_tag(
+        &mut self,
+        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        column: &str,
+        key: &str,
+    ) -> DucklakeResult<()> {
+        let name = name.try_into().map_err(|e| e.into())?;
+        self.spec_version.check_supports(&ViewColumnTags)?;
+        let mut view = self.catalog_mut().view_mut(&name)?;
+        let column = view.remove_column_tag(column, key)?;
+        let change = Change::RemoveViewColumnTag {
+            view_ref: view.ref_(),
+            column,
+            key: key.to_string(),
         };
         self.changes.push(change);
         Ok(())

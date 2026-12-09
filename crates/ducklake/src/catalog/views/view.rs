@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::ops::Deref;
 
 use super::TryIntoRef;
-use crate::DucklakeError;
 use crate::catalog::{ArenaIdx, Catalog, CatalogView, ViewRef};
+use crate::{DucklakeError, DucklakeResult};
 
 pub(crate) struct ViewView<'a, C = &'a Catalog> {
     pub(super) catalog: C,
@@ -133,6 +134,10 @@ impl<'a, C: Deref<Target = Catalog>> ViewView<'a, C> {
     pub(crate) fn tags(&self) -> crate::Tags {
         self.inner().tags.clone()
     }
+
+    pub(crate) fn column_tags(&self) -> HashMap<String, crate::Tags> {
+        self.inner().column_tags.clone()
+    }
 }
 
 /* ------------------------------------------ MUTATION ----------------------------------------- */
@@ -147,6 +152,48 @@ impl<'a> ViewViewMut<'a> {
             }
             _ => panic!("view ID must not be overwritten"),
         }
+    }
+
+    /// Add a tag to the column with the provided name, overwriting any existing tag with the same
+    /// key. Returns the name of the column under which the tag is stored.
+    pub(crate) fn add_column_tag(&mut self, column: &str, tag: crate::Tag) -> String {
+        let column = self.column_tag_name(column);
+        let tags = self
+            .inner_mut()
+            .column_tags
+            .entry(column.clone())
+            .or_default();
+        super::upsert_tag(tags, tag);
+        column
+    }
+
+    /// Remove the tag with the provided key from the column with the provided name.
+    /// Returns the name of the column from which the tag was removed.
+    pub(crate) fn remove_column_tag(&mut self, column: &str, key: &str) -> DucklakeResult<String> {
+        let column = self.column_tag_name(column);
+        let column_tags = &mut self.inner_mut().column_tags;
+        let Some(tags) = column_tags.get_mut(&column) else {
+            return Err(DucklakeError::NotFound {
+                entity: "tag",
+                name: key.to_string(),
+            });
+        };
+        super::remove_tag(tags, key)?;
+        if tags.is_empty() {
+            column_tags.remove(&column);
+        }
+        Ok(column)
+    }
+
+    /// The name under which tags of the column with the provided name are stored. Like in DuckDB,
+    /// column names are case-insensitive.
+    fn column_tag_name(&self, column: &str) -> String {
+        self.inner()
+            .column_tags
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(column))
+            .cloned()
+            .unwrap_or_else(|| column.to_string())
     }
 
     /// Delete the view.

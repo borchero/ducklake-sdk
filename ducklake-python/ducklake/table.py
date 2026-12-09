@@ -404,7 +404,7 @@ class Table:
             key: The key of the tag.
 
         Raises:
-            ValueError: If no tag for the provided key exists.
+            NotFoundError: If no tag for the provided key exists.
         """
         self._pytable.remove_tag(key)
 
@@ -432,7 +432,7 @@ class Table:
             key: The key of the tag.
 
         Raises:
-            ValueError: If no tag for the provided key exists.
+            NotFoundError: If no tag for the provided key exists.
         """
         self._pytable.remove_column_tag(
             column if isinstance(column, str) else list(column),
