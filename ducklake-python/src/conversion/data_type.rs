@@ -13,6 +13,7 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
         let type_name = ob.get_type().qualname()?.to_string();
 
         let dtype = match type_name.as_str() {
+            "Null" => DataType::Null,
             "Boolean" => DataType::Boolean,
             "Int8" => DataType::Int8,
             "Int16" => DataType::Int16,
@@ -89,6 +90,7 @@ impl<'py> IntoPyObject<'py> for Wrap<DataType> {
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let dl = ducklake_module(py).bind(py);
         match &self.0 {
+            DataType::Null => dl.getattr("Null")?.call0(),
             DataType::Boolean => dl.getattr("Boolean")?.call0(),
             DataType::Int8 => dl.getattr("Int8")?.call0(),
             DataType::Int16 => dl.getattr("Int16")?.call0(),

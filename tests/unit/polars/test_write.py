@@ -271,6 +271,48 @@ def test_write_parquet_inline(
     assert not table_column_stats[2]["contains_null"]
 
 
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize(
+    "data_inlining_row_limit",
+    [
+        0,
+        pytest.param(
+            10,
+            marks=pytest.mark.skip_config(
+                catalog="mysql", reason="Data inlining is not yet supported for MySQL."
+            ),
+        ),
+    ],
+)
+def test_write_polars_null_types(ducklake: dl.Ducklake, data_inlining_row_limit: int) -> None:
+    # Arrange
+    ducklake.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
+    table = ducklake.create_table(
+        "test",
+        {
+            "x": dl.Int64(),
+            "n": dl.Null(),
+            "l": dl.List(dl.Null()),
+            "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
+        },
+    )
+    df = pl.DataFrame(
+        {
+            "x": [1, 2],
+            "n": [None, None],
+            "l": [[None, None], None],
+            "s": [{"n": None, "i": 1}, None],
+        },
+        schema=pl.Schema(table.schema),
+    )
+
+    # Act
+    table.write_polars(df)
+
+    # Assert
+    assert_frame_equal(table.read_polars().sort("x"), df)
+
+
 # ------------------------------------------ PARTITIONS ----------------------------------------- #
 
 

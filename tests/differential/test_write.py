@@ -5,6 +5,7 @@ import duckdb
 import polars as pl
 import pytest
 from _testutils import assert_ducklake_catalogs_equal
+from polars.testing import assert_frame_equal
 
 import ducklake as dl
 from ducklake.typedefs import _EpochPartitionTransform
@@ -197,3 +198,32 @@ def test_match_reference_write_epoch_partition(
         catalog_url,
         extra_ignored_columns=_BUCKET_PARTITION_IGNORED_COLUMNS,
     )
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+def test_match_reference_write_null_type(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    reference_data_inlining_row_limit: int,
+) -> None:
+    # Arrange
+    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
+    table = ducklake.create_table("test", {"x": dl.Int64(), "n": dl.Null()})
+    reference_duckdb_connection.execute('CREATE TABLE test (x BIGINT, n "NULL")')
+    data = pl.DataFrame({"x": [1, 2, 3], "n": [None] * 3}, schema={"x": pl.Int64, "n": pl.Null})
+
+    # Act
+    table.write_polars(data)
+    reference_duckdb_connection.execute("INSERT INTO test VALUES (1, NULL), (2, NULL), (3, NULL)")
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        # TODO: Properly compute `value_count`
+        extra_ignored_columns={"ducklake_file_column_stats": ["value_count"]},
+    )
+    assert_frame_equal(table.read_polars().sort("x"), data)

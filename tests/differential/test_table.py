@@ -1,4 +1,5 @@
 import duckdb
+import polars as pl
 import pytest
 from _testutils import assert_ducklake_catalogs_equal
 
@@ -213,3 +214,75 @@ def test_match_reference_table_alter(
     table.remove_column("x")
     reference_duckdb_connection.execute("ALTER TABLE test DROP COLUMN x")
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+
+
+# Data types containing NULL with their DuckDB type, a DuckDB value, and the value as read.
+_NULL_TYPES = [
+    pytest.param(dl.Null(), '"NULL"', "NULL", None, id="null"),
+    pytest.param(
+        dl.List(dl.Column("element", dl.Null(), field_id=3)),
+        '"NULL"[]',
+        "[NULL, NULL]",
+        [None, None],
+        id="null_list",
+    ),
+    pytest.param(
+        dl.Struct([dl.Column("n", dl.Null(), field_id=3)]),
+        'STRUCT(n "NULL")',
+        "{'n': NULL}",
+        {"n": None},
+        id="null_struct",
+    ),
+]
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize(
+    ("dtype", "sql_type"), [pytest.param(*p.values[:2], id=p.id) for p in _NULL_TYPES]
+)
+def test_match_reference_null_type_table_creation(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    dtype: dl.DataType,
+    sql_type: str,
+) -> None:
+    # Act
+    ducklake.create_table("test", {"x": dl.Int64(), "n": dtype})
+    reference_duckdb_connection.execute(f"CREATE TABLE test (x BIGINT, n {sql_type})")
+
+    # Assert
+    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize(("dtype", "sql_type", "sql_value", "value"), _NULL_TYPES)
+def test_read_reference_null_type(
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    dtype: dl.DataType,
+    sql_type: str,
+    sql_value: str,
+    value: object,
+    reference_data_inlining_row_limit: int,
+) -> None:
+    # Arrange
+    reference_duckdb_connection.execute(f"CREATE TABLE test (x BIGINT, n {sql_type})")
+    reference_duckdb_connection.execute(f"INSERT INTO test VALUES (1, NULL), (2, {sql_value})")
+
+    # Act
+    with dl.connect(reference_catalog_url) as reference_ducklake:
+        table = reference_ducklake.table("test")
+        columns = table.schema.columns
+        data = table.read_polars()
+
+    # Assert
+    assert columns == [
+        dl.Column("x", dl.Int64(), field_id=1),
+        dl.Column("n", dtype, field_id=2),
+    ]
+    assert data.schema == pl.Schema(dl.Schema(columns))
+    assert data.sort("x").to_dicts() == [{"x": 1, "n": None}, {"x": 2, "n": value}]

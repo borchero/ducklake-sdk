@@ -41,6 +41,7 @@ impl Column {
         const PARQUET_FIELD_ID_KEY: &str = "PARQUET:field_id";
 
         let data_type = match &self.dtype {
+            DataType::Null => ArrowDataType::Null,
             DataType::Boolean => ArrowDataType::Boolean,
             DataType::Int8 => ArrowDataType::Int8,
             DataType::Int16 => ArrowDataType::Int16,
@@ -149,6 +150,7 @@ impl Column {
         convert_child: &impl Fn(&ArrowField) -> Result<Column, DucklakeError>,
     ) -> Result<Self, DucklakeError> {
         let dtype = match field.data_type() {
+            ArrowDataType::Null => Ok(DataType::null()),
             ArrowDataType::Boolean => Ok(DataType::boolean()),
             ArrowDataType::Int8 => Ok(DataType::int8()),
             ArrowDataType::Int16 => Ok(DataType::int16()),

@@ -87,7 +87,7 @@ fn compute_array_statistics(
             let stats = ArrayColumnStats {
                 min_value: aggregate::find_min(&column.dtype, array),
                 max_value: aggregate::find_max(&column.dtype, array),
-                null_count: Some(array.null_count()),
+                null_count: Some(array.logical_null_count()),
                 contains_nan: None,
             };
             result.insert(id, stats);

@@ -129,6 +129,27 @@ def test_epoch_partition_transform_requires_v11(versioned_ducklake: dl.Ducklake)
         )
 
 
+# --------------------------------------------- TYPES ------------------------------------------- #
+
+_TYPE_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.DataType], object]] = {
+    "create_table": lambda ducklake, dtype: ducklake.create_table("test", {"x": dtype}),
+    "add_column": lambda ducklake, dtype: ducklake.create_table(
+        "test", {"y": dl.Int64()}
+    ).add_column(dl.Column("x", dtype)),
+}
+
+
+@pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
+@pytest.mark.parametrize("operation", list(_TYPE_OPERATIONS))
+@pytest.mark.parametrize("dtype", [dl.Null(), dl.List(dl.Null())], ids=["null", "null_list"])
+def test_null_type_requires_v11(
+    versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType
+) -> None:
+    # Act & Assert
+    with pytest.raises(dlexc.OutdatedVersionError, match="the null type"):
+        _TYPE_OPERATIONS[operation](versioned_ducklake, dtype)
+
+
 # -------------------------------------------- STATS -------------------------------------------- #
 
 

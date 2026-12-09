@@ -16,6 +16,8 @@ from ducklake.table import Table
 from ducklake.transaction import TransactionTable
 from ducklake.typedefs import Column, Partitioning, WriteDataFile
 
+from ._null_type import without_null_types
+
 PARTITION_COLUMN_PREFIX = "__ducklake_partition__"
 # NOTE: This is taken from the polars Iceberg implementation
 ESTIMATED_COMPRESSION_RATIO = 4
@@ -134,8 +136,11 @@ def write_ducklake(df: pl.DataFrame, table: Table | TransactionTable) -> None:
     would_inline = inline_limit > 0 and df.height <= inline_limit
     if would_inline and supports_inlining:
         # Inline the data
-        df = df.lazy().pipe(_prepare_frame, table).collect(optimizations=pl.QueryOptFlags._eager())
-        table._write_inline_data(df)
+        lf = df.lazy().pipe(_prepare_frame, table)
+        schema = table.schema
+        if (inline_schema := without_null_types(schema)) is not schema:
+            lf = lf.cast(pl.Schema(inline_schema))
+        table._write_inline_data(lf.collect(optimizations=pl.QueryOptFlags._eager()))
     else:
         # Write data files
         if would_inline and not supports_inlining:

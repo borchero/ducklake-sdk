@@ -20,6 +20,7 @@ from ducklake.table import Table
 from ducklake.view import View
 
 from ._name_mapping import NameMappedScan
+from ._null_type import contains_null, restore_null_type, without_null_types
 from ._values import value_series
 
 if TYPE_CHECKING:
@@ -197,6 +198,35 @@ def _scan_data_files(
     row_index: str | None = None,
     position_deletes: dict[int, list[str]] | None = None,
     deleted_rows: int = 0,
+) -> pl.LazyFrame:
+    file_schema = without_null_types(schema)
+    result = _scan_parquet_files(
+        table,
+        data_files,
+        file_schema,
+        include_file_paths=include_file_paths,
+        row_index=row_index,
+        position_deletes=position_deletes,
+        deleted_rows=deleted_rows,
+    )
+    if file_schema is schema:
+        return result
+    return result.with_columns(
+        restore_null_type(pl.col(name), dtype).alias(name)
+        for name, dtype in pl.Schema(schema).items()
+        if contains_null(dtype)
+    )
+
+
+def _scan_parquet_files(
+    table: Table,
+    data_files: list[ScanDataFile],
+    schema: Schema,
+    *,
+    include_file_paths: str | None,
+    row_index: str | None,
+    position_deletes: dict[int, list[str]] | None,
+    deleted_rows: int,
 ) -> pl.LazyFrame:
     target_schema = pl.Schema(schema)
     source_sizes = [
