@@ -179,26 +179,38 @@ impl_array_appender!(DecimalArrayAppender, decode_decimal);
 
 /* ----------------------------------------- TIMESTAMP ----------------------------------------- */
 
-macro_rules! timestamp_appender {
-    ($name:ident, $builder:ty, $unit:expr) => {
+/// Define an appender for values whose physical representation depends on a time unit.
+macro_rules! time_unit_appender {
+    ($name:ident, $builder:ty, $new:expr, $decode_fn:ident, $decode_ty:ty, $unit:expr) => {
         pub(in crate::db) struct $name {
             builder: $builder,
         }
 
         impl $name {
             pub(in crate::db) fn new() -> Self {
-                Self {
-                    builder: <$builder>::new(),
-                }
+                Self { builder: $new }
             }
 
-            fn append_option(&mut self, value: Option<chrono::NaiveDateTime>) {
+            fn append_option(&mut self, value: Option<$decode_ty>) {
                 self.builder
                     .append_option(value.map(|v| v.into_physical_with_context(&$unit)));
             }
         }
 
-        impl_array_appender!($name, decode_timestamp);
+        impl_array_appender!($name, $decode_fn);
+    };
+}
+
+macro_rules! timestamp_appender {
+    ($name:ident, $builder:ty, $unit:expr) => {
+        time_unit_appender!(
+            $name,
+            $builder,
+            <$builder>::new(),
+            decode_timestamp,
+            chrono::NaiveDateTime,
+            $unit
+        );
     };
 }
 
@@ -209,23 +221,37 @@ timestamp_appender! {TimestampNanosecondArrayAppender, arrow_builder::TimestampN
 
 /* ---------------------------------------- TIMESTAMPTZ ---------------------------------------- */
 
-pub(super) struct TimestampTzArrayAppender {
-    builder: arrow_builder::TimestampMicrosecondBuilder,
-}
-
-impl TimestampTzArrayAppender {
-    pub(super) fn new() -> Self {
-        Self {
-            builder: arrow_builder::TimestampMicrosecondBuilder::new().with_timezone("UTC"),
-        }
-    }
-}
-
-impl_array_appender_into_physical!(
+time_unit_appender! {
     TimestampTzArrayAppender,
+    arrow_builder::TimestampMicrosecondBuilder,
+    arrow_builder::TimestampMicrosecondBuilder::new().with_timezone("UTC"),
     decode_timestamp_tz,
-    chrono::DateTime<chrono::Utc>
-);
+    chrono::DateTime<chrono::Utc>,
+    TimeUnit::Microsecond
+}
+
+/* ----------------------------------- NANOSECOND PRECISION ------------------------------------ */
+
+// NOTE: Values with nanosecond precision are stored as text since no catalog database supports
+//  nanosecond precision natively.
+
+time_unit_appender! {
+    TimeNsArrayAppender,
+    arrow_builder::Time64NanosecondBuilder,
+    arrow_builder::Time64NanosecondBuilder::new(),
+    decode_literal,
+    chrono::NaiveTime,
+    TimeUnit::Nanosecond
+}
+
+time_unit_appender! {
+    TimestampTzNsArrayAppender,
+    arrow_builder::TimestampNanosecondBuilder,
+    arrow_builder::TimestampNanosecondBuilder::new().with_timezone("UTC"),
+    decode_literal,
+    chrono::DateTime<chrono::Utc>,
+    TimeUnit::Nanosecond
+}
 
 /* ------------------------------------------ VARIANT ------------------------------------------ */
 

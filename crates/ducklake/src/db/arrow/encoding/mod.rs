@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::DucklakeResult;
 use crate::primitives::{Interval, TimeWithTimezone};
-use crate::spec::literals::Element;
+use crate::spec::literals::{Element, Literal};
 
 /* ----------------------------------- STEP 1: ARRAY -> RUST ----------------------------------- */
 
@@ -63,5 +63,10 @@ pub(in crate::db) trait TypeEncoder: Send + Sync + 'static {
     /// Encode a value whose representation in the database is always text
     /// (used for nested types — lists, structs, maps). Mirrors
     /// `RowDecoder::decode_text` on the read side.
-    fn encode_text(value: Option<&str>) -> impl Bindable<Self::Database>;
+    fn encode_text(value: Option<String>) -> impl Bindable<Self::Database>;
+
+    /// Encode a value as its literal representation in a text column.
+    fn encode_literal<T: Literal>(value: Option<T>) -> impl Bindable<Self::Database> {
+        Self::encode_text(value.as_ref().map(Literal::format))
+    }
 }

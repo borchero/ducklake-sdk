@@ -457,7 +457,7 @@ async fn persist_inline_data(
     let versions = last_schema_changes(tx, &missing).await?;
 
     let mut registrations = Vec::new();
-    for (table_id, schema) in tables {
+    for (&table_id, schema) in &tables {
         if names.contains_key(&table_id) {
             continue;
         }
@@ -472,9 +472,9 @@ async fn persist_inline_data(
                 dialect.column_type_i64(),
             ));
         }
-        for (column, info) in schema.columns {
+        for (column, info) in &schema.columns {
             query.col(ColumnDef::new_with_type(
-                column,
+                column.clone(),
                 dialect.column_type_for_data_inlining(&info.dtype)?,
             ));
         }
@@ -491,7 +491,7 @@ async fn persist_inline_data(
     for (table_id, batches) in data {
         let name = &names[&table_id];
         for batch in batches {
-            tx.insert_all_arrow(name, batch).await?;
+            tx.insert_all_arrow(name, batch, &tables[&table_id]).await?;
         }
     }
     Ok(())

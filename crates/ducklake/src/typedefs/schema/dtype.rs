@@ -25,10 +25,12 @@ pub enum DataType {
     Float64,
     Decimal { precision: u8, scale: u8 },
     Time,
+    TimeNs,
     TimeTz,
     Date,
     Timestamp { precision: TimestampPrecision },
     TimestampTz,
+    TimestampTzNs,
     Interval,
     Varchar,
     Blob,
@@ -132,6 +134,11 @@ impl DataType {
         DataType::Time
     }
 
+    /// Construct a [`DataType::TimeNs`] value.
+    pub fn time_ns() -> Self {
+        DataType::TimeNs
+    }
+
     /// Construct a [`DataType::TimeTz`] value.
     pub fn time_tz() -> Self {
         DataType::TimeTz
@@ -150,6 +157,11 @@ impl DataType {
     /// Construct a [`DataType::TimestampTz`] value.
     pub fn timestamp_tz() -> Self {
         DataType::TimestampTz
+    }
+
+    /// Construct a [`DataType::TimestampTzNs`] value.
+    pub fn timestamp_tz_ns() -> Self {
+        DataType::TimestampTzNs
     }
 
     /// Construct a [`DataType::Interval`] value.
@@ -232,7 +244,11 @@ impl DataType {
     pub(crate) fn can_read_as(&self, target: &Self) -> bool {
         self == target
             || self.can_promote_to(target)
-            || matches!((self, target), (DataType::Varchar, DataType::Json))
+            || matches!(
+                (self, target),
+                // NOTE: Arrow's nanosecond times are read as `time` (e.g. all times from Polars).
+                (DataType::Varchar, DataType::Json) | (DataType::Time, DataType::TimeNs)
+            )
     }
 
     /// Whether the data type is a nested type (i.e. list, struct, or map).
@@ -307,7 +323,7 @@ impl DataType {
 impl VersionedFeature for DataType {
     fn since(&self) -> SpecVersion {
         let since = match self {
-            DataType::Null => SpecVersion::V1_1,
+            DataType::Null | DataType::TimeNs | DataType::TimestampTzNs => SpecVersion::V1_1,
             _ => SpecVersion::V1_0,
         };
         self.children()
@@ -341,6 +357,7 @@ impl DataType {
             "float32" => Ok(Float32),
             "float64" => Ok(Float64),
             "time" => Ok(Time),
+            "time_ns" => Ok(TimeNs),
             "timetz" => Ok(TimeTz),
             "date" => Ok(Date),
             "timestamp" => Ok(Timestamp {
@@ -356,6 +373,7 @@ impl DataType {
                 precision: crate::TimestampPrecision::Nanoseconds,
             }),
             "timestamptz" => Ok(TimestampTz),
+            "timestamptz_ns" => Ok(TimestampTzNs),
             "interval" => Ok(Interval),
             "varchar" => Ok(Varchar),
             "blob" => Ok(Blob),
@@ -401,6 +419,7 @@ impl Display for DataType {
                 write!(f, "decimal({}, {})", precision, scale)
             }
             Time => write!(f, "time"),
+            TimeNs => write!(f, "time_ns"),
             TimeTz => write!(f, "timetz"),
             Date => write!(f, "date"),
             Timestamp { precision } => match precision {
@@ -410,6 +429,7 @@ impl Display for DataType {
                 TimestampPrecision::Nanoseconds => write!(f, "timestamp_ns"),
             },
             TimestampTz => write!(f, "timestamptz"),
+            TimestampTzNs => write!(f, "timestamptz_ns"),
             Interval => write!(f, "interval"),
             Varchar => write!(f, "varchar"),
             Blob => write!(f, "blob"),
@@ -451,9 +471,11 @@ mod tests {
     #[case(DataType::float32(), "float32")]
     #[case(DataType::float64(), "float64")]
     #[case(DataType::time(), "time")]
+    #[case(DataType::time_ns(), "time_ns")]
     #[case(DataType::time_tz(), "timetz")]
     #[case(DataType::date(), "date")]
     #[case(DataType::timestamp_tz(), "timestamptz")]
+    #[case(DataType::timestamp_tz_ns(), "timestamptz_ns")]
     #[case(DataType::interval(), "interval")]
     #[case(DataType::varchar(), "varchar")]
     #[case(DataType::blob(), "blob")]
@@ -584,6 +606,12 @@ mod tests {
         DataType::list(DataType::null()),
         SpecVersion::V1_1,
         "the list[null] type"
+    )]
+    #[case(DataType::time_ns(), SpecVersion::V1_1, "the time_ns type")]
+    #[case(
+        DataType::list(DataType::timestamp_tz_ns()),
+        SpecVersion::V1_1,
+        "the list[timestamptz_ns] type"
     )]
     #[case(
         DataType::struct_(vec![

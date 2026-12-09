@@ -59,10 +59,14 @@ impl Column {
                 ArrowDataType::Decimal128(*precision, *scale as i8)
             }
             DataType::Time => ArrowDataType::Time64(ArrowTimeUnit::Microsecond),
+            DataType::TimeNs => ArrowDataType::Time64(ArrowTimeUnit::Nanosecond),
             DataType::TimeTz => ArrowDataType::FixedSizeBinary(8),
             DataType::Date => ArrowDataType::Date32,
             DataType::Timestamp { precision } => {
                 ArrowDataType::Timestamp((*precision).into(), None)
+            }
+            DataType::TimestampTzNs => {
+                ArrowDataType::Timestamp(ArrowTimeUnit::Nanosecond, Some("UTC".into()))
             }
             DataType::TimestampTz => {
                 ArrowDataType::Timestamp(ArrowTimeUnit::Microsecond, Some("UTC".into()))
@@ -190,6 +194,9 @@ impl Column {
             }
             ArrowDataType::Timestamp(ArrowTimeUnit::Microsecond, Some(_)) => {
                 Ok(DataType::timestamp_tz())
+            }
+            ArrowDataType::Timestamp(ArrowTimeUnit::Nanosecond, Some(_)) => {
+                Ok(DataType::timestamp_tz_ns())
             }
             ArrowDataType::Interval(_) => Ok(DataType::interval()),
             ArrowDataType::Utf8 | ArrowDataType::LargeUtf8 | ArrowDataType::Utf8View => {

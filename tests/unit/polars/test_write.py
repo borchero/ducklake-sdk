@@ -293,34 +293,57 @@ _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
 
 
 @pytest.mark.requires_spec(">=1.1")
-def test_write_polars_null_types(
+@pytest.mark.parametrize(
+    ("schema", "data"),
+    [
+        pytest.param(
+            {
+                "x": dl.Int64(),
+                "n": dl.Null(),
+                "l": dl.List(dl.Null()),
+                "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
+            },
+            {
+                "x": [1, 2],
+                "n": [None, None],
+                "l": [[None, None], None],
+                "s": [{"n": None, "i": 1}, None],
+            },
+            id="null",
+        ),
+        pytest.param(
+            {
+                "x": dl.Int64(),
+                "t": dl.Time("nanoseconds"),
+                "tz": dl.TimestampTz("nanoseconds"),
+                "l": dl.List(dl.Time("nanoseconds")),
+                "s": dl.Struct({"tz": dl.TimestampTz("nanoseconds")}),
+            },
+            {
+                "x": [1, 2],
+                "t": [45_296_123_456_789, None],
+                "tz": [1_704_164_645_123_456_789, None],
+                "l": [[1, None], None],
+                "s": [{"tz": 7}, None],
+            },
+            id="nanosecond",
+        ),
+    ],
+)
+def test_write_polars_v11_types(
     request: pytest.FixtureRequest,
     shared_ducklake: dl.Ducklake,
     random_table_name: str,
     data_inlining_row_limit: int,
+    schema: dict[str, dl.DataType],
+    data: dict[str, list[Any]],
 ) -> None:
     # Arrange
-    if data_inlining_row_limit > 0:
+    if data_inlining_row_limit > 0 and any(isinstance(t, dl.Null) for t in schema.values()):
         request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
-    table = shared_ducklake.create_table(
-        random_table_name,
-        {
-            "x": dl.Int64(),
-            "n": dl.Null(),
-            "l": dl.List(dl.Null()),
-            "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
-        },
-    )
+    table = shared_ducklake.create_table(random_table_name, schema)
     table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
-    df = pl.DataFrame(
-        {
-            "x": [1, 2],
-            "n": [None, None],
-            "l": [[None, None], None],
-            "s": [{"n": None, "i": 1}, None],
-        },
-        schema=pl.Schema(table.schema),
-    )
+    df = pl.DataFrame(data).cast(pl.Schema(table.schema))
 
     # Act
     table.write_polars(df)
