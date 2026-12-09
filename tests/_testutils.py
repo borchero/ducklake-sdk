@@ -212,10 +212,7 @@ def _get_engine(conn: sa.Engine | str) -> Generator[sa.Engine]:
 def _assert_table_schemas_equal(
     expected: sa.Table, actual: sa.Table, ignored_column_types: list[str]
 ) -> None:
-    """Assert that two tables have the same column schema and primary key.
-
-    The types of columns listed in `ignored_column_types` are not compared.
-    """
+    """Assert that two tables have the same column schema and primary key."""
     expected_cols = list(expected.columns)
     actual_cols = list(actual.columns)
     assert len(expected_cols) == len(actual_cols), (
