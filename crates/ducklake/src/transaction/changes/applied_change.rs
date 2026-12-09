@@ -4,8 +4,7 @@ use std::str::FromStr;
 use itertools::Itertools;
 
 use crate::catalog::Catalog;
-use crate::utils::{format_identifier, parse_identifier};
-use crate::{DucklakeError, DucklakeResult};
+use crate::{DucklakeError, DucklakeResult, SchemaName};
 
 /* -------------------------------------- CHANGE TYPE SET -------------------------------------- */
 
@@ -64,6 +63,17 @@ impl FromStr for AppliedChangeSet {
 
 /* ---------------------------------------- CHANGE TYPE ---------------------------------------- */
 
+/// The name of the schema with the provided ID, if the catalog knows it.
+///
+/// A schema which is unknown to the catalog was created and dropped concurrently, i.e. nothing
+/// can have been created in it by the transaction that the catalog belongs to.
+fn known_schema_name(catalog: &Catalog, schema_id: i64) -> Option<SchemaName> {
+    catalog
+        .schema(schema_id)
+        .ok()
+        .map(|schema| schema.name().clone())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::transaction) enum AppliedChange {
     CreatedSchema { name: SchemaName },
@@ -109,10 +119,25 @@ impl AppliedChange {
                     other.action()
                 )
             }
+            (DroppedSchema { id: schema_id }, CreatedSchema { name })
+            | (CreatedSchema { name }, DroppedSchema { id: schema_id }) => {
+                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
+                    return Ok(());
+                };
+                if name.is_descendant_of(&schema_name) {
+                    format!(
+                        "attempting to drop schema with ID {schema_id} but schema {name} was created in it"
+                    )
+                } else {
+                    return Ok(());
+                }
+            }
             (DroppedSchema { id: schema_id }, CreatedTable { name: table_name })
             | (CreatedTable { name: table_name }, DroppedSchema { id: schema_id }) => {
-                let schema = catalog.schema(*schema_id)?;
-                if schema.name() == table_name.schema {
+                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
+                    return Ok(());
+                };
+                if schema_name == table_name.schema {
                     format!(
                         "attempting to drop schema with ID {schema_id} but table {table_name} was created in it"
                     )
@@ -122,8 +147,10 @@ impl AppliedChange {
             }
             (DroppedSchema { id: schema_id }, CreatedView { name: view_name })
             | (CreatedView { name: view_name }, DroppedSchema { id: schema_id }) => {
-                let schema = catalog.schema(*schema_id)?;
-                if schema.name() == view_name.schema {
+                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
+                    return Ok(());
+                };
+                if schema_name == view_name.schema {
                     format!(
                         "attempting to drop schema with ID {schema_id} but view {view_name} was created in it"
                     )
@@ -135,9 +162,11 @@ impl AppliedChange {
             | (CreatedScalarMacro { name }, DroppedSchema { id: schema_id })
             | (DroppedSchema { id: schema_id }, CreatedTableMacro { name })
             | (CreatedTableMacro { name }, DroppedSchema { id: schema_id }) => {
-                let schema = catalog.schema(*schema_id)?;
+                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
+                    return Ok(());
+                };
                 let macro_name: crate::QualifiedName = name.parse()?;
-                if schema.name() == macro_name.schema {
+                if schema_name == macro_name.schema {
                     format!(
                         "attempting to drop schema with ID {schema_id} but macro {macro_name} was created in it"
                     )
@@ -415,40 +444,6 @@ fn parse_id(s: &str) -> DucklakeResult<i64> {
         .map_err(|err| DucklakeError::Parsing(format!("invalid entity ID '{s}': {err}")))
 }
 
-/* ------------------------------------------- SCHEMA ------------------------------------------ */
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-#[repr(transparent)]
-pub(in crate::transaction) struct SchemaName(pub String);
-
-impl From<String> for SchemaName {
-    fn from(s: String) -> Self {
-        SchemaName(s)
-    }
-}
-
-impl FromStr for SchemaName {
-    type Err = crate::DucklakeError;
-
-    fn from_str(s: &str) -> DucklakeResult<Self> {
-        if let Some(components) = parse_identifier(s)
-            && components.len() == 1
-        {
-            return Ok(SchemaName(components[0].clone()));
-        }
-        Err(DucklakeError::InvalidSchemaName {
-            name: s.into(),
-            reason: "expected format 'schema'",
-        })
-    }
-}
-
-impl Display for SchemaName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&format_identifier(&[&self.0]))
-    }
-}
-
 /* --------------------------------------------------------------------------------------------- */
 /*                                             TESTS                                             */
 /* --------------------------------------------------------------------------------------------- */
@@ -462,7 +457,7 @@ mod tests {
     fn test_applied_changes_to_string() {
         let changes = vec![
             AppliedChange::CreatedSchema {
-                name: "test_schema".to_string().into(),
+                name: crate::SchemaName::named("test_schema"),
             },
             AppliedChange::DroppedSchema { id: 42 },
         ];
@@ -480,7 +475,7 @@ mod tests {
         assert_eq!(applied_changes.changes.len(), 2);
         match &applied_changes.changes[0] {
             AppliedChange::CreatedSchema { name } => {
-                assert_eq!(name, &"test_schema".to_string().into())
+                assert_eq!(name, &crate::SchemaName::named("test_schema"))
             }
             _ => panic!(),
         }
@@ -524,5 +519,24 @@ mod tests {
 
         // Assert
         assert!(matches!(result, Err(DucklakeError::TransactionConflict(_))));
+    }
+
+    #[rstest::rstest]
+    #[case(AppliedChange::CreatedSchema { name: crate::SchemaName::named("s") })]
+    #[case(AppliedChange::CreatedTable { name: "main.t".parse().unwrap() })]
+    #[case(AppliedChange::CreatedView { name: "main.v".parse().unwrap() })]
+    #[case(AppliedChange::CreatedScalarMacro { name: r#""main"."m""#.to_string() })]
+    fn test_creation_does_not_conflict_with_dropping_unknown_schema(
+        #[case] created: AppliedChange,
+    ) {
+        // Arrange
+        let catalog = Catalog::new();
+        let dropped = AppliedChange::DroppedSchema { id: 42 };
+
+        // Act
+        let result = created.check_conflict(&dropped, &catalog);
+
+        // Assert
+        assert!(result.is_ok());
     }
 }

@@ -214,9 +214,12 @@ class Ducklake:
         """Create a new schema in the catalog.
 
         Args:
-            name: The name of the new schema.
+            name: The name of the new schema. A nested schema is created by providing the
+                dot-separated path of its parent schema and its own name (e.g.
+                "sales.europe"), requiring the parent schema to exist. Components containing
+                dots must be quoted (e.g. '"my.schema"').
             data_path: Optional data path for the schema. If not provided, it defaults to the
-                schema name.
+                schema name for top-level schemas and to the schema's UUID for nested schemas.
             if_exists: The strategy to apply if a schema with the same name already exists.
                 "fail" raises an :class:`~ducklake.exceptions.AlreadyExistsError`, while "skip"
                 leaves the existing schema unchanged.
@@ -227,7 +230,8 @@ class Ducklake:
         """List all schema names in the catalog.
 
         Returns:
-            A list of all schema names in the catalog.
+            A list of all schema names in the catalog. Nested schemas are given as dot-separated
+            paths (e.g. "sales.europe").
         """
         return self._pyducklake.list_schemas()
 
@@ -242,7 +246,8 @@ class Ducklake:
 
         Args:
             name: The name of the schema to delete.
-            cascade: Whether to also delete all tables and views in the schema.
+            cascade: Whether to also delete all tables, views, macros, and nested schemas in
+                the schema.
             if_not_exists: The strategy to apply if the schema does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.

@@ -12,6 +12,7 @@ use crate::{
     DucklakeResult,
     IfExistsStrategy,
     QualifiedName,
+    SchemaName,
     Table,
     WriteDataFile,
     io,
@@ -235,7 +236,12 @@ impl Ducklake {
                 retired_columns,
             } = info;
 
-            tx.create_schema(&name.schema, None, IfExistsStrategy::Skip)?;
+            // Create the target schema along with all of its missing ancestors.
+            let components = name.schema.components();
+            for depth in 1..=components.len() {
+                let schema = SchemaName::new(components[..depth].to_vec());
+                tx.create_schema(schema, None, IfExistsStrategy::Skip)?;
+            }
             let mut table = tx.create_transfer_table(name.clone(), info, retired_columns)?;
 
             let (_, generator, _, _) = table.get_write_info()?;

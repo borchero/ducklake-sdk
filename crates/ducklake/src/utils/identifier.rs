@@ -16,33 +16,34 @@ static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-static DOT_SEPARATED_UNQUOTED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
-    let identifier = UNQUOTED_IDENTIFIER.as_str();
-    Regex::new(&format!(r#"^{}(\.{}+)*$"#, identifier, identifier)).unwrap()
-});
-static DOT_SEPARATED_QUOTED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
-    let identifier = QUOTED_IDENTIFIER.as_str();
-    Regex::new(&format!(r#"^{}(\.{}+)*$"#, identifier, identifier)).unwrap()
+static DOT_SEPARATED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
+    let identifier = IDENTIFIER.as_str();
+    Regex::new(&format!(r#"^{identifier}(\.{identifier})*$"#)).unwrap()
 });
 static COMMA_SEPARATED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
     let identifier = IDENTIFIER.as_str();
     Regex::new(&format!(r#"^{identifier}(,{identifier})*$"#)).unwrap()
 });
 
-/// Parse an identifier into its dot-separated components.
+/// Parse an identifier into its dot-separated components, each of which may be quoted.
 pub(crate) fn parse_identifier(s: &str) -> Option<Vec<String>> {
-    if DOT_SEPARATED_UNQUOTED_IDENTIFIERS.is_match(s) {
-        Some(s.split('.').map(str::to_string).collect())
-    } else if DOT_SEPARATED_QUOTED_IDENTIFIERS.is_match(s) {
-        Some(
-            QUOTED_IDENTIFIER
-                .captures_iter(s)
-                .map(|caps| unquote(&caps[1]))
-                .collect(),
-        )
-    } else {
-        None
+    if !DOT_SEPARATED_IDENTIFIERS.is_match(s) {
+        return None;
     }
+    let components = IDENTIFIER
+        .find_iter(s)
+        .map(|component| {
+            let component = component.as_str();
+            match component
+                .strip_prefix('"')
+                .and_then(|c| c.strip_suffix('"'))
+            {
+                Some(quoted) => unquote(quoted),
+                None => component.to_string(),
+            }
+        })
+        .collect();
+    Some(components)
 }
 
 /// Format an identifier from its components, quoting each component as necessary.
@@ -50,6 +51,57 @@ pub(crate) fn format_identifier<S: AsRef<str>>(components: &[S]) -> String {
     components
         .iter()
         .map(|s| format!("\"{}\"", quote(s.as_ref())))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// Parse a dot-separated path whose components are either quoted identifiers or raw strings
+/// which neither contain dots nor start with a quote, e.g. `a.b`, `"a.b".c` or `my-schema`.
+pub(crate) fn parse_path(s: &str) -> Option<Vec<String>> {
+    let mut components = Vec::new();
+    let mut rest = s;
+    loop {
+        let (component, remainder) = match rest.strip_prefix('"') {
+            Some(quoted) => {
+                let mut component = String::new();
+                let mut chars = quoted.char_indices().peekable();
+                let end = loop {
+                    match chars.next()? {
+                        (_, '"') if chars.next_if(|(_, c)| *c == '"').is_some() => {
+                            component.push('"')
+                        }
+                        (i, '"') => break i + 1,
+                        (_, c) => component.push(c),
+                    }
+                };
+                (component, &quoted[end..])
+            }
+            None => {
+                let end = rest.find('.').unwrap_or(rest.len());
+                (rest[..end].to_string(), &rest[end..])
+            }
+        };
+        if component.is_empty() {
+            return None;
+        }
+        components.push(component);
+        match remainder.strip_prefix('.') {
+            Some(next) => rest = next,
+            None if remainder.is_empty() => return Some(components),
+            None => return None,
+        }
+    }
+}
+
+/// Format a path such that it can be parsed by [`parse_path`], quoting only those components
+/// which require quoting.
+pub(crate) fn format_path<S: AsRef<str>>(components: &[S]) -> String {
+    components
+        .iter()
+        .map(|s| match s.as_ref() {
+            s if s.contains('.') || s.starts_with('"') => format!("\"{}\"", quote(s)),
+            s => s.to_string(),
+        })
         .collect::<Vec<_>>()
         .join(".")
 }
@@ -113,6 +165,8 @@ mod tests {
     #[case("\"a\".\"b\"", vec!["a", "b"])]
     #[case("\"a\"\"b\"", vec!["a\"b"])]
     #[case("\"a\"\"b\".\"c\"\"d\"", vec!["a\"b", "c\"d"])]
+    #[case("a.\"b\"", vec!["a", "b"])]
+    #[case("\"a.b\".c", vec!["a.b", "c"])]
     fn test_parse_identifier_valid(#[case] input: &str, #[case] expected: Vec<&str>) {
         let parsed = parse_identifier(input).unwrap();
         let expected: Vec<String> = expected.into_iter().map(String::from).collect();
@@ -126,8 +180,7 @@ mod tests {
     #[case(".a")]
     #[case("a..b")]
     #[case("\"unterminated")]
-    #[case("a.\"b\"")]
-    #[case("\"a\".b")]
+    #[case("a\"b\"")]
     fn test_parse_identifier_invalid(#[case] input: &str) {
         assert!(parse_identifier(input).is_none());
     }

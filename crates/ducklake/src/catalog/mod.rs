@@ -31,7 +31,7 @@ pub(crate) struct Catalog {
     // Storage of macros across schemas.
     macro_arena: Arena<CatalogMacro>,
     // Mapping from schema name to arena index for quick lookup by schema name.
-    schemas: HashMap<String, ArenaIdx>,
+    schemas: HashMap<crate::SchemaName, ArenaIdx>,
 }
 
 /* ------------------------------------------- SCHEMA ------------------------------------------ */
@@ -43,7 +43,7 @@ impl Catalog {
     /// already exists.
     pub(crate) fn add_schema(
         &mut self,
-        name: &str,
+        name: &crate::SchemaName,
         path: io::DucklakePath,
     ) -> DucklakeResult<SchemaRef> {
         // If the schema exists already, we need to raise some kind of error
@@ -54,14 +54,14 @@ impl Catalog {
         // If the schema does not yet exist, create a new pending schema
         let schema = CatalogSchema {
             id: None,
-            name: name.to_string(),
+            name: name.clone(),
             tables: HashMap::new(),
             views: HashMap::new(),
             macros: HashMap::new(),
             path,
         };
         let idx = self.schema_arena.push(schema, None);
-        self.schemas.insert(name.to_string(), idx);
+        self.schemas.insert(name.clone(), idx);
         Ok(idx.into())
     }
 }

@@ -9,7 +9,7 @@ mod value;
 
 pub use data::*;
 pub use macro_::{MacroImplementation, MacroParameter, MacroType};
-pub use name::{ColumnName, IntoColumnName, QualifiedName};
+pub use name::{ColumnName, IntoColumnName, IntoSchemaName, QualifiedName, SchemaName};
 pub(crate) use partition::Partition;
 pub use partition::{PartitionColumn, PartitionTransform};
 pub(crate) use schema::Schema;

@@ -17,6 +17,8 @@ mod tag;
 mod value;
 mod write_data_file;
 
+pub(crate) use qualified_name::format_qualified_name;
+
 #[repr(transparent)]
 pub struct Wrap<T>(pub T);
 

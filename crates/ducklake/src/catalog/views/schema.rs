@@ -53,14 +53,14 @@ impl Catalog {
 
 /* ------------------------------------------ INTO REF ----------------------------------------- */
 
-impl<S: AsRef<str> + ?Sized> TryIntoRef<SchemaRef> for &S {
+impl TryIntoRef<SchemaRef> for &crate::SchemaName {
     type Error = DucklakeError;
 
     fn try_into_ref(self, catalog: &Catalog) -> Result<SchemaRef, Self::Error> {
         let idx = *catalog
             .schemas
-            .get(self.as_ref())
-            .ok_or(DucklakeError::schema_not_found(self.as_ref()))?;
+            .get(self)
+            .ok_or_else(|| DucklakeError::schema_not_found(self))?;
         Ok(idx.into())
     }
 }
@@ -104,8 +104,19 @@ impl<'a, C: Deref<Target = Catalog>> SchemaView<'a, C> {
         self.inner().id
     }
 
-    pub(crate) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &crate::SchemaName {
         &self.inner().name
+    }
+
+    /// The names of all schemas (transitively) nested in this schema.
+    pub(crate) fn descendants(&self) -> Vec<crate::SchemaName> {
+        let name = self.name();
+        self.catalog
+            .schemas
+            .keys()
+            .filter(|other| other.is_descendant_of(name))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn list_tables(&self) -> Vec<super::TableView<'_>> {
@@ -151,11 +162,16 @@ impl<'a> SchemaViewMut<'a> {
     }
 
     pub(crate) fn delete(&mut self) -> DucklakeResult<()> {
+        let has_nested_schemas = !self.descendants().is_empty();
         let schema = self.inner_mut();
-        if !schema.tables.is_empty() || !schema.views.is_empty() || !schema.macros.is_empty() {
+        if !schema.tables.is_empty()
+            || !schema.views.is_empty()
+            || !schema.macros.is_empty()
+            || has_nested_schemas
+        {
             return Err(DucklakeError::InvalidChanges(format!(
                 "cannot delete schema {} which is not empty",
-                schema.name
+                schema.name.to_unquoted_string()
             )));
         }
         let name = schema.name.clone();

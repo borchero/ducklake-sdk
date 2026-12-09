@@ -33,6 +33,8 @@ mod ducklake_module {
         PyView,
     };
     #[pymodule_export]
+    use crate::conversion::format_qualified_name;
+    #[pymodule_export]
     use crate::error::{
         AlreadyExistsError,
         AlreadyInitializedError,
