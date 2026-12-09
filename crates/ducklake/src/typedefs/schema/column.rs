@@ -89,6 +89,17 @@ pub(crate) struct FlattenedColumn {
 }
 
 impl Column {
+    /// Iterate over this column and all of its nested columns in depth-first order.
+    pub(crate) fn walk(&self) -> impl Iterator<Item = &Column> {
+        let children: Box<dyn Iterator<Item = &Column>> = match &self.dtype {
+            DataType::List(inner) => Box::new(inner.walk()),
+            DataType::Struct(fields) => Box::new(fields.iter().flat_map(Column::walk)),
+            DataType::Map(key, value) => Box::new(key.walk().chain(value.walk())),
+            _ => Box::new(std::iter::empty()),
+        };
+        std::iter::once(self).chain(children)
+    }
+
     /// "Flatten" this column by turning nested types into multiple columns. If the column
     /// references a primitive type, this returns a vector with just this column.
     pub(crate) fn flatten(&self) -> Vec<FlattenedColumn> {
