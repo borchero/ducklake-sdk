@@ -1,5 +1,6 @@
 import datetime as dt
 from collections.abc import Callable
+from pathlib import Path
 
 import duckdb
 import polars as pl
@@ -60,7 +61,12 @@ _BUCKET_PARTITION_IGNORED_COLUMNS = {
             "VARCHAR",
             [f"item-{i}" for i in range(100)],
             lambda v: f"'{v}'",
-            {},
+            # NOTE: Polars truncates string statistics without recording whether they are exact,
+            #  hence, `ducklake-sdk` must consider them inexact.
+            {
+                "ducklake_table_column_stats": ["min_is_exact", "max_is_exact"],
+                "ducklake_file_column_stats": ["min_is_exact", "max_is_exact"],
+            },
             id="varchar",
         ),
         pytest.param(
@@ -235,3 +241,33 @@ def test_match_reference_write_null_type(
     )
     with dl.connect(reference_catalog_url) as reference_ducklake:
         assert_frame_equal(reference_ducklake.table("test").read_polars(), data)
+
+
+@pytest.mark.differential
+@pytest.mark.parametrize(
+    "length", [pytest.param(8, id="exact"), pytest.param(1000, id="truncated")]
+)
+def test_match_reference_add_data_files_string_stats(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    tmp_path: Path,
+    length: int,
+) -> None:
+    # Arrange
+    path = tmp_path / "data.parquet"
+    reference_duckdb_connection.execute(
+        f"COPY (SELECT repeat(c, {length}) AS s FROM (VALUES ('a'), ('z')) t(c)) TO '{path}'"
+    )
+    table = ducklake.create_table("test", {"s": dl.Varchar()})
+    reference_duckdb_connection.execute("CREATE TABLE test (s VARCHAR)")
+
+    # Act
+    table.write_data_files(str(path))
+    reference_duckdb_connection.execute(
+        f"CALL ducklake_add_data_files('my_ducklake', 'test', '{path}')"
+    )
+
+    # Assert
+    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)

@@ -8,7 +8,7 @@ use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as Arr
 use crate::catalog::TableRef;
 use crate::spec::*;
 use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
-use crate::{ArrayColumnStats, DucklakeResult, db, io};
+use crate::{ArrayColumnStats, Bound, DucklakeResult, db, io};
 
 /* ------------------------------------------- FILES ------------------------------------------- */
 
@@ -126,8 +126,8 @@ pub(crate) async fn write_table_data(
                 max_value: stats.max_value.as_ref().map(|v| v.to_string()),
                 contains_nan: stats.contains_nan,
                 extra_stats: None, // TODO: Support extra stats
-                min_is_exact: None,
-                max_is_exact: None,
+                min_is_exact: stats.min_value.is_some().then_some(stats.min_is_exact),
+                max_is_exact: stats.max_value.is_some().then_some(stats.max_is_exact),
             };
             files.column_stats.push(ducklake_column_stat);
         }
@@ -299,10 +299,7 @@ async fn update_table_stats_from_file(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
-        stats.update_bounds(
-            column_stats.min_value.as_ref(),
-            column_stats.max_value.as_ref(),
-        );
+        stats.update_bounds(column_stats.min_bound(), column_stats.max_bound());
     }
     Ok(())
 }
@@ -322,9 +319,10 @@ async fn update_table_stats_from_inline_data(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
+        // NOTE: The bounds of inline data are computed from all values and, thus, exact.
         stats.update_bounds(
-            column_stats.min_value.as_ref(),
-            column_stats.max_value.as_ref(),
+            column_stats.min_value.clone().map(Bound::exact),
+            column_stats.max_value.clone().map(Bound::exact),
         );
     }
     Ok(())

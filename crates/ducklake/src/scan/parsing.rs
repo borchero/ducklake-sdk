@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::spec::*;
-use crate::{DucklakeResult, NameMapping, Value, io};
+use crate::{Bound, DucklakeResult, NameMapping, Value, io};
 
 /// Parse a data file into its path, its statistics and the values of the fields that
 /// `name_mapping` reads from Hive partitions in the path.
@@ -53,21 +53,15 @@ fn parse_column_stats(
 ) -> DucklakeResult<Option<crate::FileColumnStats>> {
     // NOTE: The catalog might not supply a dtype because the column has been dropped.
     if let Some(dtype) = column_dtypes.get(&stats.column_id) {
+        let min = Bound::parse(dtype, stats.min_value.as_deref(), stats.min_is_exact)?;
+        let max = Bound::parse(dtype, stats.max_value.as_deref(), stats.max_is_exact)?;
         let output = crate::FileColumnStats {
             size_bytes: stats.column_size_bytes.map(|s| s as usize),
             null_count: stats.null_count.map(|c| c as usize),
-            min_value: stats
-                .min_value
-                .as_ref()
-                .map(|v| Value::parse(dtype, v))
-                .transpose()?
-                .flatten(),
-            max_value: stats
-                .max_value
-                .as_ref()
-                .map(|v| Value::parse(dtype, v))
-                .transpose()?
-                .flatten(),
+            min_is_exact: min.as_ref().is_some_and(|bound| bound.is_exact),
+            max_is_exact: max.as_ref().is_some_and(|bound| bound.is_exact),
+            min_value: min.map(|bound| bound.value),
+            max_value: max.map(|bound| bound.value),
             contains_nan: stats.contains_nan,
         };
         Ok(Some(output))

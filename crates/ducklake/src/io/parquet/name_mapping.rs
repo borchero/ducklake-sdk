@@ -52,6 +52,8 @@ pub(crate) fn map_statistics_by_name(
             null_count: Some(null_count),
             min_value: value.clone(),
             max_value: value,
+            min_is_exact: true,
+            max_is_exact: true,
             contains_nan: None,
         };
         statistics.column_stats.insert(entry.target_field_id, stats);
