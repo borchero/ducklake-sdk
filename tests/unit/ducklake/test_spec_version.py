@@ -1,3 +1,4 @@
+import datetime as dt
 import re
 from collections.abc import Callable, Iterator
 
@@ -193,6 +194,94 @@ def test_row_group_count(versioned_ducklake: dl.Ducklake, expected: int | None) 
     # Assert
     (data_file,) = table.scan().data_files
     assert data_file.statistics.num_row_groups == expected
+
+
+# ---------------------------------------- INLINED TYPES ---------------------------------------- #
+
+
+@pytest.mark.skip_config(catalog="sqlite", reason="Native inlined types only exist on Postgres.")
+@pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
+def test_upgrade_converts_native_inlined_types(
+    catalog_url_v10: str, catalog_engine: sa.Engine
+) -> None:
+    # Arrange
+    data = pl.DataFrame(
+        {
+            "s": ["back\\slash 'é漢'", "", None],
+            "j": ['{"a": "line\\nbreak"}', None, "[1]"],
+            "d": [dt.date(2026, 3, 17), None, dt.date(1, 1, 1)],
+            "ts": [dt.datetime(2026, 3, 17, 8, 25, 46, 123456), None, dt.datetime(2026, 1, 1)],
+            "tz": [dt.datetime(2026, 3, 17, 8, 25, 46, tzinfo=dt.UTC), None, None],
+            "ms": [dt.datetime(2026, 3, 17, 8, 25, 46, 123000), None, None],
+            "u": [2**64 - 1, None, 0],
+        },
+        schema={
+            "s": pl.String,
+            "j": pl.Extension("arrow.json", pl.String, metadata=""),
+            "d": pl.Date,
+            "ts": pl.Datetime("us"),
+            "tz": pl.Datetime("us", "UTC"),
+            "ms": pl.Datetime("ms"),
+            "u": pl.UInt64,
+        },
+    )
+    with dl.connect(catalog_url_v10) as ducklake:
+        table = ducklake.create_table(
+            "test",
+            {
+                "s": dl.Varchar(),
+                "j": dl.Json(),
+                "d": dl.Date(),
+                "ts": dl.Timestamp(),
+                "tz": dl.TimestampTz(),
+                "ms": dl.Timestamp("milliseconds"),
+                "u": dl.UInt64(),
+            },
+        )
+        table.write_polars(data)
+    with catalog_engine.begin() as conn:
+        # NOTE: DuckLake 0.3 created inlined data tables with the native types of their columns
+        inlined_table = conn.execute(
+            sa.text("SELECT table_name FROM ducklake_inlined_data_tables")
+        ).scalar_one()
+        conn.execute(
+            sa.text(
+                f"ALTER TABLE {inlined_table} "
+                "ALTER COLUMN s TYPE VARCHAR USING convert_from(s, 'UTF8'), "
+                "ALTER COLUMN j TYPE JSON USING convert_from(j, 'UTF8')::JSON, "
+                "ALTER COLUMN d TYPE DATE USING d::DATE, "
+                "ALTER COLUMN ts TYPE TIMESTAMP USING ts::TIMESTAMP, "
+                "ALTER COLUMN tz TYPE TIMESTAMPTZ USING tz::TIMESTAMPTZ, "
+                "ALTER COLUMN ms TYPE TIMESTAMP USING ms::TIMESTAMP, "
+                "ALTER COLUMN u TYPE NUMERIC(20, 0) USING u::NUMERIC(20, 0)"
+            )
+        )
+
+    # Act
+    with dl.connect(catalog_url_v10, upgrade=True) as ducklake:
+        result = ducklake.table("test").read_polars()
+
+    # Assert
+    assert_frame_equal(result, data, check_row_order=False)
+    with catalog_engine.connect() as conn:
+        stored_types = dict(
+            conn.execute(
+                sa.text(
+                    "SELECT column_name, data_type FROM information_schema.columns "
+                    "WHERE table_name = :table AND column_name IN ('s', 'j', 'd', 'ts', 'tz', 'ms', 'u')"
+                ),
+                {"table": inlined_table},
+            ).all()
+        )
+    assert stored_types == {
+        "s": "bytea",
+        "j": "bytea",
+        "d": "character varying",
+        "ts": "character varying",
+        "tz": "character varying",
+        "ms": "character varying",
+        "u": "character varying",
+    }
 
 
 # -------------------------------------------- UTILS -------------------------------------------- #
