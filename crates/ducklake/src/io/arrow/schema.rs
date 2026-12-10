@@ -184,8 +184,7 @@ fn match_column(
             )?))
         }
         // NOTE: Writers that cannot represent Arrow's null type provide all-null arrays of
-        //  another type, e.g. DuckDB's INT32 columns in Parquet and the Polars integration's
-        //  inline data.
+        //  another type, e.g. DuckDB's INT32 columns in Parquet.
         (ArrowType::Null, _) | (_, DataType::Null)
             if array.logical_null_count() == array.len() =>
         {

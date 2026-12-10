@@ -203,6 +203,7 @@ def test_match_reference_write_epoch_partition(
 @pytest.mark.differential
 @pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
 def test_match_reference_write_null_type(
+    request: pytest.FixtureRequest,
     ducklake: dl.Ducklake,
     catalog_url: str,
     reference_catalog_url: str,
@@ -210,6 +211,9 @@ def test_match_reference_write_null_type(
     reference_data_inlining_row_limit: int,
 ) -> None:
     # Arrange
+    if reference_data_inlining_row_limit > 0:
+        reason = "Polars exports null arrays with a buffer that Arrow-rs rejects."
+        request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
     ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
     table = ducklake.create_table("test", {"x": dl.Int64(), "n": dl.Null()})
     reference_duckdb_connection.execute('CREATE TABLE test (x BIGINT, n "NULL")')

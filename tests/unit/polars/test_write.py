@@ -276,9 +276,15 @@ def test_write_parquet_inline(
         0,
         pytest.param(
             10,
-            marks=pytest.mark.skip_config(
-                catalog="mysql", reason="Data inlining is not yet supported for MySQL."
-            ),
+            marks=[
+                pytest.mark.skip_config(
+                    catalog="mysql", reason="Data inlining is not yet supported for MySQL."
+                ),
+                pytest.mark.xfail(
+                    reason="Polars exports null arrays with a buffer that Arrow-rs rejects.",
+                    strict=True,
+                ),
+            ],
         ),
     ],
     ids=["inlining-disabled", "inlining-enabled"],
