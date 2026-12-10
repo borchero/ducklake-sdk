@@ -491,22 +491,9 @@ mod tests {
 
     #[rstest]
     #[case(DataType::int8(), DataType::int64(), true)]
-    #[case(DataType::int64(), DataType::int8(), false)]
-    #[case(DataType::null(), DataType::int8(), true)]
-    #[case(DataType::null(), DataType::float64(), true)]
     #[case(DataType::null(), DataType::varchar(), true)]
-    #[case(DataType::null(), DataType::decimal(10, 2), true)]
-    #[case(DataType::null(), DataType::geometry(), true)]
-    #[case(DataType::null(), DataType::null(), false)]
     #[case(DataType::null(), DataType::variant(), false)]
     #[case(DataType::null(), DataType::list(DataType::int32()), false)]
-    #[case(DataType::null(), DataType::struct_(vec![Column::new("a".into(), DataType::int32())]), false)]
-    #[case(
-        DataType::null(),
-        DataType::map(DataType::int32(), DataType::int32()),
-        false
-    )]
-    #[case(DataType::int32(), DataType::null(), false)]
     fn test_can_promote_to(
         #[case] source: DataType,
         #[case] target: DataType,

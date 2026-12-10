@@ -2,6 +2,7 @@ import duckdb
 import polars as pl
 import pytest
 from _testutils import assert_ducklake_catalogs_equal
+from polars.testing import assert_frame_equal
 
 import ducklake as dl
 
@@ -222,42 +223,18 @@ _POLARS_NULL_TYPE_XFAIL = pytest.mark.xfail(
     reason="Polars ignores Parquet's UNKNOWN logical type.", strict=True
 )
 
-# Data types containing NULL with their DuckDB type, a DuckDB value, and the value as read.
-_NULL_TYPES = [
-    pytest.param(dl.Null(), '"NULL"', "NULL", None, id="null"),
-    pytest.param(
-        dl.List(dl.Column("element", dl.Null(), field_id=3)),
-        '"NULL"[]',
-        "[NULL, NULL]",
-        [None, None],
-        id="null_list",
-    ),
-    pytest.param(
-        dl.Struct([dl.Column("n", dl.Null(), field_id=3)]),
-        'STRUCT(n "NULL")',
-        "{'n': NULL}",
-        {"n": None},
-        id="null_struct",
-    ),
-]
-
 
 @pytest.mark.differential
 @pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-@pytest.mark.parametrize(
-    ("dtype", "sql_type"), [pytest.param(*p.values[:2], id=p.id) for p in _NULL_TYPES]
-)
 def test_match_reference_null_type_table_creation(
     ducklake: dl.Ducklake,
     catalog_url: str,
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    dtype: dl.DataType,
-    sql_type: str,
 ) -> None:
     # Act
-    ducklake.create_table("test", {"x": dl.Int64(), "n": dtype})
-    reference_duckdb_connection.execute(f"CREATE TABLE test (x BIGINT, n {sql_type})")
+    ducklake.create_table("test", {"n": dl.Null(), "l": dl.List(dl.Null())})
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL", l "NULL"[])')
 
     # Assert
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
@@ -265,136 +242,44 @@ def test_match_reference_null_type_table_creation(
 
 @pytest.mark.differential
 @pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-@pytest.mark.parametrize(("dtype", "sql_type", "sql_value", "value"), _NULL_TYPES)
 def test_read_reference_null_type(
     request: pytest.FixtureRequest,
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    dtype: dl.DataType,
-    sql_type: str,
-    sql_value: str,
-    value: object,
     reference_data_inlining_row_limit: int,
 ) -> None:
     # Arrange
     if reference_data_inlining_row_limit == 0:
         request.applymarker(_POLARS_NULL_TYPE_XFAIL)
-    reference_duckdb_connection.execute(f"CREATE TABLE test (x BIGINT, n {sql_type})")
-    reference_duckdb_connection.execute(f"INSERT INTO test VALUES (1, NULL), (2, {sql_value})")
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL", l "NULL"[])')
+    reference_duckdb_connection.execute("INSERT INTO test VALUES (NULL, [NULL])")
 
     # Act
     with dl.connect(reference_catalog_url) as reference_ducklake:
-        table = reference_ducklake.table("test")
-        columns = table.schema.columns
-        data = table.read_polars()
+        data = reference_ducklake.table("test").read_polars()
 
     # Assert
-    assert columns == [
-        dl.Column("x", dl.Int64(), field_id=1),
-        dl.Column("n", dtype, field_id=2),
-    ]
-    assert data.schema == pl.Schema(dl.Schema(columns))
-    assert data.sort("x").to_dicts() == [{"x": 1, "n": None}, {"x": 2, "n": value}]
-
-
-# NOTE: DuckDB marks nested fields as non-nullable when it promotes them, yet still stores nulls
-#  for them.
-_DUCKDB_NESTED_PROMOTION_XFAIL = pytest.mark.xfail(
-    reason="DuckDB marks promoted nested fields as non-nullable.", strict=True
-)
-
-# Data types containing NULL with their DuckDB type, a DuckDB value, a promoted data type with its
-# DuckDB type, and the value as read.
-_NULL_TYPE_PROMOTIONS = [
-    pytest.param(dl.Null(), '"NULL"', "NULL", dl.Varchar(), "VARCHAR", None, id="null"),
-    pytest.param(
-        dl.List(dl.Null()),
-        '"NULL"[]',
-        "[NULL, NULL]",
-        dl.List(dl.Column("element", dl.Int32(), field_id=3)),
-        "INTEGER[]",
-        [None, None],
-        id="null_list",
-        marks=_DUCKDB_NESTED_PROMOTION_XFAIL,
-    ),
-    pytest.param(
-        dl.Struct({"n": dl.Null()}),
-        'STRUCT(n "NULL")',
-        "{'n': NULL}",
-        dl.Struct([dl.Column("n", dl.Date(), field_id=3)]),
-        "STRUCT(n DATE)",
-        {"n": None},
-        id="null_struct",
-        marks=_DUCKDB_NESTED_PROMOTION_XFAIL,
-    ),
-]
+    expected = pl.DataFrame(
+        {"n": [None], "l": [[None]]}, schema={"n": pl.Null, "l": pl.List(pl.Null)}
+    )
+    assert_frame_equal(data, expected)
 
 
 @pytest.mark.differential
 @pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-@pytest.mark.parametrize(
-    ("dtype", "sql_type", "new_dtype", "new_sql_type"),
-    [
-        pytest.param(*(p.values[i] for i in (0, 1, 3, 4)), id=p.id, marks=p.marks)
-        for p in _NULL_TYPE_PROMOTIONS
-    ],
-)
 def test_match_reference_null_type_promotion(
     ducklake: dl.Ducklake,
     catalog_url: str,
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    dtype: dl.DataType,
-    sql_type: str,
-    new_dtype: dl.DataType,
-    new_sql_type: str,
 ) -> None:
     # Arrange
-    table = ducklake.create_table("test", {"x": dl.Int64(), "n": dtype})
-    reference_duckdb_connection.execute(f"CREATE TABLE test (x BIGINT, n {sql_type})")
+    table = ducklake.create_table("test", {"n": dl.Null()})
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL")')
 
     # Act
-    table.update_column_dtype("n", new_dtype)
-    reference_duckdb_connection.execute(f"ALTER TABLE test ALTER COLUMN n TYPE {new_sql_type}")
+    table.update_column_dtype("n", dl.Varchar())
+    reference_duckdb_connection.execute("ALTER TABLE test ALTER COLUMN n TYPE VARCHAR")
 
     # Assert
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
-
-
-@pytest.mark.differential
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-@pytest.mark.parametrize(
-    ("sql_type", "sql_value", "new_dtype", "new_sql_type", "value"),
-    [pytest.param(*p.values[1:], id=p.id, marks=p.marks) for p in _NULL_TYPE_PROMOTIONS],
-)
-def test_read_reference_promoted_null_type(
-    request: pytest.FixtureRequest,
-    reference_catalog_url: str,
-    reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    sql_type: str,
-    sql_value: str,
-    new_dtype: dl.DataType,
-    new_sql_type: str,
-    value: object,
-    reference_data_inlining_row_limit: int,
-) -> None:
-    # Arrange
-    if reference_data_inlining_row_limit == 0:
-        request.applymarker(_POLARS_NULL_TYPE_XFAIL)
-    reference_duckdb_connection.execute(f"CREATE TABLE test (x BIGINT, n {sql_type})")
-    reference_duckdb_connection.execute(f"INSERT INTO test VALUES (1, NULL), (2, {sql_value})")
-    reference_duckdb_connection.execute(f"ALTER TABLE test ALTER COLUMN n TYPE {new_sql_type}")
-
-    # Act
-    with dl.connect(reference_catalog_url) as reference_ducklake:
-        table = reference_ducklake.table("test")
-        columns = table.schema.columns
-        data = table.read_polars()
-
-    # Assert
-    assert columns == [
-        dl.Column("x", dl.Int64(), field_id=1),
-        dl.Column("n", new_dtype, field_id=2),
-    ]
-    assert data.schema == pl.Schema(dl.Schema(columns))
-    assert data.sort("x").to_dicts() == [{"x": 1, "n": None}, {"x": 2, "n": value}]

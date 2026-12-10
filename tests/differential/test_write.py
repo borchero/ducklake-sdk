@@ -208,13 +208,12 @@ def test_match_reference_write_null_type(
     catalog_url: str,
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    reference_data_inlining_row_limit: int,
+    data_inlining_row_limit: int,
 ) -> None:
     # Arrange
-    if reference_data_inlining_row_limit > 0:
+    if data_inlining_row_limit > 0:
         reason = "Polars exports null arrays with a buffer that Arrow-rs rejects."
         request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
-    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
     table = ducklake.create_table("test", {"x": dl.Int64(), "n": dl.Null()})
     reference_duckdb_connection.execute('CREATE TABLE test (x BIGINT, n "NULL")')
     data = pl.DataFrame({"x": [1, 2, 3], "n": [None] * 3}, schema={"x": pl.Int64, "n": pl.Null})

@@ -5,6 +5,7 @@ import duckdb
 import pytest
 from _testutils import make_catalog_url, make_storage_path
 
+import ducklake as dl
 from ducklake._storage import StorageOptionSet
 from ducklake.connect import _sanitize_url
 from ducklake.ducklake import _make_duckdb_connection
@@ -43,3 +44,9 @@ def reference_data_inlining_row_limit(
         f"CALL my_ducklake.set_option('data_inlining_row_limit', {limit})"
     )
     return limit
+
+
+@pytest.fixture()
+def data_inlining_row_limit(ducklake: dl.Ducklake, reference_data_inlining_row_limit: int) -> int:
+    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
+    return reference_data_inlining_row_limit
