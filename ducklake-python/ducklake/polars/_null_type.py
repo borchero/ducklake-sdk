@@ -1,15 +1,12 @@
 """Workarounds for columns of DuckLake's `NULL` type.
 
-Polars neither reads Parquet's INT32 columns of DuckDB's `NULL` type as `Null` nor exports
-`Null` arrays that Arrow-rs can import. Such columns are therefore exchanged as INT32.
+Polars exports `Null` arrays with a validity buffer that the Arrow C Data Interface does not
+allow and that Arrow-rs therefore refuses to import. Such columns are therefore exported as INT32.
 """
 
 from __future__ import annotations
 
 import copy
-
-import polars as pl
-import polars.datatypes as pld
 
 from ducklake import typedefs
 
@@ -23,29 +20,6 @@ def without_null_types(schema: typedefs.Schema) -> typedefs.Schema:
     if all(new is old for new, old in zip(columns, schema.columns, strict=True)):
         return schema
     return typedefs.Schema(columns)
-
-
-def restore_null_type(expr: pl.Expr, dtype: pl.DataType | pld.DataTypeClass) -> pl.Expr:
-    """Cast `expr` of the type that `without_null_types` yields back to `dtype`."""
-    # NOTE: Polars ignores casts to `List(Null)`, hence, nested types are cast field by field.
-    if isinstance(dtype, pl.List):
-        return expr.list.eval(restore_null_type(pl.element(), dtype.inner))
-    if isinstance(dtype, pl.Struct):
-        return expr.struct.with_fields(
-            restore_null_type(pl.field(field.name), field.dtype)
-            for field in dtype.fields
-            if contains_null(field.dtype)
-        )
-    return expr.cast(dtype)
-
-
-def contains_null(dtype: pl.DataType | pld.DataTypeClass) -> bool:
-    """Whether `dtype` is or contains the `Null` type."""
-    if isinstance(dtype, pl.List):
-        return contains_null(dtype.inner)
-    if isinstance(dtype, pl.Struct):
-        return any(contains_null(field.dtype) for field in dtype.fields)
-    return dtype == pl.Null
 
 
 def _without_null_type(column: typedefs.Column) -> typedefs.Column:

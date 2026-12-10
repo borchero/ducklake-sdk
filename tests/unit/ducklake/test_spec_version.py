@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable, Iterator
 
 import polars as pl
@@ -141,12 +142,16 @@ _TYPE_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.DataType], object]] = {
 
 @pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
 @pytest.mark.parametrize("operation", list(_TYPE_OPERATIONS))
-@pytest.mark.parametrize("dtype", [dl.Null(), dl.List(dl.Null())], ids=["null", "null_list"])
+@pytest.mark.parametrize(
+    ("dtype", "type_name"),
+    [(dl.Null(), "null"), (dl.List(dl.Null()), "list[null]")],
+    ids=["null", "null_list"],
+)
 def test_null_type_requires_v11(
-    versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType
+    versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType, type_name: str
 ) -> None:
     # Act & Assert
-    with pytest.raises(dlexc.OutdatedVersionError, match="the null type"):
+    with pytest.raises(dlexc.OutdatedVersionError, match=re.escape(f"the {type_name} type")):
         _TYPE_OPERATIONS[operation](versioned_ducklake, dtype)
 
 

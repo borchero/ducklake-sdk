@@ -212,7 +212,11 @@ impl DataType {
         use DataType::*;
 
         // https://ducklake.select/docs/stable/duckdb/usage/schema_evolution#type-promotion
+        // NOTE: Like DuckDB, the variant type is considered nested here.
         matches!(
+            (self, target),
+            (Null, target) if !target.is_nested() && !matches!(target, Null | Variant)
+        ) || matches!(
             (self, target),
             (Int8, Int16 | Int32 | Int64)
                 | (Int16, Int32 | Int64)
@@ -260,36 +264,44 @@ impl DataType {
         }
     }
 
-    /// The version of the specification which introduced this type, disregarding nested types.
-    fn own_since(&self) -> SpecVersion {
+    /// A human-readable representation of this type including all nested types, e.g. `list[int8]`.
+    fn full_name(&self) -> String {
         match self {
-            DataType::Null => SpecVersion::V1_1,
-            _ => SpecVersion::V0_1,
+            DataType::List(inner) => format!("list[{}]", inner.dtype.full_name()),
+            DataType::Struct(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.name, field.dtype.full_name()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("struct[{fields}]")
+            }
+            DataType::Map(key, value) => {
+                format!(
+                    "map[{}, {}]",
+                    key.dtype.full_name(),
+                    value.dtype.full_name()
+                )
+            }
+            _ => self.to_string(),
         }
-    }
-
-    /// The type which was introduced most recently among this type and its nested types.
-    fn newest_type(&self) -> &DataType {
-        self.children()
-            .into_iter()
-            .map(DataType::newest_type)
-            .fold(self, |newest, dtype| {
-                if dtype.own_since() > newest.own_since() {
-                    dtype
-                } else {
-                    newest
-                }
-            })
     }
 }
 
 impl VersionedFeature for DataType {
     fn since(&self) -> SpecVersion {
-        self.newest_type().own_since()
+        let since = match self {
+            DataType::Null => SpecVersion::V1_1,
+            _ => SpecVersion::V1_0,
+        };
+        self.children()
+            .into_iter()
+            .map(DataType::since)
+            .fold(since, |a, b| if b > a { b } else { a })
     }
 
     fn describe(&self) -> String {
-        format!("the {} type", self.newest_type())
+        format!("the {} type", self.full_name())
     }
 }
 
@@ -478,6 +490,32 @@ mod tests {
     }
 
     #[rstest]
+    #[case(DataType::int8(), DataType::int64(), true)]
+    #[case(DataType::int64(), DataType::int8(), false)]
+    #[case(DataType::null(), DataType::int8(), true)]
+    #[case(DataType::null(), DataType::float64(), true)]
+    #[case(DataType::null(), DataType::varchar(), true)]
+    #[case(DataType::null(), DataType::decimal(10, 2), true)]
+    #[case(DataType::null(), DataType::geometry(), true)]
+    #[case(DataType::null(), DataType::null(), false)]
+    #[case(DataType::null(), DataType::variant(), false)]
+    #[case(DataType::null(), DataType::list(DataType::int32()), false)]
+    #[case(DataType::null(), DataType::struct_(vec![Column::new("a".into(), DataType::int32())]), false)]
+    #[case(
+        DataType::null(),
+        DataType::map(DataType::int32(), DataType::int32()),
+        false
+    )]
+    #[case(DataType::int32(), DataType::null(), false)]
+    fn test_can_promote_to(
+        #[case] source: DataType,
+        #[case] target: DataType,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(source.can_promote_to(&target), expected);
+    }
+
+    #[rstest]
     #[case(DataType::int32(), true)]
     #[case(DataType::list(DataType::int32()), true)]
     #[case(DataType::variant(), false)]
@@ -494,17 +532,25 @@ mod tests {
     }
 
     #[rstest]
-    #[case(DataType::int32(), SpecVersion::V0_1, "the int32 type")]
-    #[case(DataType::list(DataType::int32()), SpecVersion::V0_1, "the list type")]
+    #[case(DataType::int32(), SpecVersion::V1_0, "the int32 type")]
+    #[case(
+        DataType::list(DataType::int32()),
+        SpecVersion::V1_0,
+        "the list[int32] type"
+    )]
     #[case(DataType::null(), SpecVersion::V1_1, "the null type")]
-    #[case(DataType::list(DataType::null()), SpecVersion::V1_1, "the null type")]
+    #[case(
+        DataType::list(DataType::null()),
+        SpecVersion::V1_1,
+        "the list[null] type"
+    )]
     #[case(
         DataType::struct_(vec![
             Column::new("a".into(), DataType::int32()),
             Column::new("b".into(), DataType::map(DataType::int32(), DataType::null())),
         ]),
         SpecVersion::V1_1,
-        "the null type"
+        "the struct[a: int32, b: map[int32, null]] type"
     )]
     fn test_versioned_feature(
         #[case] dtype: DataType,

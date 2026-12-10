@@ -271,10 +271,8 @@ def test_write_parquet_inline(
     assert not table_column_stats[2]["contains_null"]
 
 
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-@pytest.mark.parametrize(
-    "data_inlining_row_limit",
-    [
+@pytest.fixture(
+    params=[
         0,
         pytest.param(
             10,
@@ -283,11 +281,17 @@ def test_write_parquet_inline(
             ),
         ),
     ],
+    ids=["inlining-disabled", "inlining-enabled"],
 )
-def test_write_polars_null_types(ducklake: dl.Ducklake, data_inlining_row_limit: int) -> None:
+def null_type_ducklake(request: pytest.FixtureRequest, ducklake: dl.Ducklake) -> dl.Ducklake:
+    ducklake.set_metadata(data_inlining_row_limit=request.param)
+    return ducklake
+
+
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+def test_write_polars_null_types(null_type_ducklake: dl.Ducklake) -> None:
     # Arrange
-    ducklake.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
-    table = ducklake.create_table(
+    table = null_type_ducklake.create_table(
         "test",
         {
             "x": dl.Int64(),
@@ -311,6 +315,28 @@ def test_write_polars_null_types(ducklake: dl.Ducklake, data_inlining_row_limit:
 
     # Assert
     assert_frame_equal(table.read_polars().sort("x"), df)
+
+
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize(
+    "dtype",
+    [dl.Int8(), dl.Float64(), dl.Varchar(), dl.Date(), dl.Decimal(10, 2)],
+    ids=["int8", "float64", "varchar", "date", "decimal"],
+)
+def test_read_polars_promoted_null_type(
+    null_type_ducklake: dl.Ducklake, dtype: dl.DataType
+) -> None:
+    # Arrange
+    table = null_type_ducklake.create_table("test", {"x": dl.Int64(), "n": dl.Null()})
+    table.write_polars(pl.DataFrame({"x": [1, 2], "n": [None, None]}))
+    table.update_column_dtype("n", dtype)
+
+    # Act
+    df = table.read_polars()
+
+    # Assert
+    expected = pl.DataFrame({"x": [1, 2], "n": [None, None]}, schema=pl.Schema(table.schema))
+    assert_frame_equal(df.sort("x"), expected)
 
 
 # ------------------------------------------ PARTITIONS ----------------------------------------- #

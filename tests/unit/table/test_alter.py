@@ -127,6 +127,61 @@ def test_update_nested_column_dtype(shared_ducklake: dl.Ducklake, random_table_n
     ]
 
 
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize(
+    ("dtype", "new_dtype"),
+    [
+        (dl.Null(), dl.Int8()),
+        (dl.Null(), dl.Float64()),
+        (dl.Null(), dl.Varchar()),
+        (dl.Null(), dl.Decimal(10, 2)),
+        (dl.Null(), dl.Geometry()),
+        (dl.List(dl.Null()), dl.List(dl.Column("element", dl.Int32(), field_id=2))),
+        (
+            dl.Struct({"a": dl.Null()}),
+            dl.Struct([dl.Column("a", dl.Varchar(), field_id=2)]),
+        ),
+    ],
+    ids=["int8", "float64", "varchar", "decimal", "geometry", "list", "struct"],
+)
+def test_update_column_dtype_null(
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
+    dtype: dl.DataType,
+    new_dtype: dl.DataType,
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"n": dtype})
+
+    # Act
+    table.update_column_dtype("n", new_dtype)
+
+    # Assert
+    assert table.schema.columns == [dl.Column("n", new_dtype, field_id=1)]
+
+
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.parametrize(
+    "new_dtype",
+    [
+        dl.Variant(),
+        dl.List(dl.Int32()),
+        dl.Struct({"a": dl.Int32()}),
+        dl.Map(dl.Int32(), dl.Int32()),
+    ],
+    ids=["variant", "list", "struct", "map"],
+)
+def test_update_column_dtype_null_to_nested_raises(
+    shared_ducklake: dl.Ducklake, random_table_name: str, new_dtype: dl.DataType
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"n": dl.Null()})
+
+    # Act & Assert
+    with pytest.raises(dlexc.InvalidCastError):
+        table.update_column_dtype("n", new_dtype)
+
+
 # ------------------------------------ UPDATE COLUMN DEFAULT ------------------------------------ #
 
 
