@@ -198,10 +198,8 @@ fn derive_column_stats(
     // Aggregate everything
     Ok(FileColumnStats {
         size_bytes: Some(size_bytes as usize),
-        min_is_exact: min.as_ref().is_some_and(|bound| bound.is_exact),
-        max_is_exact: max.as_ref().is_some_and(|bound| bound.is_exact),
-        min_value: min.map(|bound| bound.value),
-        max_value: max.map(|bound| bound.value),
+        min,
+        max,
         null_count: null_count.map(|c| c as usize),
         contains_nan: None,
     })

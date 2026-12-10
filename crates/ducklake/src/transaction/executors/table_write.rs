@@ -122,12 +122,12 @@ pub(crate) async fn write_table_data(
                 column_size_bytes: stats.size_bytes.map(|s| s as i64),
                 value_count: None, // TODO: Populate this by updating DataFile
                 null_count: stats.null_count.map(|c| c as i64),
-                min_value: stats.min_value.as_ref().map(|v| v.to_string()),
-                max_value: stats.max_value.as_ref().map(|v| v.to_string()),
+                min_value: stats.min.as_ref().map(|bound| bound.value.to_string()),
+                max_value: stats.max.as_ref().map(|bound| bound.value.to_string()),
                 contains_nan: stats.contains_nan,
                 extra_stats: None, // TODO: Support extra stats
-                min_is_exact: stats.min_value.is_some().then_some(stats.min_is_exact),
-                max_is_exact: stats.max_value.is_some().then_some(stats.max_is_exact),
+                min_is_exact: stats.min.as_ref().map(|bound| bound.is_exact),
+                max_is_exact: stats.max.as_ref().map(|bound| bound.is_exact),
             };
             files.column_stats.push(ducklake_column_stat);
         }
@@ -299,7 +299,7 @@ async fn update_table_stats_from_file(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
-        stats.update_bounds(column_stats.min_bound(), column_stats.max_bound());
+        stats.update_bounds(column_stats.min.clone(), column_stats.max.clone());
     }
     Ok(())
 }

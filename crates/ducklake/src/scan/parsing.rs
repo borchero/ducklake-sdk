@@ -53,15 +53,11 @@ fn parse_column_stats(
 ) -> DucklakeResult<Option<crate::FileColumnStats>> {
     // NOTE: The catalog might not supply a dtype because the column has been dropped.
     if let Some(dtype) = column_dtypes.get(&stats.column_id) {
-        let min = Bound::parse(dtype, stats.min_value.as_deref(), stats.min_is_exact)?;
-        let max = Bound::parse(dtype, stats.max_value.as_deref(), stats.max_is_exact)?;
         let output = crate::FileColumnStats {
             size_bytes: stats.column_size_bytes.map(|s| s as usize),
             null_count: stats.null_count.map(|c| c as usize),
-            min_is_exact: min.as_ref().is_some_and(|bound| bound.is_exact),
-            max_is_exact: max.as_ref().is_some_and(|bound| bound.is_exact),
-            min_value: min.map(|bound| bound.value),
-            max_value: max.map(|bound| bound.value),
+            min: Bound::parse(dtype, stats.min_value.as_deref(), stats.min_is_exact)?,
+            max: Bound::parse(dtype, stats.max_value.as_deref(), stats.max_is_exact)?,
             contains_nan: stats.contains_nan,
         };
         Ok(Some(output))
@@ -215,14 +211,18 @@ mod tests {
 
         assert_eq!(parsed.column_stats.len(), 2);
         let col1 = &parsed.column_stats[&1];
-        assert_eq!(col1.min_value, Some(Value::Int32(10)));
-        assert_eq!(col1.max_value, Some(Value::Int32(100)));
+        assert_eq!(col1.min, Some(Bound::exact(Value::Int32(10))));
+        assert_eq!(col1.max, Some(Bound::exact(Value::Int32(100))));
         assert_eq!(col1.null_count, Some(3));
         assert_eq!(col1.size_bytes, Some(128));
 
         let col2 = &parsed.column_stats[&2];
-        assert_eq!(col2.min_value, Some(Value::Varchar("hello".to_string())));
-        assert_eq!(col2.max_value, Some(Value::Varchar("world".to_string())));
+        let inexact = |value: &str| Bound {
+            value: Value::Varchar(value.to_string()),
+            is_exact: false,
+        };
+        assert_eq!(col2.min, Some(inexact("hello")));
+        assert_eq!(col2.max, Some(inexact("world")));
     }
 
     #[test]
@@ -250,8 +250,8 @@ mod tests {
         dtypes.insert(1, crate::DataType::Int32);
         let (_, parsed, _) = parse_data_file(df, Some(&stats), &dtypes, &base, &[]).unwrap();
         let col = &parsed.column_stats[&1];
-        assert_eq!(col.min_value, None);
-        assert_eq!(col.max_value, None);
+        assert_eq!(col.min, None);
+        assert_eq!(col.max, None);
         assert_eq!(col.null_count, Some(10));
     }
 

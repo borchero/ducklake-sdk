@@ -504,8 +504,10 @@ impl<'a> Transaction<'a> {
                                         column: col.name.to_string(),
                                     });
                                 }
-                                stats.min_is_exact |= col.dtype.has_exact_bounds();
-                                stats.max_is_exact |= col.dtype.has_exact_bounds();
+                                for bound in [&mut stats.min, &mut stats.max].into_iter().flatten()
+                                {
+                                    bound.is_exact |= col.dtype.has_exact_bounds();
+                                }
                             }
                             let Ok(table) = self.catalog().table(table.ref_());
                             let col_ref = table.column(column_id)?.ref_();
