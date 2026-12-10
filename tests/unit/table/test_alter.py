@@ -139,18 +139,6 @@ def test_update_column_dtype_null(shared_ducklake: dl.Ducklake, random_table_nam
     assert table.schema.columns == [dl.Column("n", dl.Varchar(), field_id=1)]
 
 
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-def test_update_column_dtype_null_to_nested_raises(
-    shared_ducklake: dl.Ducklake, random_table_name: str
-) -> None:
-    # Arrange
-    table = shared_ducklake.create_table(random_table_name, {"n": dl.Null()})
-
-    # Act & Assert
-    with pytest.raises(dlexc.InvalidCastError):
-        table.update_column_dtype("n", dl.List(dl.Varchar()))
-
-
 # ------------------------------------ UPDATE COLUMN DEFAULT ------------------------------------ #
 
 

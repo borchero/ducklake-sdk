@@ -1,8 +1,6 @@
 import duckdb
-import polars as pl
 import pytest
 from _testutils import assert_ducklake_catalogs_equal
-from polars.testing import assert_frame_equal
 
 import ducklake as dl
 
@@ -217,68 +215,18 @@ def test_match_reference_table_alter(
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
 
 
-# NOTE: Polars reads Parquet columns of the `NULL` type as INT32 unless the file stores an Arrow
-#  schema, which DuckDB does not.
-_POLARS_NULL_TYPE_XFAIL = pytest.mark.xfail(
-    reason="Polars ignores Parquet's UNKNOWN logical type.", strict=True
-)
-
-
 @pytest.mark.differential
 @pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-def test_match_reference_null_type_table_creation(
+def test_match_reference_null_type(
     ducklake: dl.Ducklake,
     catalog_url: str,
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
 ) -> None:
     # Act
-    ducklake.create_table("test", {"n": dl.Null(), "l": dl.List(dl.Null())})
-    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL", l "NULL"[])')
-
-    # Assert
-    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
-
-
-@pytest.mark.differential
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-def test_read_reference_null_type(
-    request: pytest.FixtureRequest,
-    reference_catalog_url: str,
-    reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    reference_data_inlining_row_limit: int,
-) -> None:
-    # Arrange
-    if reference_data_inlining_row_limit == 0:
-        request.applymarker(_POLARS_NULL_TYPE_XFAIL)
-    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL", l "NULL"[])')
-    reference_duckdb_connection.execute("INSERT INTO test VALUES (NULL, [NULL])")
-
-    # Act
-    with dl.connect(reference_catalog_url) as reference_ducklake:
-        data = reference_ducklake.table("test").read_polars()
-
-    # Assert
-    expected = pl.DataFrame(
-        {"n": [None], "l": [[None]]}, schema={"n": pl.Null, "l": pl.List(pl.Null)}
-    )
-    assert_frame_equal(data, expected)
-
-
-@pytest.mark.differential
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
-def test_match_reference_null_type_promotion(
-    ducklake: dl.Ducklake,
-    catalog_url: str,
-    reference_catalog_url: str,
-    reference_duckdb_connection: duckdb.DuckDBPyConnection,
-) -> None:
-    # Arrange
-    table = ducklake.create_table("test", {"n": dl.Null()})
-    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL")')
-
-    # Act
+    table = ducklake.create_table("test", {"n": dl.Null(), "l": dl.List(dl.Null())})
     table.update_column_dtype("n", dl.Varchar())
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL", l "NULL"[])')
     reference_duckdb_connection.execute("ALTER TABLE test ALTER COLUMN n TYPE VARCHAR")
 
     # Assert

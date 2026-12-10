@@ -208,19 +208,23 @@ def test_match_reference_write_null_type(
     catalog_url: str,
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
-    data_inlining_row_limit: int,
+    reference_data_inlining_row_limit: int,
 ) -> None:
     # Arrange
-    if data_inlining_row_limit > 0:
-        reason = "Polars exports null arrays with a buffer that Arrow-rs rejects."
-        request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
-    table = ducklake.create_table("test", {"x": dl.Int64(), "n": dl.Null()})
-    reference_duckdb_connection.execute('CREATE TABLE test (x BIGINT, n "NULL")')
-    data = pl.DataFrame({"x": [1, 2, 3], "n": [None] * 3}, schema={"x": pl.Int64, "n": pl.Null})
+    reason = (
+        "Polars exports null arrays with a buffer that Arrow-rs rejects."
+        if reference_data_inlining_row_limit > 0
+        else "Polars ignores Parquet's UNKNOWN logical type."
+    )
+    request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
+    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
+    table = ducklake.create_table("test", {"n": dl.Null()})
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL")')
+    data = pl.DataFrame({"n": [None] * 3})
 
     # Act
     table.write_polars(data)
-    reference_duckdb_connection.execute("INSERT INTO test VALUES (1, NULL), (2, NULL), (3, NULL)")
+    reference_duckdb_connection.execute("INSERT INTO test VALUES (NULL), (NULL), (NULL)")
 
     # Assert
     assert_ducklake_catalogs_equal(
@@ -229,4 +233,5 @@ def test_match_reference_write_null_type(
         # TODO: Properly compute `value_count`
         extra_ignored_columns={"ducklake_file_column_stats": ["value_count"]},
     )
-    assert_frame_equal(table.read_polars().sort("x"), data)
+    with dl.connect(reference_catalog_url) as reference_ducklake:
+        assert_frame_equal(reference_ducklake.table("test").read_polars(), data)

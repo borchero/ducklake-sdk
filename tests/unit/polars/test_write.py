@@ -271,6 +271,23 @@ def test_write_parquet_inline(
     assert not table_column_stats[2]["contains_null"]
 
 
+@pytest.fixture(
+    params=[
+        0,
+        pytest.param(
+            10,
+            marks=pytest.mark.skip_config(
+                catalog="mysql", reason="Data inlining is not yet supported for MySQL."
+            ),
+        ),
+    ],
+    ids=["inlining-disabled", "inlining-enabled"],
+)
+def data_inlining_row_limit(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> int:
+    ducklake.set_metadata(data_inlining_row_limit=request.param)
+    return request.param
+
+
 _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
     reason="Polars exports null arrays with a buffer that Arrow-rs rejects.", strict=True
 )

@@ -156,6 +156,12 @@ def existing_table(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> boo
     return request.param
 
 
+@pytest.fixture(params=[0, 10], ids=["inlining-disabled", "inlining-enabled"])
+def data_inlining_row_limit(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> int:
+    ducklake.set_metadata(data_inlining_row_limit=request.param)
+    return request.param
+
+
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize("write_first", [False, True])
 @pytest.mark.usefixtures("data_inlining_row_limit")
