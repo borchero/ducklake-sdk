@@ -13,6 +13,7 @@ pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
 ) -> DucklakeResult<Box<dyn ArrayExtractor<E>>> {
     let column = crate::Column::try_from(field)?;
     let encoder: Box<dyn ArrayExtractor<E>> = match column.dtype {
+        DataType::Null => Box::new(NullArrayExtractor),
         DataType::Boolean => Box::new(BooleanArrayExtractor::new(&array)),
         DataType::Int8 => Box::new(Int8ArrayExtractor::new(&array)),
         DataType::Int16 => Box::new(Int16ArrayExtractor::new(&array)),

@@ -213,3 +213,21 @@ def test_match_reference_table_alter(
     table.remove_column("x")
     reference_duckdb_connection.execute("ALTER TABLE test DROP COLUMN x")
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+def test_match_reference_null_type(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+) -> None:
+    # Act
+    table = ducklake.create_table("test", {"n": dl.Null(), "l": dl.List(dl.Null())})
+    table.update_column_dtype("n", dl.Varchar())
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL", l "NULL"[])')
+    reference_duckdb_connection.execute("ALTER TABLE test ALTER COLUMN n TYPE VARCHAR")
+
+    # Assert
+    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)

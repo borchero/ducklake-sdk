@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable, Iterator
 
 import polars as pl
@@ -127,6 +128,31 @@ def test_epoch_partition_transform_requires_v11(versioned_ducklake: dl.Ducklake)
         versioned_ducklake.create_table(
             "test", {"x": dl.Date()}, partition_by=dl.PartitionColumn("x", transform="epoch_day")
         )
+
+
+# --------------------------------------------- TYPES ------------------------------------------- #
+
+_TYPE_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.DataType], object]] = {
+    "create_table": lambda ducklake, dtype: ducklake.create_table("test", {"x": dtype}),
+    "add_column": lambda ducklake, dtype: ducklake.create_table(
+        "test", {"y": dl.Int64()}
+    ).add_column(dl.Column("x", dtype)),
+}
+
+
+@pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
+@pytest.mark.parametrize("operation", list(_TYPE_OPERATIONS))
+@pytest.mark.parametrize(
+    ("dtype", "type_name"),
+    [(dl.Null(), "null"), (dl.List(dl.Null()), "list[null]")],
+    ids=["null", "null_list"],
+)
+def test_null_type_requires_v11(
+    versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType, type_name: str
+) -> None:
+    # Act & Assert
+    with pytest.raises(dlexc.OutdatedVersionError, match=re.escape(f"the {type_name} type")):
+        _TYPE_OPERATIONS[operation](versioned_ducklake, dtype)
 
 
 # -------------------------------------------- STATS -------------------------------------------- #

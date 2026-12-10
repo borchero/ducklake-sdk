@@ -80,7 +80,8 @@ pub(crate) fn find_min(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
         ),
         DataType::Uuid => aggregate!(array, FixedSizeBinaryArray, min_fixed_size_binary, Uuid),
         // These types do not have scalar min/max statistics.
-        DataType::Variant
+        DataType::Null
+        | DataType::Variant
         | DataType::Geometry
         | DataType::List(_)
         | DataType::Struct(_)
@@ -147,7 +148,8 @@ pub(crate) fn find_max(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
         ),
         DataType::Uuid => aggregate!(array, FixedSizeBinaryArray, max_fixed_size_binary, Uuid),
         // These types do not have scalar min/max statistics.
-        DataType::Variant
+        DataType::Null
+        | DataType::Variant
         | DataType::Geometry
         | DataType::List(_)
         | DataType::Struct(_)

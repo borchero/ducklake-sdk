@@ -9,6 +9,12 @@ impl Value {
     pub(crate) fn parse(dtype: &crate::DataType, value: &str) -> DucklakeResult<Option<Self>> {
         use crate::DataType::*;
         let result = match dtype {
+            Null if value == literals::NULL_STRING => None,
+            Null => {
+                return Err(DucklakeError::Parsing(format!(
+                    "values of the null type must be NULL, got '{value}'"
+                )));
+            }
             Boolean => literals::parse(value)?.map(Value::Boolean),
             Int8 => literals::parse(value)?.map(Value::Int8),
             Int16 => literals::parse(value)?.map(Value::Int16),

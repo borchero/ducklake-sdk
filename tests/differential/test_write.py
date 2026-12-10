@@ -5,6 +5,7 @@ import duckdb
 import polars as pl
 import pytest
 from _testutils import assert_ducklake_catalogs_equal
+from polars.testing import assert_frame_equal
 
 import ducklake as dl
 from ducklake.typedefs import _EpochPartitionTransform
@@ -197,3 +198,40 @@ def test_match_reference_write_epoch_partition(
         catalog_url,
         extra_ignored_columns=_BUCKET_PARTITION_IGNORED_COLUMNS,
     )
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+def test_match_reference_write_null_type(
+    request: pytest.FixtureRequest,
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    reference_data_inlining_row_limit: int,
+) -> None:
+    # Arrange
+    reason = (
+        "Polars exports null arrays with a buffer that Arrow-rs rejects."
+        if reference_data_inlining_row_limit > 0
+        else "Polars ignores Parquet's UNKNOWN logical type."
+    )
+    request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
+    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
+    table = ducklake.create_table("test", {"n": dl.Null()})
+    reference_duckdb_connection.execute('CREATE TABLE test (n "NULL")')
+    data = pl.DataFrame({"n": [None] * 3})
+
+    # Act
+    table.write_polars(data)
+    reference_duckdb_connection.execute("INSERT INTO test VALUES (NULL), (NULL), (NULL)")
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        # TODO: Properly compute `value_count`
+        extra_ignored_columns={"ducklake_file_column_stats": ["value_count"]},
+    )
+    with dl.connect(reference_catalog_url) as reference_ducklake:
+        assert_frame_equal(reference_ducklake.table("test").read_polars(), data)

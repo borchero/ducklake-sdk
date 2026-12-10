@@ -74,6 +74,7 @@ def test_partition_model_reprs(value: Any, expected: str) -> None:  # noqa: ANN4
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
+        (dl.Null(), "null"),
         (dl.Boolean(), "boolean"),
         (dl.Int64(), "int64"),
         (dl.UInt32(), "uint32"),

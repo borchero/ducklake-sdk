@@ -25,6 +25,7 @@ Primitive Data Types
     :nosignatures:
 
     DataType
+    Null
     Boolean
     Int8
     Int16

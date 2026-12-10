@@ -150,6 +150,12 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_null_type() {
+        assert_eq!(Value::parse(&DataType::Null, "NULL").unwrap(), None);
+        assert!(Value::parse(&DataType::Null, "5").is_err());
+    }
+
+    #[test]
     fn test_parse_decimal() {
         let dtype = DataType::Decimal {
             precision: 10,
