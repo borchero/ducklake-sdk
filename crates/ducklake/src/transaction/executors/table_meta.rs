@@ -334,6 +334,7 @@ pub(crate) async fn add_table_column(
             stats.update_bounds(
                 value.cloned().map(Bound::exact),
                 value.cloned().map(Bound::exact),
+                value.is_some(),
             );
             changes
                 .written_columns

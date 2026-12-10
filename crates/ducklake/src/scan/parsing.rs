@@ -217,12 +217,9 @@ mod tests {
         assert_eq!(col1.size_bytes, Some(128));
 
         let col2 = &parsed.column_stats[&2];
-        let inexact = |value: &str| Bound {
-            value: Value::Varchar(value.to_string()),
-            is_exact: false,
-        };
-        assert_eq!(col2.min, Some(inexact("hello")));
-        assert_eq!(col2.max, Some(inexact("world")));
+        let varchar = |value: &str| Value::Varchar(value.to_string());
+        assert_eq!(col2.min, Some(Bound::inexact(varchar("hello"))));
+        assert_eq!(col2.max, Some(Bound::inexact(varchar("world"))));
     }
 
     #[test]

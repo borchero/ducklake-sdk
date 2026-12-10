@@ -56,6 +56,14 @@ impl Bound {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn inexact(value: Value) -> Self {
+        Self {
+            value,
+            is_exact: false,
+        }
+    }
+
     /// Parse a bound of type `dtype` from the catalog. Like DuckLake, bounds of types that are
     /// never truncated are exact regardless of the recorded exactness.
     pub(crate) fn parse(
@@ -78,8 +86,8 @@ impl Bound {
                 is_exact: self.is_exact && other.is_exact,
                 ..self
             },
-            ord if ord == keep.reverse() => other,
-            _ => self,
+            ord if ord == keep => self,
+            _ => other,
         })
     }
 }

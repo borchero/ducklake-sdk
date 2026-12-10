@@ -299,7 +299,13 @@ async fn update_table_stats_from_file(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
-        stats.update_bounds(column_stats.min.clone(), column_stats.max.clone());
+        stats.update_bounds(
+            column_stats.min.clone(),
+            column_stats.max.clone(),
+            column_stats
+                .null_count
+                .is_none_or(|c| c < data_file.num_rows),
+        );
     }
     Ok(())
 }
@@ -323,6 +329,7 @@ async fn update_table_stats_from_inline_data(
         stats.update_bounds(
             column_stats.min_value.clone().map(Bound::exact),
             column_stats.max_value.clone().map(Bound::exact),
+            column_stats.null_count.is_none_or(|c| c < num_rows),
         );
     }
     Ok(())

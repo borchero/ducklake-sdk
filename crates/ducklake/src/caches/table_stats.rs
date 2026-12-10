@@ -315,30 +315,33 @@ impl ColumnStats {
         };
     }
 
-    /// Merge the bounds of new values into the bounds of the column. A bound that is absent
-    /// while the other bound is present cannot be recovered and remains absent.
-    pub(crate) fn update_bounds(&mut self, min: Option<Bound>, max: Option<Bound>) {
-        if self.bounds_unknown {
+    /// Merge the bounds of new values into the bounds of the column. `has_values` indicates
+    /// whether any of the new values is non-null: the bounds of non-null values are unknown if
+    /// absent and, once absent, they cannot be recovered.
+    pub(crate) fn update_bounds(
+        &mut self,
+        min: Option<Bound>,
+        max: Option<Bound>,
+        has_values: bool,
+    ) {
+        if self.bounds_unknown || !has_values {
             return;
         }
         if self.min.is_none() && self.max.is_none() {
             // The column does not have any non-null values yet
             self.min = min;
             self.max = max;
-            return;
+        } else {
+            self.min = merge_bound(self.min.take(), min, Ordering::Less);
+            self.max = merge_bound(self.max.take(), max, Ordering::Greater);
         }
-        self.min = merge_bound(self.min.take(), min, Ordering::Less);
-        self.max = merge_bound(self.max.take(), max, Ordering::Greater);
+        self.bounds_unknown = self.min.is_none() && self.max.is_none();
     }
 }
 
 /// Merge a bound with the bound of new values, keeping the bound that compares as `keep`.
 fn merge_bound(old: Option<Bound>, new: Option<Bound>, keep: Ordering) -> Option<Bound> {
-    match (old, new) {
-        (Some(old), Some(new)) => old.merge(new, keep),
-        (old, None) => old,
-        (None, Some(_)) => None,
-    }
+    old.zip(new).and_then(|(old, new)| old.merge(new, keep))
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -361,29 +364,59 @@ mod tests {
         }
     }
 
+    fn bound(value: Option<i64>) -> Option<Bound> {
+        value.map(|v| Bound::exact(Value::Int64(v)))
+    }
+
+    fn bound_values(stats: &ColumnStats) -> (Option<Value>, Option<Value>) {
+        let value = |bound: Option<&Bound>| bound.map(|bound| bound.value.clone());
+        (value(stats.min()), value(stats.max()))
+    }
+
     #[rstest]
-    #[case::empty(column_stats(None, None, false), Some(1), Some(5), (Some(1), Some(5)))]
-    #[case::widen(column_stats(Some(2), Some(4), false), Some(1), Some(5), (Some(1), Some(5)))]
-    #[case::narrow(column_stats(Some(0), Some(9), false), Some(1), Some(5), (Some(0), Some(9)))]
-    #[case::all_null(column_stats(Some(2), Some(4), false), None, None, (Some(2), Some(4)))]
-    #[case::missing_min(column_stats(None, Some(4), false), Some(1), Some(5), (None, Some(5)))]
-    #[case::unknown(column_stats(None, None, true), Some(1), Some(5), (None, None))]
+    #[case::empty(column_stats(None, None, false), Some(1), Some(5), true, (Some(1), Some(5)))]
+    #[case::empty_all_null(column_stats(None, None, false), None, None, false, (None, None))]
+    #[case::widen(column_stats(Some(2), Some(4), false), Some(1), Some(5), true, (Some(1), Some(5)))]
+    #[case::narrow(column_stats(Some(0), Some(9), false), Some(1), Some(5), true, (Some(0), Some(9)))]
+    #[case::all_null(column_stats(Some(2), Some(4), false), None, None, false, (Some(2), Some(4)))]
+    #[case::missing_bounds(column_stats(Some(2), Some(4), false), None, None, true, (None, None))]
+    #[case::missing_max(column_stats(Some(2), Some(4), false), Some(1), None, true, (Some(1), None))]
+    #[case::missing_min(column_stats(None, Some(4), false), Some(1), Some(5), true, (None, Some(5)))]
+    #[case::unknown(column_stats(None, None, true), Some(1), Some(5), true, (None, None))]
     fn test_update_bounds(
         #[case] mut stats: ColumnStats,
         #[case] min: Option<i64>,
         #[case] max: Option<i64>,
+        #[case] has_values: bool,
         #[case] expected: (Option<i64>, Option<i64>),
     ) {
-        // Arrange
-        let bound = |value: Option<i64>| value.map(|v| Bound::exact(Value::Int64(v)));
-
         // Act
-        stats.update_bounds(bound(min), bound(max));
+        stats.update_bounds(bound(min), bound(max), has_values);
 
         // Assert
-        let value = |bound: Option<&Bound>| bound.map(|bound| bound.value.clone());
-        assert_eq!(value(stats.min()), expected.0.map(Value::Int64));
-        assert_eq!(value(stats.max()), expected.1.map(Value::Int64));
+        let expected = (expected.0.map(Value::Int64), expected.1.map(Value::Int64));
+        assert_eq!(bound_values(&stats), expected);
+    }
+
+    #[rstest]
+    #[case::bounds_first(false)]
+    #[case::missing_bounds_first(true)]
+    fn test_update_bounds_missing_bounds_remain_unknown(#[case] missing_bounds_first: bool) {
+        // Arrange
+        let mut stats = ColumnStats::default();
+        let mut updates = [(bound(Some(2)), bound(Some(2))), (None, None)];
+        if missing_bounds_first {
+            updates.reverse();
+        }
+
+        // Act
+        for (min, max) in updates {
+            stats.update_bounds(min, max, true);
+        }
+        stats.update_bounds(bound(Some(1)), bound(Some(5)), true);
+
+        // Assert
+        assert_eq!(bound_values(&stats), (None, None));
     }
 
     #[rstest]
@@ -410,7 +443,7 @@ mod tests {
         };
 
         // Act
-        stats.update_bounds(Some(bound(new_min, new_is_exact)), None);
+        stats.update_bounds(Some(bound(new_min, new_is_exact)), None, true);
 
         // Assert
         assert_eq!(stats.min().map(|bound| bound.is_exact), Some(expected));
