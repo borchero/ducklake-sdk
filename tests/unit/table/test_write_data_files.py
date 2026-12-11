@@ -52,13 +52,13 @@ def test_write_data_files_from_paths(ducklake: dl.Ducklake, random_table_name: s
     ],
 )
 def test_write_data_files_with_statistics(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
     random_table_name: str,
     is_exact: bool | None,
     expected_is_exact: bool,
 ) -> None:
     # Arrange
-    table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     path = _write_parquet(table, "file.parquet", {"x": [1, 2, 3]})
 
     # Act
