@@ -1,7 +1,9 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow_arith::aggregate;
+use arrow_array::{Array, ArrayRef, BooleanArray};
 use arrow_schema::{DataType, Field, Schema};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -15,7 +17,7 @@ use parquet::file::metadata::{ParquetMetaData, RowGroupMetaData};
 use parquet::schema::types::{SchemaDescriptor, Type};
 
 use super::async_reader::ObjectStoreReader;
-use crate::{DucklakeError, DucklakeResult, FileColumnStats, io};
+use crate::{Bound, DucklakeError, DucklakeResult, FileColumnStats, io};
 
 /// Read Parquet footer statistics keyed by field ID. Unless all top-level fields have IDs, the
 /// statistics are keyed by the index of the leaf column instead and the Arrow schema of the file
@@ -166,25 +168,119 @@ fn derive_column_stats(
     }
 
     let data_type = crate::Column::try_from(&field)?.dtype;
-    let min_value = converter
-        .row_group_mins(row_groups)
-        .ok()
-        .and_then(|mins| io::arrow::aggregate::find_min(&data_type, &mins));
-    let max_value = converter
-        .row_group_maxes(row_groups)
-        .ok()
-        .and_then(|maxes| io::arrow::aggregate::find_max(&data_type, &maxes));
-    let null_count = converter
-        .row_group_null_counts(row_groups)
-        .ok()
-        .and_then(|counts| aggregate::sum(&counts));
+    let null_counts = converter.row_group_null_counts(row_groups).ok();
+    // NOTE: Writers may omit the bounds of row groups with values, e.g. of long strings.
+    let has_values = |row_group: usize| {
+        let num_values = metadata
+            .row_group(row_group)
+            .column(column_index)
+            .num_values();
+        null_counts.as_ref().is_none_or(|counts| {
+            counts.is_null(row_group) || (counts.value(row_group) as i64) < num_values
+        })
+    };
+    let min = find_bound(
+        converter.row_group_mins(row_groups).ok(),
+        converter.row_group_is_min_value_exact(row_groups).ok(),
+        has_values,
+        Ordering::Less,
+        |mins| io::arrow::aggregate::find_min(&data_type, mins),
+    );
+    let max = find_bound(
+        converter.row_group_maxes(row_groups).ok(),
+        converter.row_group_is_max_value_exact(row_groups).ok(),
+        has_values,
+        Ordering::Greater,
+        |maxes| io::arrow::aggregate::find_max(&data_type, maxes),
+    );
+    let null_count = null_counts.and_then(|counts| aggregate::sum(&counts));
 
     // Aggregate everything
     Ok(FileColumnStats {
         size_bytes: Some(size_bytes as usize),
-        min_value,
-        max_value,
+        min,
+        max,
         null_count: null_count.map(|c| c as usize),
         contains_nan: None,
     })
+}
+
+/// Merge the bounds of the row groups like DuckLake does. The bound is unknown if a row group
+/// with values per `has_values` lacks a bound.
+fn find_bound(
+    bounds: Option<ArrayRef>,
+    is_exact: Option<BooleanArray>,
+    has_values: impl Fn(usize) -> bool,
+    keep: Ordering,
+    find: impl Fn(&ArrayRef) -> Option<crate::Value>,
+) -> Option<Bound> {
+    let bounds = bounds?;
+    let mut result: Option<Bound> = None;
+    for row_group in 0..bounds.len() {
+        let Some(value) = find(&bounds.slice(row_group, 1)) else {
+            if has_values(row_group) {
+                return None;
+            }
+            continue;
+        };
+        // NOTE: The Parquet reader reports absent exactness flags as inexact. Hence, only exact
+        //  flags are reliable and the exactness is unknown otherwise.
+        let is_exact = is_exact
+            .as_ref()
+            .is_some_and(|is_exact| is_exact.is_valid(row_group) && is_exact.value(row_group));
+        let bound = Bound::new(value, is_exact.then_some(true));
+        result = Some(match result {
+            Some(result) => result.merge(bound, keep)?,
+            None => bound,
+        });
+    }
+    result
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arrow_array::StringArray;
+    use rstest::rstest;
+
+    use super::*;
+    use crate::Value;
+
+    #[rstest]
+    #[case::exact(vec![Some("b"), Some("a")], vec![true, true], vec![true, true], Some(("a", true)))]
+    #[case::inexact_bound(vec![Some("b"), Some("a")], vec![true, false], vec![true, true], Some(("a", false)))]
+    #[case::inexact_other(vec![Some("b"), Some("a")], vec![false, true], vec![true, true], Some(("a", true)))]
+    #[case::equal(vec![Some("a"), Some("a")], vec![true, false], vec![true, true], Some(("a", false)))]
+    #[case::all_null(vec![Some("b"), None], vec![true, false], vec![true, false], Some(("b", true)))]
+    #[case::missing(vec![Some("b"), None], vec![true, false], vec![true, true], None)]
+    fn test_find_bound(
+        #[case] mins: Vec<Option<&str>>,
+        #[case] is_exact: Vec<bool>,
+        #[case] has_values: Vec<bool>,
+        #[case] expected: Option<(&str, bool)>,
+    ) {
+        // Arrange
+        let mins: ArrayRef = Arc::new(StringArray::from(mins));
+
+        // Act
+        let bound = find_bound(
+            Some(mins),
+            Some(BooleanArray::from(is_exact)),
+            |row_group| has_values[row_group],
+            Ordering::Less,
+            |array| io::arrow::aggregate::find_min(&crate::DataType::Varchar, array),
+        );
+
+        // Assert
+        let expected = expected.map(|(value, is_exact)| Bound {
+            value: Value::Varchar(value.into()),
+            is_exact,
+        });
+        assert_eq!(bound, expected);
+    }
 }

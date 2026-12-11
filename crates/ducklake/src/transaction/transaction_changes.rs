@@ -562,11 +562,11 @@ async fn persist_statistics(
                 column_id,
                 contains_null: stats.contains_null(),
                 contains_nan: stats.contains_nan(),
-                min_value: stats.min_value().map(ToString::to_string),
-                max_value: stats.max_value().map(ToString::to_string),
+                min_value: stats.min().map(|bound| bound.value.to_string()),
+                max_value: stats.max().map(|bound| bound.value.to_string()),
                 extra_stats: None,
-                min_is_exact: None,
-                max_is_exact: None,
+                min_is_exact: stats.min().map(|bound| bound.is_exact),
+                max_is_exact: stats.max().map(|bound| bound.is_exact),
             };
             if stats.is_persisted() {
                 updated_columns.push((
@@ -576,8 +576,8 @@ async fn persist_statistics(
                         entity.contains_nan.into(),
                         entity.min_value.into(),
                         entity.max_value.into(),
-                        Value::Bool(None),
-                        Value::Bool(None),
+                        entity.min_is_exact.into(),
+                        entity.max_is_exact.into(),
                     ],
                 ));
             } else {
@@ -602,8 +602,6 @@ async fn persist_statistics(
         state.spec_version(),
     )
     .await?;
-    // NOTE: The bounds of the table may have been exact before. As the merged bounds are not
-    //  known to be exact, exactness is reset.
     use ducklake_table_column_stats::Column as StatsColumn;
     tx.update_rows(
         ducklake_table_column_stats::Table,

@@ -43,9 +43,29 @@ def test_write_data_files_from_paths(ducklake: dl.Ducklake, random_table_name: s
     )
 
 
-def test_write_data_files_with_statistics(ducklake: dl.Ducklake, random_table_name: str) -> None:
+@pytest.mark.parametrize(
+    ("is_exact", "expected_is_exact"),
+    [
+        pytest.param(None, True, id="inferred"),
+        pytest.param(True, True, id="exact"),
+        pytest.param(
+            False,
+            False,
+            marks=pytest.mark.skip_config(
+                spec_version="1.0", reason="Requires DuckLake v1.1 to record exactness"
+            ),
+            id="inexact",
+        ),
+    ],
+)
+def test_write_data_files_with_statistics(
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
+    is_exact: bool | None,
+    expected_is_exact: bool,
+) -> None:
     # Arrange
-    table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     path = _write_parquet(table, "file.parquet", {"x": [1, 2, 3]})
 
     # Act
@@ -55,7 +75,15 @@ def test_write_data_files_with_statistics(ducklake: dl.Ducklake, random_table_na
                 path,
                 statistics=dl.DataFileStatistics(
                     num_rows=3,
-                    column_stats={1: dl.ColumnStats(min_value=1, max_value=3, null_count=0)},
+                    column_stats={
+                        1: dl.ColumnStats(
+                            min_value=1,
+                            max_value=3,
+                            min_is_exact=is_exact,
+                            max_is_exact=is_exact,
+                            null_count=0,
+                        )
+                    },
                 ),
             )
         ]
@@ -66,6 +94,8 @@ def test_write_data_files_with_statistics(ducklake: dl.Ducklake, random_table_na
     assert stats.num_rows == 3
     assert stats.column_stats[1].min_value == 1
     assert stats.column_stats[1].max_value == 3
+    assert stats.column_stats[1].min_is_exact == expected_is_exact
+    assert stats.column_stats[1].max_is_exact == expected_is_exact
 
 
 def test_write_data_files_mixed(ducklake: dl.Ducklake, random_table_name: str) -> None:
