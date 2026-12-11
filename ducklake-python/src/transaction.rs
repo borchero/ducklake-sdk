@@ -54,23 +54,23 @@ impl TransactionInner {
 impl PyTransaction {
     fn create_schema(
         &mut self,
-        name: String,
+        name: Wrap<ducklake::SchemaName>,
         data_path: Option<String>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
         self.tx()
-            .create_schema(&name, data_path, if_exists.0)
+            .create_schema(name.0, data_path, if_exists.0)
             .map_err(error::into_pyerr)
     }
 
     fn delete_schema(
         &mut self,
-        name: String,
+        name: Wrap<ducklake::SchemaName>,
         cascade: bool,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
         self.tx()
-            .delete_schema(&name, cascade, if_not_exists.0)
+            .delete_schema(name.0, cascade, if_not_exists.0)
             .map_err(error::into_pyerr)
     }
 
@@ -117,14 +117,18 @@ impl PyTransaction {
             .map_err(error::into_pyerr)
     }
 
-    fn list_schemas(&mut self) -> Vec<String> {
-        self.tx().list_schemas()
+    fn list_schemas(&mut self) -> Vec<Wrap<ducklake::SchemaName>> {
+        self.tx().list_schemas().into_iter().map(Wrap).collect()
     }
 
-    fn list_tables(&mut self, schema: Option<String>) -> PyResult<Vec<PyTransactionTable>> {
+    fn list_tables(
+        &mut self,
+        schema: Option<Wrap<ducklake::SchemaName>>,
+    ) -> PyResult<Vec<PyTransactionTable>> {
+        let schema = schema.map(|schema| schema.0);
         let tables = self
             .tx()
-            .list_tables(schema.as_deref())
+            .list_tables(schema.as_ref())
             .map_err(error::into_pyerr)?;
         Ok(tables
             .into_iter()
@@ -187,8 +191,8 @@ impl PyTransaction {
 #[pymethods]
 impl PyTransactionTable {
     #[getter]
-    pub fn name(&self) -> (String, String) {
-        (self.table.schema.clone(), self.table.name.clone())
+    pub fn name(&self) -> Wrap<ducklake::QualifiedName> {
+        Wrap(self.table.clone())
     }
 
     #[getter]

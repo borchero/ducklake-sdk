@@ -1,6 +1,7 @@
 use ducklake::{MacroImplementation, MacroParameter};
 use pyo3::prelude::*;
 
+use crate::conversion::Wrap;
 use crate::error;
 use crate::utils::runtime::block_on;
 
@@ -13,9 +14,10 @@ pub struct PyMacro(ducklake::Macro);
 #[pymethods]
 impl PyMacro {
     #[getter]
-    pub fn name(&self, py: Python) -> PyResult<(String, String)> {
-        let name = block_on(py, self.0.name()).map_err(error::into_pyerr)?;
-        Ok((name.schema, name.name))
+    pub fn name(&self, py: Python) -> PyResult<Wrap<ducklake::QualifiedName>> {
+        block_on(py, self.0.name())
+            .map(Wrap)
+            .map_err(error::into_pyerr)
     }
 
     #[getter]

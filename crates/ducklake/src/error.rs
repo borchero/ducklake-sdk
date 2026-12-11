@@ -188,17 +188,17 @@ impl From<hex::FromHexError> for DucklakeError {
 }
 
 impl DucklakeError {
-    pub(crate) fn schema_already_exists(name: &str) -> Self {
+    pub(crate) fn schema_already_exists(name: &crate::SchemaName) -> Self {
         DucklakeError::AlreadyExists {
             entity: "schema",
-            name: name.to_string(),
+            name: name.to_unquoted_string(),
         }
     }
 
-    pub(crate) fn schema_not_found(name: &str) -> Self {
+    pub(crate) fn schema_not_found(name: &crate::SchemaName) -> Self {
         DucklakeError::NotFound {
             entity: "schema",
-            name: name.to_string(),
+            name: name.to_unquoted_string(),
         }
     }
 

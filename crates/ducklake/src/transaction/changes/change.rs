@@ -249,7 +249,9 @@ pub(crate) enum Change {
     // --- SCHEMA CHANGES ---
     CreateSchema {
         schema_ref: SchemaRef,
-        name: String,
+        parent_ref: Option<SchemaRef>,
+        name: crate::SchemaName,
+        uuid: db::UuidText,
         path: io::DucklakePath,
     },
     DeleteSchema {
@@ -365,9 +367,7 @@ impl Change {
     fn applied_change<'a>(&self, state: &mut CommitState<'a>) -> AppliedChange {
         use Change::*;
         match self {
-            CreateSchema { name, .. } => AppliedChange::CreatedSchema {
-                name: name.to_owned().into(),
-            },
+            CreateSchema { name, .. } => AppliedChange::CreatedSchema { name: name.clone() },
             DeleteSchema { schema_ref } => AppliedChange::DroppedSchema {
                 id: state.schema_id(*schema_ref),
             },
@@ -443,9 +443,19 @@ impl Change {
             // --- SCHEMA CHANGES ---
             CreateSchema {
                 schema_ref,
+                parent_ref,
                 name,
+                uuid,
                 path,
-            } => executors::create_schema(changes, state, schema_ref, name, path),
+            } => executors::create_schema(
+                changes,
+                state,
+                schema_ref,
+                parent_ref.as_ref(),
+                name.leaf(),
+                *uuid,
+                path,
+            ),
             DeleteSchema { schema_ref } => executors::delete_schema(changes, state, schema_ref),
             // --- TABLE CHANGES ---
             CreateTable {

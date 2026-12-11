@@ -39,7 +39,7 @@ pub struct ViewDefinition {
     /// The SQL dialect used by the view definition.
     pub dialect: String,
     /// Schema against which unqualified relation names are resolved.
-    pub default_schema: String,
+    pub default_schema: crate::SchemaName,
     /// Names and handles of all catalog tables referenced by the query. References to non-catalog
     /// tables are omitted.
     pub tables: Vec<(QualifiedName, Table)>,

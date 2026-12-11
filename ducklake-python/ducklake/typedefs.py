@@ -17,7 +17,7 @@ from typing import (
     runtime_checkable,
 )
 
-from ._native import schema_from_arrow, schema_to_arrow
+from ._native import format_qualified_name, schema_from_arrow, schema_to_arrow
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -30,15 +30,14 @@ if TYPE_CHECKING:
 class QualifiedName(NamedTuple):
     """A tuple representing the schema and name of an object."""
 
-    #: The schema of the object. The default schema is "main".
+    #: The schema of the object. The default schema is "main". Nested schemas are given as
+    #: dot-separated paths (e.g. "sales.europe"), quoting components which contain dots.
     schema: str
     #: The name of the object within the schema.
     name: str
 
     def __str__(self) -> str:
-        schema = self.schema.replace('"', '""')
-        name = self.name.replace('"', '""')
-        return f'"{schema}"."{name}"'
+        return format_qualified_name((self.schema, self.name))
 
 
 # --------------------------------------- GLOBAL METADATA --------------------------------------- #

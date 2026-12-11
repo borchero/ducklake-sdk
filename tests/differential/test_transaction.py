@@ -62,3 +62,58 @@ def test_match_reference_create_and_delete(
 
     # Assert
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
+
+
+@pytest.fixture()
+def nested_schemas(
+    ducklake: dl.Ducklake, reference_duckdb_connection: duckdb.DuckDBPyConnection
+) -> None:
+    ducklake.create_schema("sales")
+    ducklake.create_schema("sales.europe")
+    ducklake.create_table(("sales.europe", "orders"), {"x": dl.Int64()})
+    ducklake.create_schema("sales.europe.berlin")
+
+    reference_duckdb_connection.execute("CREATE SCHEMA sales")
+    reference_duckdb_connection.execute("CREATE SCHEMA sales.europe")
+    reference_duckdb_connection.execute("CREATE TABLE sales.europe.orders (x BIGINT)")
+    reference_duckdb_connection.execute("CREATE SCHEMA sales.europe.berlin")
+
+
+@pytest.mark.differential
+@pytest.mark.requires_spec(">=1.1")
+@pytest.mark.usefixtures("nested_schemas")
+def test_match_reference_create_nested_schemas(
+    catalog_url: str, reference_catalog_url: str
+) -> None:
+    # Act & Assert
+    # NOTE: Nested schemas are stored in directories named after their (random) UUIDs.
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns={"ducklake_schema": ["path"]},
+    )
+
+
+@pytest.mark.differential
+@pytest.mark.requires_spec(">=1.1")
+@pytest.mark.usefixtures("nested_schemas")
+def test_match_reference_delete_nested_schemas_cascade(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+) -> None:
+    # Act
+    ducklake.delete_schema("sales", cascade=True)
+    reference_duckdb_connection.execute("DROP SCHEMA sales CASCADE")
+
+    # Assert
+    # NOTE: DuckDB orders the changes of the cascading deletion by type.
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns={
+            "ducklake_schema": ["path"],
+            "ducklake_snapshot_changes": ["changes_made"],
+        },
+    )

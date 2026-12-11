@@ -128,22 +128,22 @@ impl PyDucklake {
     pub fn create_schema(
         &self,
         py: Python,
-        name: String,
+        name: Wrap<ducklake::SchemaName>,
         data_path: Option<String>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
-        block_on(py, self.0.create_schema(&name, data_path, if_exists.0))
+        block_on(py, self.0.create_schema(name.0, data_path, if_exists.0))
             .map_err(error::into_pyerr)
     }
 
     pub fn delete_schema(
         &self,
         py: Python,
-        name: String,
+        name: Wrap<ducklake::SchemaName>,
         cascade: bool,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
-        block_on(py, self.0.delete_schema(&name, cascade, if_not_exists.0))
+        block_on(py, self.0.delete_schema(name.0, cascade, if_not_exists.0))
             .map_err(error::into_pyerr)
     }
 
@@ -288,9 +288,10 @@ impl PyDucklake {
     pub fn list_tables_with_statistics(
         &self,
         py: Python,
-        schema: Option<String>,
+        schema: Option<Wrap<ducklake::SchemaName>>,
     ) -> PyResult<Vec<(PyTable, Wrap<ducklake::TableStatistics>)>> {
-        block_on(py, self.0.list_tables_with_statistics(schema.as_deref()))
+        let schema = schema.map(|schema| schema.0);
+        block_on(py, self.0.list_tables_with_statistics(schema.as_ref()))
             .map(|tables| {
                 tables
                     .into_iter()
@@ -300,8 +301,13 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
-    pub fn list_tables(&self, py: Python, schema: Option<String>) -> PyResult<Vec<PyTable>> {
-        block_on(py, self.0.list_tables(schema.as_deref()))
+    pub fn list_tables(
+        &self,
+        py: Python,
+        schema: Option<Wrap<ducklake::SchemaName>>,
+    ) -> PyResult<Vec<PyTable>> {
+        let schema = schema.map(|schema| schema.0);
+        block_on(py, self.0.list_tables(schema.as_ref()))
             .map(|tables| tables.into_iter().map(PyTable::new).collect())
             .map_err(error::into_pyerr)
     }
@@ -335,8 +341,13 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
-    pub fn list_views(&self, py: Python, schema: Option<String>) -> PyResult<Vec<PyView>> {
-        block_on(py, self.0.list_views(schema.as_deref()))
+    pub fn list_views(
+        &self,
+        py: Python,
+        schema: Option<Wrap<ducklake::SchemaName>>,
+    ) -> PyResult<Vec<PyView>> {
+        let schema = schema.map(|schema| schema.0);
+        block_on(py, self.0.list_views(schema.as_ref()))
             .map(|views| views.into_iter().map(PyView::new).collect())
             .map_err(error::into_pyerr)
     }
@@ -372,8 +383,13 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
-    pub fn list_macros(&self, py: Python, schema: Option<String>) -> PyResult<Vec<PyMacro>> {
-        block_on(py, self.0.list_macros(schema.as_deref()))
+    pub fn list_macros(
+        &self,
+        py: Python,
+        schema: Option<Wrap<ducklake::SchemaName>>,
+    ) -> PyResult<Vec<PyMacro>> {
+        let schema = schema.map(|schema| schema.0);
+        block_on(py, self.0.list_macros(schema.as_ref()))
             .map(|macros| macros.into_iter().map(PyMacro::new).collect())
             .map_err(error::into_pyerr)
     }
@@ -390,8 +406,10 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
-    pub fn list_schemas(&self, py: Python) -> PyResult<Vec<String>> {
-        block_on(py, self.0.list_schemas()).map_err(error::into_pyerr)
+    pub fn list_schemas(&self, py: Python) -> PyResult<Vec<Wrap<ducklake::SchemaName>>> {
+        block_on(py, self.0.list_schemas())
+            .map(|schemas| schemas.into_iter().map(Wrap).collect())
+            .map_err(error::into_pyerr)
     }
 
     pub fn metadata(&self) -> PyResult<Wrap<GlobalMetadata>> {
@@ -403,13 +421,13 @@ impl PyDucklake {
         py: Python,
         key: String,
         value: Option<String>,
-        schema: Option<String>,
+        schema: Option<Wrap<ducklake::SchemaName>>,
     ) -> PyResult<()> {
+        let schema = schema.map(|schema| schema.0);
         if let Some(v) = value {
-            block_on(py, self.0.set_metadata(&key, &v, schema.as_deref()))
-                .map_err(error::into_pyerr)
+            block_on(py, self.0.set_metadata(&key, &v, schema.as_ref())).map_err(error::into_pyerr)
         } else {
-            block_on(py, self.0.unset_metadata(&key, schema.as_deref())).map_err(error::into_pyerr)
+            block_on(py, self.0.unset_metadata(&key, schema.as_ref())).map_err(error::into_pyerr)
         }
     }
 

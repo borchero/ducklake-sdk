@@ -25,6 +25,8 @@ mod ducklake_module {
     #[pymodule_export]
     use super::{PyDucklake, PyMacro, PyTable, PyTransaction, PyTransactionTable, PyView};
     #[pymodule_export]
+    use crate::conversion::format_qualified_name;
+    #[pymodule_export]
     use crate::error::{
         AlreadyExistsError,
         AlreadyInitializedError,
