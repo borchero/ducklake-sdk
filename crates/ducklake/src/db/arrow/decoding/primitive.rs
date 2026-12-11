@@ -8,18 +8,26 @@ use super::{ArrayAppender, TypeDecoder};
 use crate::DucklakeResult;
 use crate::io::arrow::conversion::{IntoPhysical, IntoPhysicalWithContext};
 use crate::primitives::{Interval, TimeWithTimezone};
-use crate::spec::literals;
+use crate::spec::literals::{self, Literal};
 
+/// Implement [`ArrayAppender`] for a type with an `append_option` method. Values are parsed from
+/// text via their [`Literal`] implementation unless a custom literal type is provided.
 macro_rules! impl_array_appender {
     ($name:ident, $decode_fn:ident) => {
+        impl_array_appender!(@impl $name, $decode_fn, text => Literal::parse(text)?);
+    };
+    ($name:ident, $decode_fn:ident, text = $text_ty:ty) => {
+        impl_array_appender!(@impl $name, $decode_fn, text => <$text_ty>::parse(text)?.into());
+    };
+    (@impl $name:ident, $decode_fn:ident, $text:ident => $parse:expr) => {
         impl<D: TypeDecoder> ArrayAppender<D> for $name {
             fn append(&mut self, row: &D::Row, name: &str) -> DucklakeResult<()> {
                 self.append_option(D::$decode_fn(row, name)?);
                 Ok(())
             }
 
-            fn append_text(&mut self, text: &str) -> DucklakeResult<()> {
-                self.append_option(literals::parse(text)?);
+            fn append_text(&mut self, $text: &str) -> DucklakeResult<()> {
+                self.append_option(Some($parse));
                 Ok(())
             }
 
@@ -35,7 +43,7 @@ macro_rules! impl_array_appender {
 }
 
 macro_rules! impl_array_appender_into_physical {
-    ($name:ident, $decode_fn:ident, $decode_ty:ty) => {
+    ($name:ident, $decode_fn:ident, $decode_ty:ty $(, text = $text_ty:ty)?) => {
         impl $name {
             #[inline]
             fn append_option(&mut self, value: Option<$decode_ty>) {
@@ -43,7 +51,7 @@ macro_rules! impl_array_appender_into_physical {
             }
         }
 
-        impl_array_appender!($name, $decode_fn);
+        impl_array_appender!($name, $decode_fn $(, text = $text_ty)?);
     };
 }
 
@@ -77,7 +85,7 @@ impl<D: TypeDecoder> ArrayAppender<D> for NullArrayAppender {
 /* ----------------------------------------- PRIMITIVES ---------------------------------------- */
 
 macro_rules! primitive_appender {
-    ($name:ident, $builder:ty, $decode_fn:ident, $decode_ty:ty) => {
+    ($name:ident, $builder:ty, $decode_fn:ident, $decode_ty:ty $(, text = $text_ty:ty)?) => {
         pub(in crate::db) struct $name {
             builder: $builder,
         }
@@ -90,7 +98,7 @@ macro_rules! primitive_appender {
             }
         }
 
-        impl_array_appender_into_physical!($name, $decode_fn, $decode_ty);
+        impl_array_appender_into_physical!($name, $decode_fn, $decode_ty $(, text = $text_ty)?);
     };
 }
 
@@ -109,7 +117,11 @@ primitive_appender! {DateArrayAppender, arrow_builder::Date32Builder, decode_dat
 primitive_appender! {TimeArrayAppender, arrow_builder::Time64MicrosecondBuilder, decode_time, chrono::NaiveTime}
 primitive_appender! {IntervalArrayAppender, arrow_builder::IntervalMonthDayNanoBuilder, decode_interval, Interval}
 primitive_appender! {StringViewArrayAppender, arrow_builder::StringViewBuilder, decode_string, String}
-primitive_appender! {LargeBinaryArrayAppender, arrow_builder::LargeBinaryBuilder, decode_binary, Vec<u8>}
+
+/* ------------------------------------------- BLOBS ------------------------------------------- */
+
+// NOTE: Blobs nested in other types are encoded in DuckDB's blob text format rather than in hex.
+primitive_appender! {LargeBinaryArrayAppender, arrow_builder::LargeBinaryBuilder, decode_binary, Vec<u8>, text = literals::BlobText}
 
 /* ------------------------------------------ BINARIES ----------------------------------------- */
 
@@ -214,3 +226,105 @@ impl_array_appender_into_physical!(
     decode_timestamp_tz,
     chrono::DateTime<chrono::Utc>
 );
+
+/* ------------------------------------------ VARIANT ------------------------------------------ */
+
+/// Decodes variants from their Parquet encoding, i.e. the concatenation of their metadata and
+/// value.
+pub(in crate::db) struct VariantArrayAppender {
+    fields: arrow_schema::Fields,
+    metadata: arrow_builder::BinaryBuilder,
+    value: arrow_builder::BinaryBuilder,
+    nulls: arrow_builder::NullBufferBuilder,
+}
+
+impl VariantArrayAppender {
+    pub(in crate::db) fn new(field: &arrow_schema::Field) -> Self {
+        let arrow_schema::DataType::Struct(fields) = field.data_type() else {
+            unreachable!("variants are represented as structs")
+        };
+        Self {
+            fields: fields.clone(),
+            metadata: arrow_builder::BinaryBuilder::new(),
+            value: arrow_builder::BinaryBuilder::new(),
+            nulls: arrow_builder::NullBufferBuilder::new(0),
+        }
+    }
+
+    fn append_option(&mut self, value: Option<Vec<u8>>) -> DucklakeResult<()> {
+        match value {
+            Some(bytes) => {
+                let (metadata, value) = split_variant(&bytes)?;
+                self.metadata.append_value(metadata);
+                self.value.append_value(value);
+                self.nulls.append_non_null();
+            }
+            None => self.append_null_value(),
+        }
+        Ok(())
+    }
+
+    fn append_null_value(&mut self) {
+        // NOTE: The metadata is not nullable, even for null variants.
+        self.metadata.append_value([]);
+        self.value.append_null();
+        self.nulls.append_null();
+    }
+}
+
+impl<D: TypeDecoder> ArrayAppender<D> for VariantArrayAppender {
+    fn append(&mut self, row: &D::Row, name: &str) -> DucklakeResult<()> {
+        self.append_option(D::decode_binary(row, name)?)
+    }
+
+    fn append_text(&mut self, text: &str) -> DucklakeResult<()> {
+        self.append_option(Some(literals::BlobText::parse(text)?.into()))
+    }
+
+    fn append_null(&mut self) {
+        self.append_null_value();
+    }
+
+    fn finish(&mut self) -> ArrayRef {
+        Arc::new(arrow_array::StructArray::new(
+            self.fields.clone(),
+            vec![
+                Arc::new(self.metadata.finish()),
+                Arc::new(self.value.finish()),
+            ],
+            self.nulls.finish(),
+        ))
+    }
+}
+
+/// Split the Parquet encoding of a variant into its metadata and value.
+fn split_variant(bytes: &[u8]) -> DucklakeResult<(&[u8], &[u8])> {
+    let metadata = parquet::variant::VariantMetadata::try_new(bytes)?;
+    Ok(bytes.split_at(metadata.size()))
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::scalar("010000142a000000", "010000", "142a000000")]
+    #[case::object(
+        "01020001026b7a02020001000f11030200050a140100000014020000000561",
+        "01020001026b7a",
+        "02020001000f11030200050a140100000014020000000561"
+    )]
+    fn test_split_variant(#[case] bytes: &str, #[case] metadata: &str, #[case] value: &str) {
+        // Arrange
+        let bytes = hex::decode(bytes).unwrap();
+
+        // Act
+        let (actual_metadata, actual_value) = split_variant(&bytes).unwrap();
+
+        // Assert
+        assert_eq!(hex::encode(actual_metadata), metadata);
+        assert_eq!(hex::encode(actual_value), value);
+    }
+}

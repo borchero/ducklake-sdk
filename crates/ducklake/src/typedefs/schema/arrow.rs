@@ -87,9 +87,14 @@ impl Column {
                 ArrowDataType::Struct(fields)
             }
             DataType::Map(key, value) => {
+                // NOTE: Arrow requires map keys to be non-nullable while DuckLake does not
+                //  prevent null keys in its catalog.
                 let entries = ArrowField::new_struct(
                     "entries",
-                    vec![convert_child(key), convert_child(value)],
+                    vec![
+                        convert_child(key).with_nullable(false),
+                        convert_child(value),
+                    ],
                     false,
                 );
                 ArrowDataType::Map(Arc::new(entries), false)
@@ -239,7 +244,12 @@ impl Column {
                 let ArrowDataType::Struct(fields) = entries.data_type() else {
                     panic!("map entries field must have a struct data type")
                 };
-                let key_type = convert_child(&fields[0])?;
+                // NOTE: Arrow requires map keys to be non-nullable. Like DuckDB, the SDK
+                //  nonetheless records map keys as nullable in the catalog.
+                let key_type = Column {
+                    nullable: true,
+                    ..convert_child(&fields[0])?
+                };
                 let value_type = convert_child(&fields[1])?;
                 Ok(DataType::Map(Box::new(key_type), Box::new(value_type)))
             }

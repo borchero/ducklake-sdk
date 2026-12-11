@@ -353,7 +353,10 @@ impl<'a> Transaction<'a> {
 
         // Construct result
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
-        let supports_inlining = self.pool.dialect().supports_data_inlining(&table.schema());
+        let supports_inlining = self
+            .pool
+            .dialect()
+            .supports_data_inlining(&table.schema(), self.spec_version);
         Ok((
             metadata,
             generator,
@@ -548,7 +551,11 @@ impl<'a> Transaction<'a> {
         let table = self.catalog_mut().table(table_name)?;
         let table_ref = table.ref_();
         let schema = table.schema();
-        if !self.pool.dialect().supports_data_inlining(&schema) {
+        if !self
+            .pool
+            .dialect()
+            .supports_data_inlining(&schema, self.spec_version)
+        {
             return Err(DucklakeError::InvalidChanges(
                 "cannot inline data for this table; write Parquet files instead".into(),
             ));

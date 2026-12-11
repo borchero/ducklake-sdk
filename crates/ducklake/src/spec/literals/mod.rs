@@ -2,6 +2,9 @@ mod date;
 mod nested;
 mod primitive;
 
+pub(crate) use nested::Element;
+pub(crate) use primitive::BlobText;
+
 use crate::DucklakeResult;
 
 pub(crate) trait Literal: Sized {

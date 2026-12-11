@@ -4,13 +4,13 @@ import ducklake as dl
 import ducklake.exceptions as dlexc
 
 
-def test_list_tables(ducklake: dl.Ducklake, random_table_name: str) -> None:
+def test_list_tables(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
     # Arrange
-    ducklake.create_table(random_table_name, {"x": dl.Int64()})
-    ducklake.create_table(random_table_name + "_other", {"y": dl.Varchar()})
+    shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    shared_ducklake.create_table(random_table_name + "_other", {"y": dl.Varchar()})
 
     # Act
-    tables = ducklake.list_tables()
+    tables = shared_ducklake.list_tables()
 
     # Assert
     table_names = {table.name.name for table in tables}
@@ -19,16 +19,16 @@ def test_list_tables(ducklake: dl.Ducklake, random_table_name: str) -> None:
 
 
 def test_list_tables_filtered_by_schema(
-    ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
+    shared_ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
 ) -> None:
     # Arrange
-    ducklake.create_schema(random_schema_name)
-    ducklake.create_table((random_schema_name, random_table_name), {"x": dl.Int64()})
-    ducklake.create_table(random_table_name + "_main", {"x": dl.Int64()})
+    shared_ducklake.create_schema(random_schema_name)
+    shared_ducklake.create_table((random_schema_name, random_table_name), {"x": dl.Int64()})
+    shared_ducklake.create_table(random_table_name + "_main", {"x": dl.Int64()})
 
     # Act
-    tables_in_schema = ducklake.list_tables(schema=random_schema_name)
-    tables_in_main = ducklake.list_tables(schema="main")
+    tables_in_schema = shared_ducklake.list_tables(schema=random_schema_name)
+    tables_in_main = shared_ducklake.list_tables(schema="main")
 
     # Assert
     schema_names = {(t.name.schema, t.name.name) for t in tables_in_schema}

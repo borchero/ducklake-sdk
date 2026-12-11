@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from packaging.specifiers import SpecifierSet
 
 import ducklake as dl
 
@@ -40,18 +41,24 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     storage = config.getoption("--storage")
     spec_version = config.getoption("--spec-version")
     for item in items:
-        # Skip tests based on `skip_config`
         for marker in item.iter_markers():
+            # Skip tests based on `skip_config`
             if marker.name == "skip_config":
                 skip_catalog = marker.kwargs.get("catalog")
                 skip_storage = marker.kwargs.get("storage")
-                skip_spec_version = marker.kwargs.get("spec_version")
-                if (
-                    (skip_catalog is None or skip_catalog == catalog)
-                    and (skip_storage is None or skip_storage == storage)
-                    and (skip_spec_version is None or skip_spec_version == spec_version)
+                if (skip_catalog is None or skip_catalog == catalog) and (
+                    skip_storage is None or skip_storage == storage
                 ):
                     reason = marker.kwargs.get("reason", "skipped by skip_config marker")
+                    item.add_marker(pytest.mark.skip(reason=reason))
+
+            # Skip tests based on `requires_spec`
+            if marker.name == "requires_spec":
+                (constraint,) = marker.args
+                if spec_version not in SpecifierSet(constraint):
+                    reason = marker.kwargs.get(
+                        "reason", f"Requires DuckLake specification version {constraint}"
+                    )
                     item.add_marker(pytest.mark.skip(reason=reason))
 
         # Skip some tests for MySQL due to the connector's current limitations

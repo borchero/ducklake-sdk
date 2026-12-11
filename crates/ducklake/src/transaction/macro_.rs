@@ -252,26 +252,11 @@ fn validate_default_value(data_type: &str, value: &str) -> DucklakeResult<()> {
     Ok(())
 }
 
+/// Whether the value is a printable blob literal in DuckDB's blob text format.
 fn is_macro_blob(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\\' {
-            if index + 3 >= bytes.len()
-                || bytes[index + 1] != b'x'
-                || !bytes[index + 2].is_ascii_hexdigit()
-                || !bytes[index + 3].is_ascii_hexdigit()
-            {
-                return false;
-            }
-            index += 4;
-        } else if bytes[index].is_ascii_graphic() || bytes[index] == b' ' {
-            index += 1;
-        } else {
-            return false;
-        }
-    }
-    true
+    use crate::spec::literals::{BlobText, Literal};
+
+    value.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && BlobText::parse(value).is_ok()
 }
 
 #[cfg(test)]

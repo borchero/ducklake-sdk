@@ -51,7 +51,8 @@ pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
         DataType::Varchar => Box::new(StringArrayExtractor::new(&array)),
         DataType::Blob => Box::new(BinaryArrayExtractor::new(&array)),
         DataType::Json => Box::new(StringArrayExtractor::new(&array)),
-        DataType::Variant | DataType::Geometry => {
+        DataType::Variant => Box::new(VariantArrayExtractor::new(&array)),
+        DataType::Geometry => {
             return Err(crate::DucklakeError::UnsupportedArrowDataType(format!(
                 "{} inline data",
                 column.dtype

@@ -177,7 +177,8 @@ impl ChangeSet {
         // against the catalog backend before applying any changes.
         for change in &self.changes {
             if let Change::WriteTableInlineData { table_ref, .. } = change
-                && !dialect.supports_data_inlining(&state.table_schema(*table_ref))
+                && !dialect
+                    .supports_data_inlining(&state.table_schema(*table_ref), state.spec_version())
             {
                 return Err(DucklakeError::InvalidChanges(
                     "cannot inline data for this table; write Parquet files instead".into(),

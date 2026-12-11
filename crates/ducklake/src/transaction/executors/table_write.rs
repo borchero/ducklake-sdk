@@ -187,7 +187,7 @@ pub(crate) fn create_inlined_data_table(
 
     let table_id = state.table_id(*table_ref);
     let schema = state.table_schema(*table_ref);
-    if dialect.supports_data_inlining(&schema) {
+    if dialect.supports_data_inlining(&schema, state.spec_version()) {
         changes.inline_tables.insert(table_id, schema);
     }
 }

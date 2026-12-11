@@ -84,10 +84,10 @@ def test_run_invalid_migration_applies_nothing(
     assert ducklake._pyducklake.applied_migrations() == []
 
 
-def test_missing_directory_raises(ducklake: dl.Ducklake, tmp_path: Path) -> None:
+def test_missing_directory_raises(shared_ducklake: dl.Ducklake, tmp_path: Path) -> None:
     # Act & Assert
     with pytest.raises(FileNotFoundError):
-        Migrator(ducklake, tmp_path / "missing")
+        Migrator(shared_ducklake, tmp_path / "missing")
 
 
 def test_run_failing_migration_stops_run(
