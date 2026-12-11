@@ -48,7 +48,14 @@ def test_write_data_files_from_paths(ducklake: dl.Ducklake, random_table_name: s
     [
         pytest.param(None, True, id="inferred"),
         pytest.param(True, True, id="exact"),
-        pytest.param(False, False, id="inexact"),
+        pytest.param(
+            False,
+            False,
+            marks=pytest.mark.skip_config(
+                spec_version="1.0", reason="Requires DuckLake v1.1 to record exactness"
+            ),
+            id="inexact",
+        ),
     ],
 )
 def test_write_data_files_with_statistics(
