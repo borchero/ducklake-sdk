@@ -203,6 +203,45 @@ class Transaction:
         """
         self._pytx.delete_view(name, if_not_exists)
 
+    def add_view_column_tag(
+        self, name: str | tuple[str, str] | QualifiedName, column: str, key: str, value: str
+    ) -> None:
+        """Add a new tag to a column of a view, overwriting any existing tag with the same key.
+
+        The column is referenced by its name and is not validated against the view's query.
+
+        Args:
+            name: The name of the view. If a string is provided, the schema is optional and
+                defaults to "main".
+            column: The name of the column to add the tag to.
+            key: The key of the tag.
+            value: The value of the tag.
+
+        Raises:
+            NotFoundError: If the view does not exist.
+            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
+                tags on view columns.
+        """
+        self._pytx.add_view_column_tag(name, column, key, value)
+
+    def remove_view_column_tag(
+        self, name: str | tuple[str, str] | QualifiedName, column: str, key: str
+    ) -> None:
+        """Remove an existing tag from a column of a view.
+
+        Args:
+            name: The name of the view. If a string is provided, the schema is optional and
+                defaults to "main".
+            column: The name of the column to remove the tag from.
+            key: The key of the tag.
+
+        Raises:
+            NotFoundError: If the view does not exist or no tag for the provided key exists.
+            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
+                tags on view columns.
+        """
+        self._pytx.remove_view_column_tag(name, column, key)
+
     def commit(self) -> None:
         self._pytx.commit()
 
@@ -507,7 +546,7 @@ class TransactionTable:
             key: The key of the tag.
 
         Raises:
-            ValueError: If no tag for the provided key exists.
+            NotFoundError: If no tag for the provided key exists.
         """
         self._pytxtable.remove_tag(key)
 
@@ -535,7 +574,7 @@ class TransactionTable:
             key: The key of the tag.
 
         Raises:
-            ValueError: If no tag for the provided key exists.
+            NotFoundError: If no tag for the provided key exists.
         """
         self._pytxtable.remove_column_tag(
             column if isinstance(column, str) else list(column),

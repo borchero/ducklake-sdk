@@ -127,6 +127,7 @@ _IGNORED_COLUMNS: dict[str, list[str]] = {
     "ducklake_snapshot": ["snapshot_time"],
     "ducklake_schema": ["schema_uuid"],
     "ducklake_table": ["table_uuid"],
+    "ducklake_view": ["view_uuid"],
     "ducklake_data_file": ["path", "file_order", "file_size_bytes", "footer_size"],
     "ducklake_file_column_stats": ["column_size_bytes", "value_count"],
     "ducklake_table_stats": ["file_size_bytes"],

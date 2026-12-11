@@ -47,6 +47,7 @@ pub(super) struct TransactionChanges {
     pub retired_columns: HashSet<(i64, i64)>,
     pub table_tags: HashMap<i64, Vec<TagChange>>,
     pub column_tags: HashMap<(i64, i64), Vec<TagChange>>,
+    pub view_column_tags: HashMap<(i64, String), Vec<TagChange>>,
     pub files: FileChanges,
     /// Tables whose schema changes in this commit, tracked in `ducklake_schema_versions`.
     pub schema_changed_tables: HashSet<i64>,
@@ -59,6 +60,24 @@ pub(super) struct TransactionChanges {
 pub(super) struct TagChange {
     pub key: String,
     pub value: Option<String>,
+}
+
+impl TagChange {
+    /// A change that sets the provided tag.
+    pub(super) fn set(tag: &crate::Tag) -> Self {
+        Self {
+            key: tag.key.clone(),
+            value: Some(tag.value.clone()),
+        }
+    }
+
+    /// A change that removes the tag with the provided key.
+    pub(super) fn unset(key: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            value: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -225,6 +244,30 @@ impl TransactionChanges {
             |(table_id, column_id), key, value| DucklakeColumnTag {
                 table_id,
                 column_id,
+                begin_snapshot: snapshot_id,
+                end_snapshot: None,
+                key,
+                value,
+            },
+        )
+        .await?;
+
+        persist_tags(
+            tx,
+            snapshot_id,
+            spec_version,
+            ducklake_view_column_tag::Table,
+            [
+                ducklake_view_column_tag::Column::ViewId,
+                ducklake_view_column_tag::Column::ColumnName,
+                ducklake_view_column_tag::Column::Key,
+            ],
+            ducklake_view_column_tag::Column::EndSnapshot,
+            self.view_column_tags,
+            |(view, column), key| [(*view).into(), column.as_str().into(), key.into()],
+            |(view_id, column_name), key, value| DucklakeViewColumnTag {
+                view_id,
+                column_name,
                 begin_snapshot: snapshot_id,
                 end_snapshot: None,
                 key,
