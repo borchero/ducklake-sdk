@@ -497,17 +497,14 @@ impl<'a> Transaction<'a> {
                     column_stats: stats
                         .column_stats
                         .into_iter()
-                        .map(|(column_id, mut stats)| {
-                            if let Some(col) = schema_columns.get(&column_id) {
-                                if !col.nullable && stats.null_count.unwrap_or(0) > 0 {
-                                    return Err(DucklakeError::InvalidNullValue {
-                                        column: col.name.to_string(),
-                                    });
-                                }
-                                for bound in [&mut stats.min, &mut stats.max].into_iter().flatten()
-                                {
-                                    bound.is_exact |= col.dtype.has_exact_bounds();
-                                }
+                        .map(|(column_id, stats)| {
+                            if let Some(col) = schema_columns.get(&column_id)
+                                && !col.nullable
+                                && stats.null_count.unwrap_or(0) > 0
+                            {
+                                return Err(DucklakeError::InvalidNullValue {
+                                    column: col.name.to_string(),
+                                });
                             }
                             let Ok(table) = self.catalog().table(table.ref_());
                             let col_ref = table.column(column_id)?.ref_();

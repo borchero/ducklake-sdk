@@ -243,44 +243,6 @@ impl DataType {
         )
     }
 
-    /// Whether statistics bounds of this type are always exact, i.e. never truncated like
-    /// strings may be.
-    pub(crate) fn has_exact_bounds(&self) -> bool {
-        use DataType::*;
-        match self {
-            Boolean
-            | Int8
-            | Int16
-            | Int32
-            | Int64
-            | Int128
-            | UInt8
-            | UInt16
-            | UInt32
-            | UInt64
-            | UInt128
-            | Float32
-            | Float64
-            | Decimal { .. }
-            | Time
-            | TimeTz
-            | Date
-            | Timestamp { .. }
-            | TimestampTz
-            | Uuid => true,
-            Null
-            | Interval
-            | Varchar
-            | Blob
-            | Json
-            | Variant
-            | Geometry
-            | List(_)
-            | Struct(_)
-            | Map(_, _) => false,
-        }
-    }
-
     /// Whether this type can be encoded in an inline data table by the SDK.
     pub(crate) fn supports_data_inlining(&self) -> bool {
         !matches!(self, DataType::Variant | DataType::Geometry)
@@ -584,16 +546,6 @@ mod tests {
     ) {
         assert_eq!(dtype.since(), since);
         assert_eq!(dtype.describe(), description);
-    }
-
-    #[rstest]
-    #[case(DataType::int64(), true)]
-    #[case(DataType::timestamp_tz(), true)]
-    #[case(DataType::uuid(), true)]
-    #[case(DataType::varchar(), false)]
-    #[case(DataType::blob(), false)]
-    fn test_has_exact_bounds(#[case] dtype: DataType, #[case] expected: bool) {
-        assert_eq!(dtype.has_exact_bounds(), expected);
     }
 
     #[test]

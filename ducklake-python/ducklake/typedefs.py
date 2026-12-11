@@ -669,14 +669,7 @@ class DataFileStatistics:
 
 
 class ColumnStats:
-    """Statistics for a single column in a data file.
-
-    Attributes:
-        min_is_exact: Whether ``min_value`` is the exact minimum rather than a lower bound,
-            e.g. of truncated strings. Bounds of numeric, temporal, boolean, and UUID columns
-            are always considered exact.
-        max_is_exact: Whether ``max_value`` is the exact maximum rather than an upper bound.
-    """
+    """Statistics for a single column in a data file."""
 
     def __init__(
         self,
@@ -684,8 +677,8 @@ class ColumnStats:
         size_bytes: int | None = None,
         min_value: Value | None = None,
         max_value: Value | None = None,
-        min_is_exact: bool = False,
-        max_is_exact: bool = False,
+        min_is_exact: bool | None = None,
+        max_is_exact: bool | None = None,
         null_count: int | None = None,
         contains_nan: bool | None = None,
     ) -> None:

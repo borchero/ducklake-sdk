@@ -48,6 +48,13 @@ pub struct Bound {
 }
 
 impl Bound {
+    /// Create a bound that is exact as per `is_exact`. If its exactness is unknown, the bound is
+    /// exact if its type is never truncated, e.g. unlike strings.
+    pub fn new(value: Value, is_exact: Option<bool>) -> Self {
+        let is_exact = is_exact.unwrap_or_else(|| value.has_exact_bounds());
+        Self { value, is_exact }
+    }
+
     /// Create an exact bound.
     pub fn exact(value: Value) -> Self {
         Self {
@@ -56,6 +63,7 @@ impl Bound {
         }
     }
 
+    /// Create an inexact bound.
     #[cfg(test)]
     pub(crate) fn inexact(value: Value) -> Self {
         Self {
@@ -64,8 +72,7 @@ impl Bound {
         }
     }
 
-    /// Parse a bound of type `dtype` from the catalog. Like DuckLake, bounds of types that are
-    /// never truncated are exact regardless of the recorded exactness.
+    /// Parse a bound of type `dtype` from the catalog. See [`Bound::new`] for its exactness.
     pub(crate) fn parse(
         dtype: &DataType,
         value: Option<&str>,
@@ -74,8 +81,7 @@ impl Bound {
         let Some(value) = value.map(|v| Value::parse(dtype, v)).transpose()?.flatten() else {
             return Ok(None);
         };
-        let is_exact = is_exact == Some(true) || dtype.has_exact_bounds();
-        Ok(Some(Self { value, is_exact }))
+        Ok(Some(Self::new(value, is_exact)))
     }
 
     /// Merge with the bound `other`, keeping the bound that compares as `keep`. Like DuckLake,
@@ -105,4 +111,32 @@ pub(crate) struct ArrayColumnStats {
     pub max_value: Option<Value>,
     pub null_count: Option<usize>,
     pub contains_nan: Option<bool>,
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::fixed_width_unknown(Value::Int64(1), None, true)]
+    #[case::fixed_width_inexact(Value::Int64(1), Some(false), false)]
+    #[case::variable_width_unknown(Value::Varchar("a".into()), None, false)]
+    #[case::variable_width_exact(Value::Varchar("a".into()), Some(true), true)]
+    fn test_bound_new(
+        #[case] value: Value,
+        #[case] is_exact: Option<bool>,
+        #[case] expected: bool,
+    ) {
+        // Act
+        let bound = Bound::new(value, is_exact);
+
+        // Assert
+        assert_eq!(bound.is_exact, expected);
+    }
 }

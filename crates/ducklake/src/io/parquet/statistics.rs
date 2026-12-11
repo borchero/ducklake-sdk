@@ -223,12 +223,12 @@ fn find_bound(
             }
             continue;
         };
-        let bound = Bound {
-            value,
-            is_exact: is_exact
-                .as_ref()
-                .is_some_and(|is_exact| is_exact.is_valid(row_group) && is_exact.value(row_group)),
-        };
+        // NOTE: The Parquet reader reports absent exactness flags as inexact. Hence, only exact
+        //  flags are reliable and the exactness is unknown otherwise.
+        let is_exact = is_exact
+            .as_ref()
+            .is_some_and(|is_exact| is_exact.is_valid(row_group) && is_exact.value(row_group));
+        let bound = Bound::new(value, is_exact.then_some(true));
         result = Some(match result {
             Some(result) => result.merge(bound, keep)?,
             None => bound,

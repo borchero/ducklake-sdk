@@ -12,20 +12,14 @@ impl FromPyObject<'_, '_> for Wrap<FileColumnStats> {
         let size_bytes: Option<usize> = ob.getattr("size_bytes")?.extract()?;
         let min_value = ob.getattr("min_value")?.extract::<Option<Wrap<Value>>>()?;
         let max_value = ob.getattr("max_value")?.extract::<Option<Wrap<Value>>>()?;
-        let min_is_exact: bool = ob.getattr("min_is_exact")?.extract()?;
-        let max_is_exact: bool = ob.getattr("max_is_exact")?.extract()?;
+        let min_is_exact: Option<bool> = ob.getattr("min_is_exact")?.extract()?;
+        let max_is_exact: Option<bool> = ob.getattr("max_is_exact")?.extract()?;
         let null_count: Option<usize> = ob.getattr("null_count")?.extract()?;
         let contains_nan: Option<bool> = ob.getattr("contains_nan")?.extract()?;
         Ok(Wrap(FileColumnStats {
             size_bytes,
-            min: min_value.map(|v| ducklake::Bound {
-                value: v.0,
-                is_exact: min_is_exact,
-            }),
-            max: max_value.map(|v| ducklake::Bound {
-                value: v.0,
-                is_exact: max_is_exact,
-            }),
+            min: min_value.map(|v| ducklake::Bound::new(v.0, min_is_exact)),
+            max: max_value.map(|v| ducklake::Bound::new(v.0, max_is_exact)),
             null_count,
             contains_nan,
         }))
@@ -54,9 +48,6 @@ impl<'py> IntoPyObject<'py> for Wrap<FileColumnStats> {
     }
 }
 
-fn split_bound(bound: Option<ducklake::Bound>) -> (Option<Value>, bool) {
-    match bound {
-        Some(bound) => (Some(bound.value), bound.is_exact),
-        None => (None, false),
-    }
+fn split_bound(bound: Option<ducklake::Bound>) -> (Option<Value>, Option<bool>) {
+    bound.map(|bound| (bound.value, bound.is_exact)).unzip()
 }
