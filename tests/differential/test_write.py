@@ -243,6 +243,54 @@ def test_match_reference_write_null_type(
 
 
 @pytest.mark.differential
+def test_match_reference_write_skip_stats_columns(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    reference_data_inlining_row_limit: int,
+) -> None:
+    # Arrange
+    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
+    table = ducklake.create_table(
+        "test",
+        {
+            "x": dl.Int64(),
+            "y": dl.Float64(),
+            "s": dl.Struct({"a": dl.Int64(), "b": dl.Int64()}),
+        },
+    )
+    table.write_polars(pl.DataFrame({"x": [1], "y": [1.5], "s": [{"a": 1, "b": 2}]}))
+    table.set_metadata(skip_stats_columns=["y", "s"])
+
+    reference_duckdb_connection.execute(
+        "CREATE TABLE test (x BIGINT, y DOUBLE, s STRUCT(a BIGINT, b BIGINT))"
+    )
+    reference_duckdb_connection.execute("INSERT INTO test VALUES (1, 1.5, {'a': 1, 'b': 2})")
+    reference_duckdb_connection.execute(
+        "CALL my_ducklake.set_option('skip_stats_columns', ['y', 's'], table_name => 'test')"
+    )
+
+    # Act
+    table.write_polars(
+        pl.DataFrame({"x": [2, 3], "y": [float("nan"), None], "s": [{"a": 5, "b": 6}, None]})
+    )
+    reference_duckdb_connection.execute(
+        "INSERT INTO test VALUES (2, 'nan'::DOUBLE, {'a': 5, 'b': 6}), (3, NULL, NULL)"
+    )
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns={
+            # TODO: Properly compute `value_count` and `contains_nan` for data files
+            "ducklake_file_column_stats": ["value_count", "contains_nan"],
+        },
+    )
+
+
+@pytest.mark.differential
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize(
     ("columns", "values"),
@@ -267,6 +315,11 @@ def test_match_reference_write_null_type(
             "['[a', ' b ', 'NULL', '', 'it''s', NULL], MAP {'NULL': 'x', '{k}': NULL}), "
             "(NULL, NULL, NULL), ([], [], MAP {})",
             id="nested-special-values",
+        ),
+        pytest.param(
+            "s VARCHAR, d DOUBLE",
+            "('NULL', NULL), (NULL, 'nan'), ('x', 1.5)",
+            id="special-values",
         ),
     ],
 )

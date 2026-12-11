@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::db::arrow::{Bindable, DecodableRow, EncodableArguments, TypeDecoder, TypeEncoder};
 use crate::primitives::{Interval, TimeWithTimezone};
-use crate::spec::literals;
+use crate::spec::literals::{self, Literal};
 use crate::{DataType, DucklakeResult};
 
 pub(in crate::db) struct PostgresDialect;
@@ -243,7 +243,7 @@ impl TypeEncoder for PostgresDialect {
     }
 
     fn encode_i128(value: Option<i128>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_u8(value: Option<u8>) -> impl Bindable<Self::Database> {
@@ -259,11 +259,11 @@ impl TypeEncoder for PostgresDialect {
     }
 
     fn encode_u64(value: Option<u64>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_u128(value: Option<u128>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_f32(value: Option<f32>) -> impl Bindable<Self::Database> {
@@ -290,15 +290,15 @@ impl TypeEncoder for PostgresDialect {
     }
 
     fn encode_date(value: Option<NaiveDate>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_timestamp(value: Option<NaiveDateTime>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_timestamp_tz(value: Option<DateTime<Utc>>) -> impl Bindable<Self::Database> {
-        literals::format(value.as_ref())
+        value.as_ref().map(Literal::format)
     }
 
     fn encode_interval(value: Option<Interval>) -> impl Bindable<Self::Database> {
