@@ -20,14 +20,14 @@ def test_create_table(shared_ducklake: dl.Ducklake, random_table_name: str) -> N
 
 @pytest.mark.parametrize("dtype", [dl.Variant(), dl.Geometry()])
 def test_create_table_with_metadata_type(
-    ducklake: dl.Ducklake, random_table_name: str, dtype: dl.DataType
+    shared_ducklake: dl.Ducklake, random_table_name: str, dtype: dl.DataType
 ) -> None:
     # Arrange
     columns = {"payload": dtype}
 
     # Act
-    ducklake.create_table(random_table_name, columns)
-    table = ducklake.table(random_table_name)
+    shared_ducklake.create_table(random_table_name, columns)
+    table = shared_ducklake.table(random_table_name)
 
     # Assert
     assert table.schema.columns == [dl.Column("payload", dtype, field_id=1)]
@@ -45,11 +45,13 @@ def test_table_equality(shared_ducklake: dl.Ducklake, random_table_name: str) ->
 
 
 def test_table_repr(
-    ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
+    shared_ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
 ) -> None:
     # Arrange
-    ducklake.create_schema(random_schema_name)
-    table = ducklake.create_table((random_schema_name, random_table_name), {"x": dl.Int64()})
+    shared_ducklake.create_schema(random_schema_name)
+    table = shared_ducklake.create_table(
+        (random_schema_name, random_table_name), {"x": dl.Int64()}
+    )
 
     # Act
     actual = repr(table)
@@ -84,13 +86,15 @@ def test_create_table_with_partitioning(
 
 
 def test_create_table_in_schema_via_tuple(
-    ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
+    shared_ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
 ) -> None:
     # Arrange
-    ducklake.create_schema(random_schema_name)
+    shared_ducklake.create_schema(random_schema_name)
 
     # Act
-    table = ducklake.create_table((random_schema_name, random_table_name), {"x": dl.Int64()})
+    table = shared_ducklake.create_table(
+        (random_schema_name, random_table_name), {"x": dl.Int64()}
+    )
 
     # Assert
     assert table.name == (random_schema_name, random_table_name)
@@ -146,11 +150,19 @@ def test_delete_table(
     assert not shared_ducklake.has_table(random_table_name)
 
 
-@pytest.mark.parametrize("name", ["missing", "missing_schema.test"])
-def test_delete_missing_table_raises(ducklake: dl.Ducklake, name: str) -> None:
+@pytest.mark.parametrize("in_missing_schema", [False, True])
+def test_delete_missing_table_raises(
+    shared_ducklake: dl.Ducklake,
+    random_schema_name: str,
+    random_table_name: str,
+    in_missing_schema: bool,
+) -> None:
+    # Arrange
+    name = f"{random_schema_name}.{random_table_name}" if in_missing_schema else random_table_name
+
     # Act & Assert
     with pytest.raises(dlexc.NotFoundError):
-        ducklake.delete_table(name)
+        shared_ducklake.delete_table(name)
 
 
 @pytest.mark.parametrize("name", ["missing", "missing_schema.test"])

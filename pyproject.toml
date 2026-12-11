@@ -84,7 +84,8 @@ filterwarnings = [
 ]
 markers = [
   "differential: mark a test as differential test run again the DuckDB DuckLake reference implementation",
-  "skip_config: mark a test to be skipped for specific combinations of catalog database, storage, and/or specification version",
+  "skip_config: mark a test to be skipped for specific combinations of catalog database and/or storage",
+  "requires_spec: mark a test to only run for versions of the DuckLake specification that satisfy a constraint, e.g. '>=1.1'",
 ]
 pythonpath = ["tests"]
 testpaths = ["tests"]

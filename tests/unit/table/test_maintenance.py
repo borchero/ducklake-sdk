@@ -8,9 +8,9 @@ pytestmark = pytest.mark.skip_config(
 )
 
 
-def test_merge_adjacent_files(ducklake: dl.Ducklake, random_table_name: str) -> None:
+def test_merge_adjacent_files(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
     # Arrange
-    table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     table.set_metadata(data_inlining_row_limit=0)
     for i in range(3):
         table.write_polars(pl.DataFrame({"x": [i]}))
@@ -31,12 +31,14 @@ def test_merge_adjacent_files(ducklake: dl.Ducklake, random_table_name: str) -> 
 
 
 def test_merge_adjacent_files_in_schema(
-    ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
+    shared_ducklake: dl.Ducklake, random_schema_name: str, random_table_name: str
 ) -> None:
     # Arrange
-    ducklake.create_schema(random_schema_name)
-    table = ducklake.create_table((random_schema_name, random_table_name), {"x": dl.Int64()})
-    sibling = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    shared_ducklake.create_schema(random_schema_name)
+    table = shared_ducklake.create_table(
+        (random_schema_name, random_table_name), {"x": dl.Int64()}
+    )
+    sibling = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     table.set_metadata(data_inlining_row_limit=0)
     sibling.set_metadata(data_inlining_row_limit=0)
     for i in range(2):
