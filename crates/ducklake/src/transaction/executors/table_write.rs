@@ -328,6 +328,8 @@ async fn update_table_stats_from_file(
             continue;
         }
         stats.update_contains_nan(column_stats.contains_nan);
+        // NOTE: A file may contain values without recording their bounds, e.g. if the column is
+        //  missing from the file and read as its initial default.
         stats.update_bounds(
             column_stats.min.clone(),
             column_stats.max.clone(),

@@ -18,30 +18,11 @@ pub(crate) struct Schema {
 
 impl Schema {
     pub(crate) fn columns_by_id(&self) -> HashMap<i64, &Column> {
-        fn walk<'a>(column: &'a Column, result: &mut HashMap<i64, &'a Column>) {
-            if let Some(id) = column.field_id {
-                result.insert(id, column);
-            }
-            match column.dtype {
-                DataType::List(ref inner) => walk(inner, result),
-                DataType::Struct(ref inner) => {
-                    for child in inner {
-                        walk(child, result);
-                    }
-                }
-                DataType::Map(ref key, ref value) => {
-                    walk(key, result);
-                    walk(value, result);
-                }
-                _ => {}
-            }
-        }
-
-        let mut result = HashMap::new();
-        for column in self.columns.values() {
-            walk(column, &mut result);
-        }
-        result
+        self.columns
+            .values()
+            .flat_map(Column::walk)
+            .filter_map(|column| Some((column.field_id?, column)))
+            .collect()
     }
 
     /// Get the field IDs of the top-level columns with the provided field IDs along with the
@@ -54,8 +35,8 @@ impl Schema {
                     .field_id
                     .is_some_and(|id| top_level_ids.contains(&id))
             })
-            .flat_map(Column::flatten)
-            .filter_map(|flattened| flattened.column.field_id)
+            .flat_map(Column::walk)
+            .filter_map(|column| column.field_id)
             .collect()
     }
 }

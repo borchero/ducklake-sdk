@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::DucklakeResult;
 use crate::primitives::{Interval, TimeWithTimezone};
+use crate::spec::literals::Element;
 
 /* ----------------------------------- STEP 1: ARRAY -> RUST ----------------------------------- */
 
@@ -16,6 +17,10 @@ pub(in crate::db) trait ArrayExtractor<E: TypeEncoder>: Send + Sync {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()>;
     /// Extract the literal representation of a value or `None` if the value is null.
     fn extract_text(&self, row_idx: usize) -> Option<String>;
+    /// Extract the value as an element of a nested literal.
+    fn extract_element(&self, row_idx: usize) -> Element {
+        self.extract_text(row_idx).into()
+    }
 }
 
 /* ---------------------------------- STEP 2: RUST -> DATABASE --------------------------------- */

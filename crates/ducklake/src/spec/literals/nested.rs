@@ -7,8 +7,39 @@ use crate::{DucklakeError, DucklakeResult};
 
 /* -------------------------------------------- LIST ------------------------------------------- */
 
-/// Element of a nested literal, `None` denoting a (non-quoted) `NULL`.
-pub(crate) type Element = Option<String>;
+/// Element of a nested literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Element {
+    /// A non-quoted `NULL`.
+    Null,
+    /// The text of a scalar value, quoted when formatted if necessary.
+    Scalar(String),
+    /// A nested literal, formatted verbatim.
+    Nested(String),
+}
+
+impl Element {
+    /// The (unescaped) text of the element or `None` if it is `NULL`.
+    pub(crate) fn as_deref(&self) -> Option<&str> {
+        match self {
+            Element::Null => None,
+            Element::Scalar(s) | Element::Nested(s) => Some(s),
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<String> for Element {
+    fn from(value: String) -> Self {
+        Element::Scalar(value)
+    }
+}
+
+impl From<Option<String>> for Element {
+    fn from(value: Option<String>) -> Self {
+        value.map_or(Element::Null, Element::Scalar)
+    }
+}
 
 impl Literal for Vec<Element> {
     fn parse(s: &str) -> DucklakeResult<Self> {
@@ -28,7 +59,7 @@ impl Literal for Vec<Element> {
     fn format(&self) -> String {
         let elements = self
             .iter()
-            .map(|s| escape_element(s.as_deref()))
+            .map(escape_element)
             .collect::<Vec<_>>()
             .join(", ");
         format!("[{}]", elements)
@@ -54,7 +85,7 @@ impl Literal for IndexMap<String, Element> {
         let elements = self
             .iter()
             // NOTE: Like DuckDB, struct keys are always quoted.
-            .map(|(k, v)| format!("{}: {}", quote_str(k), escape_element(v.as_deref())))
+            .map(|(k, v)| format!("{}: {}", quote_str(k), escape_element(v)))
             .collect::<Vec<_>>()
             .join(", ");
         format!("{{{}}}", elements)
@@ -71,23 +102,10 @@ fn parse_struct_entries(s: &str) -> IndexMap<String, Element> {
     elements
         .into_iter()
         .filter_map(|entry| {
-            split_on_colon(&entry)
+            split_top_level(&entry, ':')
                 .map(|(k, v)| (unescape_str(k.trim()), unescape_element(v.trim())))
         })
         .collect()
-}
-
-/// Split a string on `:`, respecting quotes.
-/// Returns (key, value) or None if no `:` found outside quotes.
-fn split_on_colon(s: &str) -> Option<(String, String)> {
-    // Pattern for a single token: unquoted chars OR a quoted string with escapes
-    // - `[^':]` matches any char except quotes and colons
-    // - `'(?:[^'\\]|\\.)*'` matches a quoted string (handles \' and \\ escapes)
-    const TOKEN: &str = r"(?:[^':]|'(?:[^'\\]|\\.)*')*";
-    static RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(&format!("^({TOKEN}): ?({TOKEN})$")).unwrap());
-    RE.captures(s)
-        .map(|caps| (caps[1].to_string(), caps[2].to_string()))
 }
 
 /* -------------------------------------------- MAP -------------------------------------------- */
@@ -108,10 +126,7 @@ impl Literal for Vec<(Element, Element)> {
     fn format(&self) -> String {
         let elements = self
             .iter()
-            .map(|(k, v)| {
-                let key = escape_element(k.as_deref());
-                format!("{key}={}", escape_element(v.as_deref()))
-            })
+            .map(|(k, v)| format!("{}={}", escape_element(k), escape_element(v)))
             .collect::<Vec<_>>()
             .join(", ");
         format!("{{{}}}", elements)
@@ -128,23 +143,10 @@ fn parse_map_entries(s: &str) -> Vec<(Element, Element)> {
     elements
         .into_iter()
         .filter_map(|entry| {
-            split_on_equals(&entry)
+            split_top_level(&entry, '=')
                 .map(|(k, v)| (unescape_element(k.trim()), unescape_element(v.trim())))
         })
         .collect()
-}
-
-/// Split a string on `=`, respecting quotes.
-/// Returns (key, value) or None if no `=` found outside quotes.
-fn split_on_equals(s: &str) -> Option<(String, String)> {
-    // Pattern for a single token: unquoted chars OR a quoted string with escapes
-    // - `[^'=]` matches any char except quotes and equals
-    // - `'(?:[^'\\]|\\.)*'` matches a quoted string (handles \' and \\ escapes)
-    const TOKEN: &str = r"(?:[^'=]|'(?:[^'\\]|\\.)*')*";
-    static RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(&format!("^({TOKEN})=({TOKEN})$")).unwrap());
-    RE.captures(s)
-        .map(|caps| (caps[1].to_string(), caps[2].to_string()))
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -166,9 +168,16 @@ fn unescape_str(s: &str) -> String {
     }
 }
 
-/// Unescape an element of a nested literal, mapping a non-quoted `NULL` to `None`.
+/// Unescape an element of a nested literal. As scalars starting with a bracket or brace are
+/// always quoted, a non-quoted element of this form is a nested literal.
 fn unescape_element(s: &str) -> Element {
-    (!s.eq_ignore_ascii_case(super::NULL_STRING)).then(|| unescape_str(s))
+    if s.eq_ignore_ascii_case(super::NULL_STRING) {
+        Element::Null
+    } else if s.starts_with(['[', '{']) {
+        Element::Nested(s.to_string())
+    } else {
+        Element::Scalar(unescape_str(s))
+    }
 }
 
 /// Parse comma-separated values, respecting quotes and nested brackets.
@@ -178,57 +187,45 @@ fn parse_comma_separated(s: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut elements = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut bracket_depth = 0;
-    let mut brace_depth = 0;
-    let mut chars = s.chars().peekable();
-
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if in_quotes => {
-                current.push(c);
-                if let Some(&next) = chars.peek()
-                    && (next == '\\' || next == '\'')
-                {
-                    current.push(chars.next().unwrap());
-                }
-            }
-            '\'' if !in_quotes => {
-                in_quotes = true;
-                current.push(c);
-            }
-            '\'' if in_quotes => {
-                in_quotes = false;
-                current.push(c);
-            }
-            '[' if !in_quotes => {
-                bracket_depth += 1;
-                current.push(c);
-            }
-            ']' if !in_quotes => {
-                bracket_depth -= 1;
-                current.push(c);
-            }
-            '{' if !in_quotes => {
-                brace_depth += 1;
-                current.push(c);
-            }
-            '}' if !in_quotes => {
-                brace_depth -= 1;
-                current.push(c);
-            }
-            ',' if !in_quotes && bracket_depth == 0 && brace_depth == 0 => {
-                elements.push(current.trim().to_string());
-                current = String::new();
-            }
-            _ => {
-                current.push(c);
-            }
-        }
+    let mut start = 0;
+    for idx in top_level_indices(s, ',') {
+        elements.push(s[start..idx].trim().to_string());
+        start = idx + 1;
     }
-    elements.push(current.trim().to_string());
+    elements.push(s[start..].trim().to_string());
     elements
+}
+
+/// Split a string on the first occurrence of `sep` outside quotes and nested brackets.
+fn split_top_level(s: &str, sep: char) -> Option<(&str, &str)> {
+    let idx = top_level_indices(s, sep).next()?;
+    Some((&s[..idx], &s[idx + sep.len_utf8()..]))
+}
+
+/// Byte indices of all occurrences of `sep` outside quotes and nested brackets.
+fn top_level_indices(s: &str, sep: char) -> impl Iterator<Item = usize> {
+    let mut in_quotes = false;
+    let mut escaped = false;
+    let mut depth = 0i32;
+    s.char_indices().filter_map(move |(idx, c)| {
+        if in_quotes {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '\'' => in_quotes = false,
+                _ => {}
+            }
+            return None;
+        }
+        match c {
+            '\'' => in_quotes = true,
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth -= 1,
+            _ if c == sep && depth == 0 => return Some(idx),
+            _ => {}
+        }
+        None
+    })
 }
 
 /* ----------------------------------------- FORMATTING ---------------------------------------- */
@@ -238,9 +235,13 @@ fn quote_str(s: &str) -> String {
     format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// Escape an element of a nested literal, formatting `None` as a non-quoted `NULL`.
-fn escape_element(s: Option<&str>) -> String {
-    s.map_or_else(|| super::NULL_STRING.to_string(), escape_str)
+/// Escape an element of a nested literal: `NULL` and nested literals are written verbatim.
+fn escape_element(element: &Element) -> String {
+    match element {
+        Element::Null => super::NULL_STRING.to_string(),
+        Element::Scalar(s) => escape_str(s),
+        Element::Nested(s) => s.clone(),
+    }
 }
 
 /// Escape a string only if it would otherwise not be parsed back verbatim, i.e. if it contains
@@ -269,13 +270,16 @@ mod tests {
     use super::*;
 
     fn elements(values: Vec<Option<&str>>) -> Vec<Element> {
-        values.into_iter().map(|v| v.map(String::from)).collect()
+        values
+            .into_iter()
+            .map(|v| v.map(String::from).into())
+            .collect()
     }
 
     fn entries<K: From<String>>(values: Vec<(&str, Option<&str>)>) -> Vec<(K, Element)> {
         values
             .into_iter()
-            .map(|(k, v)| (K::from(k.to_string()), v.map(String::from)))
+            .map(|(k, v)| (K::from(k.to_string()), v.map(String::from).into()))
             .collect()
     }
 
@@ -322,6 +326,8 @@ mod tests {
     #[case("['hello, world']")]
     #[case("['it\\'s', fine]")]
     #[case("[NULL, 'NULL', '', ' a ', '[b]']")]
+    #[case("[[a, 'b, c'], NULL, []]")]
+    #[case("[{'a': 3, 'b': [4]}]")]
     fn test_list_roundtrip(#[case] input: &str) {
         // Act
         let parsed = <Vec<Element> as Literal>::parse(input).unwrap();
@@ -380,6 +386,7 @@ mod tests {
     #[case("{'key with: colon': value}")]
     #[case("{'key': 'value, with comma'}")]
     #[case("{'a': NULL, 'b': 'NULL'}")]
+    #[case("{'a': {'b': 'c, d'}, 'e': [1, 2]}")]
     fn test_struct_roundtrip(#[case] input: &str) {
         // Act
         let parsed = <IndexMap<String, Element> as Literal>::parse(input).unwrap();
@@ -437,6 +444,7 @@ mod tests {
     #[case("{'key=with=equals'=value}")]
     #[case("{key='value, with comma'}")]
     #[case("{'NULL'=NULL}")]
+    #[case("{[1, 2]={'a': 3}}")]
     fn test_map_roundtrip(#[case] input: &str) {
         // Act
         let parsed = <Vec<(Element, Element)> as Literal>::parse(input).unwrap();
