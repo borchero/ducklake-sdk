@@ -1,5 +1,5 @@
 import datetime as dt
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 
 import duckdb
 import polars as pl
@@ -48,6 +48,22 @@ _BUCKET_PARTITION_IGNORED_COLUMNS = {
     # TODO: Properly compute `value_count`
     "ducklake_file_column_stats": ["value_count", "data_file_id"],
 }
+
+
+_TIMESTAMP_STATS_IGNORED_COLUMNS = {
+    "ducklake_table_column_stats": ["min_value", "max_value"],
+    "ducklake_file_column_stats": ["min_value", "max_value"],
+}
+
+
+def _merge_ignored_columns(
+    *ignored_columns: Mapping[str, Sequence[str]],
+) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for mapping in ignored_columns:
+        for table_name, columns in mapping.items():
+            result.setdefault(table_name, []).extend(columns)
+    return result
 
 
 @pytest.mark.differential
@@ -143,11 +159,12 @@ def test_match_reference_write_bucket_partition(
     )
 
     # Assert
-    ignored_columns = {k: list(v) for k, v in _BUCKET_PARTITION_IGNORED_COLUMNS.items()}
-    for table_name, columns in extra_ignored_columns.items():
-        ignored_columns.setdefault(table_name, []).extend(columns)
     assert_ducklake_catalogs_equal(
-        reference_catalog_url, catalog_url, extra_ignored_columns=ignored_columns
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns=_merge_ignored_columns(
+            _BUCKET_PARTITION_IGNORED_COLUMNS, extra_ignored_columns
+        ),
     )
 
 
@@ -237,6 +254,72 @@ def test_match_reference_write_null_type(
         catalog_url,
         # TODO: Properly compute `value_count`
         extra_ignored_columns={"ducklake_file_column_stats": ["value_count"]},
+    )
+    with dl.connect(reference_catalog_url) as reference_ducklake:
+        assert_frame_equal(reference_ducklake.table("test").read_polars(), data)
+
+
+@pytest.mark.differential
+@pytest.mark.requires_spec(">=1.1")
+@pytest.mark.parametrize(
+    ("ducklake_dtype", "sql_type", "values", "sql_values", "extra_ignored_columns"),
+    [
+        pytest.param(
+            dl.Time("nanoseconds"),
+            "TIME_NS",
+            [45_296_123_456_789, 3_723_000_000_001],
+            "('12:34:56.123456789', ['12:34:56.123456789', '01:02:03.000000001']), "
+            "('01:02:03.000000001', [NULL]), (NULL, NULL)",
+            {},
+            id="time_ns",
+        ),
+        pytest.param(
+            dl.TimestampTz("nanoseconds"),
+            "TIMESTAMPTZ_NS",
+            [1_704_164_645_123_456_789, 1],
+            "('2024-01-02 03:04:05.123456789+00', "
+            "['2024-01-02 03:04:05.123456789+00', '1970-01-01 00:00:00.000000001+00']), "
+            "('1970-01-01 00:00:00.000000001+00', [NULL]), (NULL, NULL)",
+            # TODO: Format timestamps like DuckDB rather than as RFC 3339 strings
+            {**_TIMESTAMP_STATS_IGNORED_COLUMNS, "ducklake_inlined_data_1_1": ["x", "l"]},
+            id="timestamptz_ns",
+        ),
+    ],
+)
+def test_match_reference_write_nanosecond_types(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    reference_data_inlining_row_limit: int,
+    ducklake_dtype: dl.DataType,
+    sql_type: str,
+    values: list[int],
+    sql_values: str,
+    extra_ignored_columns: dict[str, list[str]],
+) -> None:
+    # Arrange
+    ducklake.set_metadata(data_inlining_row_limit=reference_data_inlining_row_limit)
+    table = ducklake.create_table("test", {"x": ducklake_dtype, "l": dl.List(ducklake_dtype)})
+    reference_duckdb_connection.execute(f"CREATE TABLE test (x {sql_type}, l {sql_type}[])")
+
+    data = pl.DataFrame({"x": [*values, None], "l": [values, [None], None]}).cast(
+        pl.Schema(table.schema)
+    )
+
+    # Act
+    table.write_polars(data)
+    reference_duckdb_connection.execute(f"INSERT INTO test VALUES {sql_values}")
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns=_merge_ignored_columns(
+            # TODO: Properly compute `value_count`
+            {"ducklake_file_column_stats": ["value_count"]},
+            extra_ignored_columns,
+        ),
     )
     with dl.connect(reference_catalog_url) as reference_ducklake:
         assert_frame_equal(reference_ducklake.table("test").read_polars(), data)

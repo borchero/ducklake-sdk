@@ -30,26 +30,21 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
                 let scale: u8 = ob.getattr("scale")?.extract()?;
                 DataType::Decimal { precision, scale }
             }
-            "Time" => DataType::Time,
+            "Time" => match extract_precision(ob)? {
+                TimestampPrecision::Microseconds => DataType::Time,
+                TimestampPrecision::Nanoseconds => DataType::TimeNs,
+                precision => return Err(invalid_precision(&type_name, precision)),
+            },
             "TimeTz" => DataType::TimeTz,
             "Date" => DataType::Date,
-            "Timestamp" => {
-                let precision_str: PyBackedStr = ob.getattr("precision")?.extract()?;
-                let precision = match &*precision_str {
-                    "seconds" => TimestampPrecision::Seconds,
-                    "milliseconds" => TimestampPrecision::Milliseconds,
-                    "microseconds" => TimestampPrecision::Microseconds,
-                    "nanoseconds" => TimestampPrecision::Nanoseconds,
-                    _ => {
-                        return Err(PyTypeError::new_err(format!(
-                            "Invalid timestamp precision: {}",
-                            precision_str
-                        )));
-                    }
-                };
-                DataType::Timestamp { precision }
-            }
-            "TimestampTz" => DataType::TimestampTz,
+            "Timestamp" => DataType::Timestamp {
+                precision: extract_precision(ob)?,
+            },
+            "TimestampTz" => match extract_precision(ob)? {
+                TimestampPrecision::Microseconds => DataType::TimestampTz,
+                TimestampPrecision::Nanoseconds => DataType::TimestampTzNs,
+                precision => return Err(invalid_precision(&type_name, precision)),
+            },
             "Interval" => DataType::Interval,
             "Varchar" => DataType::Varchar,
             "Blob" => DataType::Blob,
@@ -82,6 +77,24 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
     }
 }
 
+/// Extract the precision of a `Time`, `Timestamp`, or `TimestampTz` data type.
+fn extract_precision(ob: Borrowed<'_, '_, PyAny>) -> PyResult<TimestampPrecision> {
+    let precision: PyBackedStr = ob.getattr("precision")?.extract()?;
+    match &*precision {
+        "seconds" => Ok(TimestampPrecision::Seconds),
+        "milliseconds" => Ok(TimestampPrecision::Milliseconds),
+        "microseconds" => Ok(TimestampPrecision::Microseconds),
+        "nanoseconds" => Ok(TimestampPrecision::Nanoseconds),
+        _ => Err(PyTypeError::new_err(format!(
+            "Invalid precision: {precision}"
+        ))),
+    }
+}
+
+fn invalid_precision(type_name: &str, precision: TimestampPrecision) -> PyErr {
+    PyTypeError::new_err(format!("Invalid precision for {type_name}: {precision:?}"))
+}
+
 impl<'py> IntoPyObject<'py> for Wrap<DataType> {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
@@ -107,7 +120,8 @@ impl<'py> IntoPyObject<'py> for Wrap<DataType> {
             DataType::Decimal { precision, scale } => {
                 dl.getattr("Decimal")?.call1((*precision, *scale))
             }
-            DataType::Time => dl.getattr("Time")?.call0(),
+            DataType::Time => dl.getattr("Time")?.call1(("microseconds",)),
+            DataType::TimeNs => dl.getattr("Time")?.call1(("nanoseconds",)),
             DataType::TimeTz => dl.getattr("TimeTz")?.call0(),
             DataType::Date => dl.getattr("Date")?.call0(),
             DataType::Timestamp { precision } => {
@@ -119,7 +133,8 @@ impl<'py> IntoPyObject<'py> for Wrap<DataType> {
                 };
                 dl.getattr("Timestamp")?.call1((precision_str,))
             }
-            DataType::TimestampTz => dl.getattr("TimestampTz")?.call0(),
+            DataType::TimestampTz => dl.getattr("TimestampTz")?.call1(("microseconds",)),
+            DataType::TimestampTzNs => dl.getattr("TimestampTz")?.call1(("nanoseconds",)),
             DataType::Interval => dl.getattr("Interval")?.call0(),
             DataType::Varchar => dl.getattr("Varchar")?.call0(),
             DataType::Blob => dl.getattr("Blob")?.call0(),

@@ -244,6 +244,7 @@ class Column:
 # ------------------------------------------ DATA TYPES ----------------------------------------- #
 
 TimestampPrecision = Literal["seconds", "milliseconds", "microseconds", "nanoseconds"]
+SubsecondPrecision = Literal["microseconds", "nanoseconds"]
 
 
 class DataType(ABC):
@@ -337,8 +338,31 @@ class Decimal(DataType):
         return f"decimal({self.precision}, {self.scale})"
 
 
-class Time(DataType):
-    """Time of day data type without timezone."""
+class _TemporalDataType(DataType):
+    """Base class for temporal data types with a configurable precision."""
+
+    precision: str
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            super().__eq__(other)
+            and isinstance(other, _TemporalDataType)
+            and self.precision == other.precision
+        )
+
+    def __repr__(self) -> str:
+        return f"{super().__repr__()}({self.precision})"
+
+
+class Time(_TemporalDataType):
+    """Time of day data type without timezone.
+
+    Note:
+        Nanosecond precision requires catalogs implementing DuckLake v1.1.
+    """
+
+    def __init__(self, precision: SubsecondPrecision = "microseconds") -> None:
+        self.precision = precision
 
 
 class TimeTz(DataType):
@@ -349,23 +373,22 @@ class Date(DataType):
     """Calendar date data type."""
 
 
-class Timestamp(DataType):
+class Timestamp(_TemporalDataType):
     """Timestamp data type without timezone."""
 
     def __init__(self, precision: TimestampPrecision = "microseconds") -> None:
         self.precision = precision
 
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Timestamp):
-            return False
-        return self.precision == other.precision
 
-    def __repr__(self) -> str:
-        return f"timestamp({self.precision})"
+class TimestampTz(_TemporalDataType):
+    """Timestamp data type with timezone.
 
+    Note:
+        Nanosecond precision requires catalogs implementing DuckLake v1.1.
+    """
 
-class TimestampTz(DataType):
-    """Timestamp data type with timezone."""
+    def __init__(self, precision: SubsecondPrecision = "microseconds") -> None:
+        self.precision = precision
 
 
 class Interval(DataType):

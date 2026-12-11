@@ -173,7 +173,7 @@ async fn scan_table_inner(
                         snapshot_id,
                         spec_version,
                     );
-                    let batch = pool.fetch_all_arrow(&query, &schema.to_arrow()).await?;
+                    let batch = pool.fetch_all_arrow(&query, &schema).await?;
                     io::arrow::schema::match_to_schema(
                         &batch,
                         target_schema,

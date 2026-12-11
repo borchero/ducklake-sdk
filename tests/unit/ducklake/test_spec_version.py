@@ -144,15 +144,23 @@ _TYPE_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.DataType], object]] = {
 @pytest.mark.parametrize("versioned_ducklake", ["1.0"], indirect=True)
 @pytest.mark.parametrize("operation", list(_TYPE_OPERATIONS))
 @pytest.mark.parametrize(
-    ("dtype", "type_name"),
-    [(dl.Null(), "null"), (dl.List(dl.Null()), "list[null]")],
-    ids=["null", "null_list"],
+    ("dtype", "description"),
+    [
+        pytest.param(dl.Null(), "the null type", id="null"),
+        pytest.param(dl.List(dl.Null()), "the list[null] type", id="null_list"),
+        pytest.param(dl.Time("nanoseconds"), "the time_ns type", id="time_ns"),
+        pytest.param(
+            dl.Struct({"a": dl.TimestampTz("nanoseconds")}),
+            "the struct[a: timestamptz_ns] type",
+            id="timestamptz_ns_struct",
+        ),
+    ],
 )
-def test_null_type_requires_v11(
-    versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType, type_name: str
+def test_type_requires_v11(
+    versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType, description: str
 ) -> None:
     # Act & Assert
-    with pytest.raises(dlexc.OutdatedVersionError, match=re.escape(f"the {type_name} type")):
+    with pytest.raises(dlexc.OutdatedVersionError, match=re.escape(description)):
         _TYPE_OPERATIONS[operation](versioned_ducklake, dtype)
 
 
