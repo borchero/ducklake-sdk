@@ -113,8 +113,10 @@ impl ChangeSet {
             .collect();
         changes.retain(|c| match c {
             Change::DeleteView { view_ref } => !created_views.contains(view_ref),
-            Change::CreateView { view_ref, .. } => !deleted_views.contains(view_ref),
-            _ => true,
+            c => c
+                .affected_view_ref()
+                .map(|r| !deleted_views.contains(&r))
+                .unwrap_or(true),
         });
 
         // The same applies to schemas. However, there are no modifications other than schema
@@ -309,9 +311,20 @@ pub(crate) enum Change {
         dialect: String,
         column_aliases: Option<Vec<String>>,
         tags: crate::Tags,
+        column_tags: std::collections::HashMap<String, crate::Tags>,
     },
     DeleteView {
         view_ref: ViewRef,
+    },
+    AddViewColumnTag {
+        view_ref: ViewRef,
+        column: String,
+        tag: crate::Tag,
+    },
+    RemoveViewColumnTag {
+        view_ref: ViewRef,
+        column: String,
+        key: String,
     },
     // --- MACRO CHANGES ---
     CreateMacro {
@@ -386,6 +399,11 @@ impl Change {
             DeleteView { view_ref } => AppliedChange::DroppedView {
                 id: state.view_id(*view_ref),
             },
+            AddViewColumnTag { view_ref, .. } | RemoveViewColumnTag { view_ref, .. } => {
+                AppliedChange::AlteredView {
+                    id: state.view_id(*view_ref),
+                }
+            }
             CreateMacro {
                 name, macro_type, ..
             } => match macro_type {
@@ -502,6 +520,7 @@ impl Change {
                 dialect,
                 column_aliases,
                 tags,
+                column_tags,
             } => executors::create_view(
                 changes,
                 state,
@@ -512,8 +531,19 @@ impl Change {
                 dialect,
                 column_aliases,
                 tags,
+                column_tags,
             ),
             DeleteView { view_ref } => executors::delete_view(changes, state, view_ref),
+            AddViewColumnTag {
+                view_ref,
+                column,
+                tag,
+            } => executors::add_view_column_tag(changes, state, view_ref, column, tag),
+            RemoveViewColumnTag {
+                view_ref,
+                column,
+                key,
+            } => executors::remove_view_column_tag(changes, state, view_ref, column, key),
             // --- MACRO CHANGES ---
             CreateMacro {
                 schema_ref,
@@ -578,6 +608,8 @@ impl Change {
             | RemoveTableTag { .. }
             | CreateView { .. }
             | DeleteView { .. }
+            | AddViewColumnTag { .. }
+            | RemoveViewColumnTag { .. }
             | CreateMacro { .. }
             | DeleteMacro { .. }
             | AddTableColumn { .. }
@@ -607,12 +639,18 @@ impl Change {
             | AddTableColumnTag { column_ref, .. }
             | RemoveTableColumnTag { column_ref, .. } => Some(column_ref.table_ref),
             AddTableColumn { column_refs, .. } => column_refs.first().map(|r| r.table_ref),
-            CreateSchema { .. }
-            | DeleteSchema { .. }
-            | CreateView { .. }
-            | DeleteView { .. }
-            | CreateMacro { .. }
-            | DeleteMacro { .. } => None,
+            _ => None,
+        }
+    }
+
+    /// The ViewRef which is affected by this change (other than its deletion), if any.
+    fn affected_view_ref(&self) -> Option<ViewRef> {
+        use Change::*;
+        match self {
+            CreateView { view_ref, .. }
+            | AddViewColumnTag { view_ref, .. }
+            | RemoveViewColumnTag { view_ref, .. } => Some(*view_ref),
+            _ => None,
         }
     }
 
@@ -627,23 +665,10 @@ impl Change {
                 Some(column_ref.table_ref)
             }
             AddTableColumn { column_refs, .. } => column_refs.first().map(|r| r.table_ref),
-            CreateSchema { .. }
-            | DeleteSchema { .. }
-            | WriteTableDataFiles { .. }
-            | WriteTableInlineData { .. }
             // NOTE: As opposed to `changes_schema` where we have to consider ALL items that
             //  affect caching of the catalog, we do not want to consider changes that do not
             //  affect the schema (i.e. how data is stored) of individual tables here.
-            | DeleteTable { .. }
-            | UpdateTableSortInfo { .. }
-            | AddTableColumnTag { .. }
-            | RemoveTableColumnTag { .. }
-            | AddTableTag { .. }
-            | RemoveTableTag { .. }
-            | CreateView { .. }
-            | DeleteView { .. }
-            | CreateMacro { .. }
-            | DeleteMacro { .. } => None,
+            _ => None,
         }
     }
 
@@ -653,23 +678,7 @@ impl Change {
             WriteTableDataFiles { .. } | WriteTableInlineData { .. } | AddTableColumn { .. } => {
                 true
             }
-            CreateSchema { .. }
-            | DeleteSchema { .. }
-            | CreateTable { .. }
-            | RenameTable { .. }
-            | UpdateTablePartitioning { .. }
-            | UpdateTableSortInfo { .. }
-            | DeleteTable { .. }
-            | AddTableTag { .. }
-            | RemoveTableTag { .. }
-            | CreateView { .. }
-            | DeleteView { .. }
-            | CreateMacro { .. }
-            | DeleteMacro { .. }
-            | UpdateTableColumn { .. }
-            | RemoveTableColumn { .. }
-            | AddTableColumnTag { .. }
-            | RemoveTableColumnTag { .. } => false,
+            _ => false,
         }
     }
 }
@@ -715,6 +724,16 @@ enum HashableChange {
     },
     DeleteView {
         view_ref: ViewRef,
+    },
+    AddViewColumnTag {
+        view_ref: ViewRef,
+        column: String,
+        key: String,
+    },
+    RemoveViewColumnTag {
+        view_ref: ViewRef,
+        column: String,
+        key: String,
     },
     // --- MACRO CHANGES ---
     CreateMacro {
@@ -791,6 +810,24 @@ impl HashableChange {
             Change::DeleteView { view_ref } => DeleteView {
                 view_ref: *view_ref,
             },
+            Change::AddViewColumnTag {
+                view_ref,
+                column,
+                tag,
+            } => AddViewColumnTag {
+                view_ref: *view_ref,
+                column: column.clone(),
+                key: tag.key.clone(),
+            },
+            Change::RemoveViewColumnTag {
+                view_ref,
+                column,
+                key,
+            } => RemoveViewColumnTag {
+                view_ref: *view_ref,
+                column: column.clone(),
+                key: key.clone(),
+            },
             Change::CreateMacro { macro_ref, .. } => CreateMacro {
                 macro_ref: *macro_ref,
             },
@@ -862,6 +899,7 @@ mod tests {
             dialect: "duckdb".to_string(),
             column_aliases: None,
             tags: Default::default(),
+            column_tags: Default::default(),
         }
     }
 

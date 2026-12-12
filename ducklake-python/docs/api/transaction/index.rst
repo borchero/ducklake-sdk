@@ -13,3 +13,8 @@ Transactions
     :members:
     :autosummary:
     :autosummary-nosignatures:
+
+.. autoclass:: ducklake.transaction.TransactionView
+    :members:
+    :autosummary:
+    :autosummary-nosignatures:

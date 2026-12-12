@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 class View:
     """A DuckLake view.
 
-    A view is a named `SELECT` query stored in the catalog. Views are read-only: they can be
-    created, read, and deleted, but not otherwise modified.
+    A view is a named `SELECT` query stored in the catalog. Views can be created, read, and
+    deleted. Apart from the tags of their columns, they cannot be modified.
     """
 
     _pyview: PyView
@@ -71,6 +71,47 @@ class View:
     def get_tag(self, key: str) -> str | None:
         """Get a tag by key, or ``None`` if it is absent, without copying all tags."""
         return self._pyview.get_tag(key)
+
+    @property
+    def column_tags(self) -> dict[str, dict[str, str]]:
+        """The tags associated with the view's columns, indexed by column name.
+
+        Columns without tags are omitted.
+        """
+        return self._pyview.column_tags
+
+    # ---------------------------------------- MUTATIONS ---------------------------------------- #
+
+    def add_column_tag(self, column: str, key: str, value: str) -> None:
+        """Add a new tag to a column, overwriting any existing tag with the same key.
+
+        The column is referenced by its name and is not validated against the view's query.
+
+        Args:
+            column: The name of the column to add the tag to.
+            key: The key of the tag.
+            value: The value of the tag.
+
+        Raises:
+            NotFoundError: If the view no longer exists.
+            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
+                tags on view columns.
+        """
+        self._pyview.add_column_tag(column, key, value)
+
+    def remove_column_tag(self, column: str, key: str) -> None:
+        """Remove an existing tag from a column.
+
+        Args:
+            column: The name of the column to remove the tag from.
+            key: The key of the tag.
+
+        Raises:
+            NotFoundError: If the view no longer exists or no tag for the provided key exists.
+            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
+                tags on view columns.
+        """
+        self._pyview.remove_column_tag(column, key)
 
     @property
     def _duckdb_connection(self) -> duckdb.DuckDBPyConnection:

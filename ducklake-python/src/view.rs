@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use pyo3::prelude::*;
@@ -45,6 +46,29 @@ impl PyView {
     pub fn get_tag(&self, py: Python, key: &str) -> PyResult<Option<String>> {
         let tags = block_on(py, self.0.tags()).map_err(error::into_pyerr)?;
         Ok(tags.get(key).map(Into::into))
+    }
+
+    #[getter]
+    pub fn column_tags(&self, py: Python) -> PyResult<HashMap<String, Wrap<ducklake::Tags>>> {
+        let tags = block_on(py, self.0.column_tags()).map_err(error::into_pyerr)?;
+        Ok(tags
+            .into_iter()
+            .map(|(column, tags)| (column, tags.into()))
+            .collect())
+    }
+
+    pub fn add_column_tag(
+        &self,
+        py: Python,
+        column: &str,
+        key: &str,
+        value: &str,
+    ) -> PyResult<()> {
+        block_on(py, self.0.add_column_tag(column, key, value)).map_err(error::into_pyerr)
+    }
+
+    pub fn remove_column_tag(&self, py: Python, column: &str, key: &str) -> PyResult<()> {
+        block_on(py, self.0.remove_column_tag(column, key)).map_err(error::into_pyerr)
     }
 
     #[allow(clippy::type_complexity)]
