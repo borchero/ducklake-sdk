@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use arrow_array::cast::AsArray;
+use arrow_array::types::{Float32Type, Float64Type};
 use arrow_array::{Array, RecordBatch};
 use arrow_schema::DataType as ArrowDataType;
 
@@ -68,7 +70,11 @@ fn compute_array_statistics(
                 .as_any()
                 .downcast_ref::<arrow_array::MapArray>()
                 .unwrap();
-            let entries = map_array.entries();
+            // NOTE: Like for lists, the entries of a sliced map array are not sliced.
+            let offsets = map_array.value_offsets();
+            let start = offsets[0] as usize;
+            let end = offsets[map_array.len()] as usize;
+            let entries = map_array.entries().slice(start, end - start);
             let key_column = entries
                 .as_any()
                 .downcast_ref::<arrow_array::StructArray>()
@@ -88,9 +94,31 @@ fn compute_array_statistics(
                 min_value: aggregate::find_min(&column.dtype, array),
                 max_value: aggregate::find_max(&column.dtype, array),
                 null_count: Some(array.logical_null_count()),
-                contains_nan: None,
+                contains_nan: contains_nan(array),
             };
             result.insert(id, stats);
         }
+    }
+}
+
+/// Determine whether a floating point array contains NaN values. For other arrays, this is not
+/// applicable and returns `None`.
+fn contains_nan(array: &dyn Array) -> Option<bool> {
+    match array.data_type() {
+        ArrowDataType::Float32 => Some(
+            array
+                .as_primitive::<Float32Type>()
+                .iter()
+                .flatten()
+                .any(f32::is_nan),
+        ),
+        ArrowDataType::Float64 => Some(
+            array
+                .as_primitive::<Float64Type>()
+                .iter()
+                .flatten()
+                .any(f64::is_nan),
+        ),
+        _ => None,
     }
 }
