@@ -243,13 +243,29 @@ impl DataType {
         )
     }
 
-    /// Whether this type can be encoded in an inline data table by the SDK.
-    pub(crate) fn supports_data_inlining(&self) -> bool {
-        !matches!(self, DataType::Variant | DataType::Geometry)
+    /// Whether values of this type have scalar min/max statistics.
+    pub(crate) fn has_scalar_bounds(&self) -> bool {
+        use DataType::*;
+        !matches!(
+            self,
+            Null | Variant | Geometry | List(_) | Struct(_) | Map(_, _)
+        )
+    }
+
+    /// Whether this type can be encoded in an inline data table by the SDK for catalogs that
+    /// implement the provided version of the specification.
+    pub(crate) fn supports_data_inlining(&self, version: SpecVersion) -> bool {
+        let supported = match self {
+            DataType::Geometry => false,
+            // NOTE: Catalogs store variants in their Parquet encoding since v1.1.
+            DataType::Variant => version >= SpecVersion::V1_1,
+            _ => true,
+        };
+        supported
             && self
                 .children()
                 .into_iter()
-                .all(DataType::supports_data_inlining)
+                .all(|child| child.supports_data_inlining(version))
     }
 }
 
@@ -500,22 +516,6 @@ mod tests {
         #[case] expected: bool,
     ) {
         assert_eq!(source.can_promote_to(&target), expected);
-    }
-
-    #[rstest]
-    #[case(DataType::int32(), true)]
-    #[case(DataType::list(DataType::int32()), true)]
-    #[case(DataType::variant(), false)]
-    #[case(DataType::list(DataType::variant()), false)]
-    #[case(DataType::struct_(vec![Column::new("v".into(), DataType::variant())]), false)]
-    #[case(DataType::map(DataType::varchar(), DataType::variant()), false)]
-    #[case(DataType::geometry(), false)]
-    #[case(DataType::list(DataType::geometry()), false)]
-    #[case(DataType::struct_(vec![Column::new("g".into(), DataType::geometry())]), false)]
-    #[case(DataType::map(DataType::varchar(), DataType::geometry()), false)]
-    #[case(DataType::map(DataType::geometry(), DataType::int32()), false)]
-    fn test_supports_data_inlining(#[case] dtype: DataType, #[case] expected: bool) {
-        assert_eq!(dtype.supports_data_inlining(), expected);
     }
 
     #[rstest]

@@ -5,7 +5,7 @@ use sqlx::Arguments;
 
 use super::{ArrayExtractor, TypeEncoder, factory};
 use crate::DucklakeResult;
-use crate::spec::literals;
+use crate::spec::literals::{Element, Literal};
 
 /* -------------------------------------------- LIST ------------------------------------------- */
 
@@ -25,7 +25,7 @@ impl<E: TypeEncoder> LargeListArrayExtractor<E> {
         Ok(Self { array, inner })
     }
 
-    fn items(&self, row_idx: usize) -> Option<Vec<String>> {
+    fn items(&self, row_idx: usize) -> Option<Vec<Element>> {
         if self.array.is_null(row_idx) {
             return None;
         }
@@ -39,15 +39,14 @@ impl<E: TypeEncoder> LargeListArrayExtractor<E> {
 
 impl<E: TypeEncoder> ArrayExtractor<E> for LargeListArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
-        let value = self.items(row_idx);
-        let text = value.as_ref().map(|v| literals::format(Some(v)));
+        let text = ArrayExtractor::<E>::extract_text(self, row_idx);
         args.add(E::encode_text(text.as_deref()))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
 
-    fn extract_text(&self, row_idx: usize) -> String {
-        literals::format(self.items(row_idx).as_ref())
+    fn extract_text(&self, row_idx: usize) -> Option<String> {
+        self.items(row_idx).map(|v| v.format())
     }
 }
 
@@ -76,7 +75,7 @@ impl<E: TypeEncoder> StructArrayExtractor<E> {
         Ok(Self { array, children })
     }
 
-    fn entries(&self, row_idx: usize) -> Option<IndexMap<String, String>> {
+    fn entries(&self, row_idx: usize) -> Option<IndexMap<String, Element>> {
         if self.array.is_null(row_idx) {
             return None;
         }
@@ -91,15 +90,14 @@ impl<E: TypeEncoder> StructArrayExtractor<E> {
 
 impl<E: TypeEncoder> ArrayExtractor<E> for StructArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
-        let value = self.entries(row_idx);
-        let text = value.as_ref().map(|v| literals::format(Some(v)));
+        let text = ArrayExtractor::<E>::extract_text(self, row_idx);
         args.add(E::encode_text(text.as_deref()))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
 
-    fn extract_text(&self, row_idx: usize) -> String {
-        literals::format(self.entries(row_idx).as_ref())
+    fn extract_text(&self, row_idx: usize) -> Option<String> {
+        self.entries(row_idx).map(|v| v.format())
     }
 }
 
@@ -128,7 +126,7 @@ impl<E: TypeEncoder> MapArrayExtractor<E> {
         })
     }
 
-    fn formatted(&self, row_idx: usize) -> Option<Vec<(String, String)>> {
+    fn formatted(&self, row_idx: usize) -> Option<Vec<(Element, Element)>> {
         if self.array.is_null(row_idx) {
             return None;
         }
@@ -148,14 +146,13 @@ impl<E: TypeEncoder> MapArrayExtractor<E> {
 
 impl<E: TypeEncoder> ArrayExtractor<E> for MapArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
-        let value = self.formatted(row_idx);
-        let text = value.as_ref().map(|v| literals::format(Some(v)));
+        let text = ArrayExtractor::<E>::extract_text(self, row_idx);
         args.add(E::encode_text(text.as_deref()))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
 
-    fn extract_text(&self, row_idx: usize) -> String {
-        literals::format(self.formatted(row_idx).as_ref())
+    fn extract_text(&self, row_idx: usize) -> Option<String> {
+        self.formatted(row_idx).map(|v| v.format())
     }
 }
