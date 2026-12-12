@@ -109,8 +109,11 @@ impl Literal for Vec<(Element, Element)> {
         let elements = self
             .iter()
             .map(|(k, v)| {
-                let key = escape_element(k.as_deref());
-                format!("{key}={}", escape_element(v.as_deref()))
+                format!(
+                    "{}={}",
+                    escape_element(k.as_deref()),
+                    escape_element(v.as_deref())
+                )
             })
             .collect::<Vec<_>>()
             .join(", ");

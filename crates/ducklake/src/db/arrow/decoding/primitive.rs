@@ -10,8 +10,6 @@ use crate::io::arrow::conversion::{IntoPhysical, IntoPhysicalWithContext};
 use crate::primitives::{Interval, TimeWithTimezone};
 use crate::spec::literals::{self, Literal};
 
-/// Implement [`ArrayAppender`] for a type with an `append_option` method. Values are parsed from
-/// text via their [`Literal`] implementation unless a custom literal type is provided.
 macro_rules! impl_array_appender {
     ($name:ident, $decode_fn:ident) => {
         impl_array_appender!(@impl $name, $decode_fn, text => Literal::parse(text)?);
@@ -302,6 +300,10 @@ fn split_variant(bytes: &[u8]) -> DucklakeResult<(&[u8], &[u8])> {
     let metadata = parquet::variant::VariantMetadata::try_new(bytes)?;
     Ok(bytes.split_at(metadata.size()))
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
 
 #[cfg(test)]
 mod tests {

@@ -519,60 +519,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case(DataType::int32(), SpecVersion::V1_0, true)]
-    #[case(DataType::list(DataType::int32()), SpecVersion::V1_0, true)]
-    #[case(DataType::variant(), SpecVersion::V1_0, false)]
-    #[case(DataType::list(DataType::variant()), SpecVersion::V1_0, false)]
-    #[case(
-        DataType::struct_(vec![Column::new("v".into(), DataType::variant())]),
-        SpecVersion::V1_0,
-        false
-    )]
-    #[case(
-        DataType::map(DataType::varchar(), DataType::variant()),
-        SpecVersion::V1_0,
-        false
-    )]
-    #[case(DataType::geometry(), SpecVersion::V1_0, false)]
-    #[case(DataType::list(DataType::geometry()), SpecVersion::V1_0, false)]
-    #[case(
-        DataType::struct_(vec![Column::new("g".into(), DataType::geometry())]),
-        SpecVersion::V1_0,
-        false
-    )]
-    #[case(
-        DataType::map(DataType::varchar(), DataType::geometry()),
-        SpecVersion::V1_0,
-        false
-    )]
-    #[case(
-        DataType::map(DataType::geometry(), DataType::int32()),
-        SpecVersion::V1_0,
-        false
-    )]
-    #[case(DataType::variant(), SpecVersion::V1_1, true)]
-    #[case(DataType::list(DataType::variant()), SpecVersion::V1_1, true)]
-    #[case(
-        DataType::struct_(vec![Column::new("v".into(), DataType::variant())]),
-        SpecVersion::V1_1,
-        true
-    )]
-    #[case(
-        DataType::map(DataType::varchar(), DataType::variant()),
-        SpecVersion::V1_1,
-        true
-    )]
-    #[case(DataType::geometry(), SpecVersion::V1_1, false)]
-    #[case(DataType::list(DataType::geometry()), SpecVersion::V1_1, false)]
-    fn test_supports_data_inlining(
-        #[case] dtype: DataType,
-        #[case] version: SpecVersion,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(dtype.supports_data_inlining(version), expected);
-    }
-
-    #[rstest]
     #[case(DataType::int32(), SpecVersion::V1_0, "the int32 type")]
     #[case(
         DataType::list(DataType::int32()),

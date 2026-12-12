@@ -54,7 +54,6 @@ pub(in crate::db) trait TypeDecoder: Send + Sync + 'static {
 
 pub(in crate::db) trait ArrayAppender<D: TypeDecoder>: Send + Sync {
     fn append(&mut self, row: &D::Row, name: &str) -> DucklakeResult<()>;
-    /// Append a value from its (non-null) literal representation.
     fn append_text(&mut self, text: &str) -> DucklakeResult<()>;
     fn append_null(&mut self);
     fn finish(&mut self) -> ArrayRef;

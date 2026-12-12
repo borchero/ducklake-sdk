@@ -79,13 +79,8 @@ pub(crate) fn find_min(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
             utf8_view => aggregate!(array, StringViewArray, min_string_view, Varchar)
         ),
         DataType::Uuid => aggregate!(array, FixedSizeBinaryArray, min_fixed_size_binary, Uuid),
-        // NOTE: Keep in sync with `DataType::has_scalar_bounds`.
-        DataType::Null
-        | DataType::Variant
-        | DataType::Geometry
-        | DataType::List(_)
-        | DataType::Struct(_)
-        | DataType::Map(_, _) => None,
+        _ if !data_type.has_scalar_bounds() => None,
+        _ => unreachable!(),
     }
 }
 
@@ -147,13 +142,8 @@ pub(crate) fn find_max(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
             utf8_view => aggregate!(array, StringViewArray, max_string_view, Varchar)
         ),
         DataType::Uuid => aggregate!(array, FixedSizeBinaryArray, max_fixed_size_binary, Uuid),
-        // NOTE: Keep in sync with `DataType::has_scalar_bounds`.
-        DataType::Null
-        | DataType::Variant
-        | DataType::Geometry
-        | DataType::List(_)
-        | DataType::Struct(_)
-        | DataType::Map(_, _) => None,
+        _ if !data_type.has_scalar_bounds() => None,
+        _ => unreachable!(),
     }
 }
 
