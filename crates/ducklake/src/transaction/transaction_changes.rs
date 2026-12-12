@@ -36,6 +36,7 @@ pub(super) struct TransactionChanges {
     pub new_sort_expressions: Vec<DucklakeSortExpression>,
     pub new_tags: Vec<DucklakeTag>,
     pub new_column_tags: Vec<DucklakeColumnTag>,
+    pub new_view_column_tags: Vec<DucklakeViewColumnTag>,
     pub dropped_schemas: HashSet<i64>,
     pub dropped_tables: HashSet<i64>,
     pub dropped_views: HashSet<i64>,
@@ -206,6 +207,8 @@ impl TransactionChanges {
             .await?;
         tx.insert_entities(self.new_tags, spec_version).await?;
         tx.insert_entities(self.new_column_tags, spec_version)
+            .await?;
+        tx.insert_entities(self.new_view_column_tags, spec_version)
             .await?;
 
         // Initial tags are ordinary inserts. Explicit edits retire earlier values using SQL's

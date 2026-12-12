@@ -155,9 +155,12 @@ def test_null_type_requires_v11(
         _TYPE_OPERATIONS[operation](versioned_ducklake, dtype)
 
 
-_VIEW_COLUMN_TAG_OPERATIONS: dict[str, Callable[[dl.View], object]] = {
-    "add": lambda view: view.add_column_tag("x", "comment", "value"),
-    "remove": lambda view: view.remove_column_tag("x", "comment"),
+_VIEW_COLUMN_TAG_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.View], object]] = {
+    "create": lambda ducklake, _: ducklake.create_view(
+        "w", "SELECT x FROM test", column_tags={"x": {"comment": "value"}}
+    ),
+    "add": lambda _, view: view.add_column_tag("x", "comment", "value"),
+    "remove": lambda _, view: view.remove_column_tag("x", "comment"),
 }
 
 
@@ -170,7 +173,7 @@ def test_view_column_tags_require_v11(versioned_ducklake: dl.Ducklake, operation
 
     # Act & Assert
     with pytest.raises(dlexc.OutdatedVersionError, match="tags on view columns"):
-        _VIEW_COLUMN_TAG_OPERATIONS[operation](view)
+        _VIEW_COLUMN_TAG_OPERATIONS[operation](versioned_ducklake, view)
 
 
 # -------------------------------------------- STATS -------------------------------------------- #

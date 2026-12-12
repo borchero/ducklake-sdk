@@ -24,7 +24,7 @@ macro_rules! snapshot_query {
 }
 
 // NOTE: DuckDB removes tags by recording them with a NULL value.
-macro_rules! tag_snapshot_query {
+macro_rules! snapshot_query_tags {
     ($entity:ident, $snapshot_id:expr) => {
         snapshot_query!($entity, $snapshot_id)
             .and_where($entity::Column::Value.col().is_not_null())
@@ -84,9 +84,9 @@ impl Catalog {
             )
             .to_owned();
         let columns_query = snapshot_query!(ducklake_column, snapshot_id);
-        let tags_query = tag_snapshot_query!(ducklake_tag, snapshot_id);
-        let column_tags_query = tag_snapshot_query!(ducklake_column_tag, snapshot_id);
-        let view_column_tags_query = tag_snapshot_query!(ducklake_view_column_tag, snapshot_id);
+        let tags_query = snapshot_query_tags!(ducklake_tag, snapshot_id);
+        let column_tags_query = snapshot_query_tags!(ducklake_column_tag, snapshot_id);
+        let view_column_tags_query = snapshot_query_tags!(ducklake_view_column_tag, snapshot_id);
         let partition_infos_query = snapshot_query!(ducklake_partition_info, snapshot_id);
         let partition_columns_query = Query::select()
             .column(Asterisk)
@@ -153,13 +153,7 @@ impl Catalog {
             pool.fetch_all(&columns_query),
             pool.fetch_all(&tags_query),
             pool.fetch_all(&column_tags_query),
-            async {
-                if DucklakeViewColumnTag::SINCE <= spec_version {
-                    pool.fetch_all(&view_column_tags_query).await
-                } else {
-                    Ok(Vec::new())
-                }
-            },
+            fetch_all_since::<DucklakeViewColumnTag>(pool, spec_version, &view_column_tags_query),
             pool.fetch_all(&partition_infos_query),
             pool.fetch_all(&partition_columns_query),
             pool.fetch_all(&sort_infos_query),
@@ -477,5 +471,21 @@ impl Catalog {
             .to_owned();
         let (max_col,): (i64,) = pool.fetch_one(&query).await?;
         Ok(max_col + 1)
+    }
+}
+
+/* ------------------------------------------- UTILS ------------------------------------------- */
+
+/// Fetch all rows of the entity selected by the provided query, or none if the entity's backing
+/// table does not exist in the provided version of the specification.
+async fn fetch_all_since<E: CreatableEntity + db::RowType>(
+    pool: &db::Pool,
+    spec_version: SpecVersion,
+    query: &sea_query::SelectStatement,
+) -> DucklakeResult<Vec<E>> {
+    if E::SINCE <= spec_version {
+        pool.fetch_all(query).await
+    } else {
+        Ok(Vec::new())
     }
 }

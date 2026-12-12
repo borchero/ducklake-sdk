@@ -210,7 +210,7 @@ impl Catalog {
             dialect: view.dialect,
             column_aliases: view.column_aliases,
             tags: view.tags,
-            column_tags: HashMap::new(),
+            column_tags: view.column_tags,
         };
         let view_idx = self.view_arena.push(catalog_view, None);
 

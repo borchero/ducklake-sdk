@@ -29,6 +29,7 @@ pub(crate) struct ViewInfo {
     pub dialect: String,
     pub column_aliases: Option<Vec<String>>,
     pub tags: crate::Tags,
+    pub column_tags: HashMap<String, crate::Tags>,
 }
 
 /// The definition of a view, consisting of its SQL query, dialect, and referenced relations.

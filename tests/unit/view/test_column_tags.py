@@ -12,6 +12,40 @@ def view(shared_ducklake: dl.Ducklake, random_table_name: str, random_view_name:
     return shared_ducklake.create_view(random_view_name, f"SELECT x, y FROM {random_table_name}")
 
 
+def test_create_view_with_column_tags(
+    shared_ducklake: dl.Ducklake, random_table_name: str, random_view_name: str
+) -> None:
+    # Arrange
+    shared_ducklake.create_table(random_table_name, {"x": dl.Int64(), "y": dl.Int64()})
+
+    # Act
+    view = shared_ducklake.create_view(
+        random_view_name,
+        f"SELECT x, y FROM {random_table_name}",
+        column_tags={"x": {"comment": "first", "owner": "me"}, "y": {}},
+    )
+
+    # Assert
+    expected = {"x": {"comment": "first", "owner": "me"}}
+    assert view.column_tags == expected
+    assert shared_ducklake.get_view(random_view_name).column_tags == expected
+
+
+def test_create_view_with_duplicate_column_tags_raises(
+    shared_ducklake: dl.Ducklake, random_table_name: str, random_view_name: str
+) -> None:
+    # Arrange
+    shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
+
+    # Act & Assert
+    with pytest.raises(ValueError, match="multiple times for column"):
+        shared_ducklake.create_view(
+            random_view_name,
+            f"SELECT x FROM {random_table_name}",
+            column_tags={"x": {"comment": "lower"}, "X": {"comment": "upper"}},
+        )
+
+
 def test_add_view_column_tag(shared_ducklake: dl.Ducklake, view: dl.View) -> None:
     # Act
     view.add_column_tag("x", "comment", "first")

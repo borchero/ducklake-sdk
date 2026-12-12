@@ -39,6 +39,47 @@ def test_match_reference_view_column_tags(
 
 @pytest.mark.differential
 @pytest.mark.requires_spec(">=1.1")
+def test_match_reference_create_view_with_column_tags(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+) -> None:
+    # Arrange
+    ducklake.create_table("test", {"x": dl.Int64(), "y": dl.Int64()})
+    reference_duckdb_connection.execute("CREATE TABLE test (x BIGINT, y BIGINT)")
+
+    # Act
+    ducklake.create_view(
+        "v",
+        "SELECT x, y FROM test",
+        tags={"comment": "view"},
+        column_tags={"x": {"comment": "first"}, "y": {"comment": "second"}},
+    )
+
+    reference_duckdb_connection.execute("BEGIN")
+    reference_duckdb_connection.execute("CREATE VIEW v AS SELECT x, y FROM test")
+    reference_duckdb_connection.execute("COMMENT ON VIEW v IS 'view'")
+    reference_duckdb_connection.execute("COMMENT ON COLUMN v.x IS 'first'")
+    reference_duckdb_connection.execute("COMMENT ON COLUMN v.y IS 'second'")
+    reference_duckdb_connection.execute("COMMIT")
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        extra_ignored_columns={
+            # NOTE: The SDK normalizes the SQL of views.
+            "ducklake_view": ["sql"],
+            # NOTE: DuckDB additionally records the comments as `altered_view` as they are
+            #  separate statements.
+            "ducklake_snapshot_changes": ["changes_made"],
+        },
+    )
+
+
+@pytest.mark.differential
+@pytest.mark.requires_spec(">=1.1")
 def test_parse_reference_view_column_tags(
     reference_catalog_url: str,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,

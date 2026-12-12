@@ -311,6 +311,7 @@ pub(crate) enum Change {
         dialect: String,
         column_aliases: Option<Vec<String>>,
         tags: crate::Tags,
+        column_tags: std::collections::HashMap<String, crate::Tags>,
     },
     DeleteView {
         view_ref: ViewRef,
@@ -519,6 +520,7 @@ impl Change {
                 dialect,
                 column_aliases,
                 tags,
+                column_tags,
             } => executors::create_view(
                 changes,
                 state,
@@ -529,6 +531,7 @@ impl Change {
                 dialect,
                 column_aliases,
                 tags,
+                column_tags,
             ),
             DeleteView { view_ref } => executors::delete_view(changes, state, view_ref),
             AddViewColumnTag {
@@ -936,6 +939,7 @@ mod tests {
             dialect: "duckdb".to_string(),
             column_aliases: None,
             tags: Default::default(),
+            column_tags: Default::default(),
         }
     }
 

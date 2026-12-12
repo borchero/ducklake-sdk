@@ -107,6 +107,7 @@ class PyDucklake:
         sql: str,
         column_aliases: list[str] | None,
         tags: dict[str, str] | None,
+        column_tags: dict[str, dict[str, str]] | None,
         if_exists: str,
     ) -> PyView: ...
     def view(self, name: str | tuple[str, str]) -> PyView: ...
