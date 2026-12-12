@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, MappedMutexGuard, Mutex, MutexGuard};
 
 use ducklake::{PartitionColumn, TableMetadata, Transaction};
@@ -22,6 +23,12 @@ pub struct PyTransactionTable {
     table: ducklake::QualifiedName,
 }
 
+#[pyclass]
+pub struct PyTransactionView {
+    transaction: TransactionInner,
+    view: ducklake::QualifiedName,
+}
+
 impl PyTransaction {
     pub fn new(tx: Transaction<'static>) -> Self {
         PyTransaction(TransactionInner(Arc::new(Mutex::new(Some(tx)))))
@@ -33,6 +40,12 @@ impl PyTransaction {
 }
 
 impl PyTransactionTable {
+    fn tx(&mut self) -> MappedMutexGuard<'_, Transaction<'static>> {
+        self.transaction.tx()
+    }
+}
+
+impl PyTransactionView {
     fn tx(&mut self) -> MappedMutexGuard<'_, Transaction<'static>> {
         self.transaction.tx()
     }
@@ -94,29 +107,6 @@ impl PyTransaction {
             .map_err(error::into_pyerr)
     }
 
-    fn add_view_column_tag(
-        &mut self,
-        name: Wrap<ducklake::QualifiedName>,
-        column: &str,
-        key: &str,
-        value: &str,
-    ) -> PyResult<()> {
-        self.tx()
-            .add_view_column_tag(name.0, column, key, value)
-            .map_err(error::into_pyerr)
-    }
-
-    fn remove_view_column_tag(
-        &mut self,
-        name: Wrap<ducklake::QualifiedName>,
-        column: &str,
-        key: &str,
-    ) -> PyResult<()> {
-        self.tx()
-            .remove_view_column_tag(name.0, column, key)
-            .map_err(error::into_pyerr)
-    }
-
     fn list_schemas(&mut self) -> Vec<String> {
         self.tx().list_schemas()
     }
@@ -142,6 +132,30 @@ impl PyTransaction {
         Ok(PyTransactionTable {
             transaction: self.0.clone(),
             table: name.0,
+        })
+    }
+
+    fn list_views(&mut self, schema: Option<String>) -> PyResult<Vec<PyTransactionView>> {
+        let views = self
+            .tx()
+            .list_views(schema.as_deref())
+            .map_err(error::into_pyerr)?;
+        Ok(views
+            .into_iter()
+            .map(|view| PyTransactionView {
+                transaction: self.0.clone(),
+                view,
+            })
+            .collect())
+    }
+
+    fn view(&mut self, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyTransactionView> {
+        // NOTE: We don't use the return value here as we'll run into lifetime issues in the
+        //  Python bindings. We still use it to check that the view exists.
+        self.tx().view(name.0.clone()).map_err(error::into_pyerr)?;
+        Ok(PyTransactionView {
+            transaction: self.0.clone(),
+            view: name.0,
         })
     }
 
@@ -418,6 +432,60 @@ impl PyTransactionTable {
         let table = self.table.clone();
         self.tx()
             .remove_table_column_tag(&table, &column_path.0, &key)
+            .map_err(error::into_pyerr)
+    }
+}
+
+#[pymethods]
+impl PyTransactionView {
+    #[getter]
+    pub fn name(&self) -> (String, String) {
+        (self.view.schema.clone(), self.view.name.clone())
+    }
+
+    #[getter]
+    pub fn tags(&mut self) -> PyResult<Wrap<ducklake::Tags>> {
+        let view = self.view.clone();
+        let mut tx_guard = self.tx();
+        let tags = tx_guard
+            .view(view)
+            .map_err(error::into_pyerr)?
+            .tags()
+            .map_err(error::into_pyerr)?;
+        Ok(tags.into())
+    }
+
+    pub fn get_tag(&mut self, key: &str) -> PyResult<Option<String>> {
+        let tags = self.tags()?;
+        Ok(tags.0.get(key).map(Into::into))
+    }
+
+    #[getter]
+    pub fn column_tags(&mut self) -> PyResult<HashMap<String, Wrap<ducklake::Tags>>> {
+        let view = self.view.clone();
+        let mut tx_guard = self.tx();
+        let column_tags = tx_guard
+            .view(view)
+            .map_err(error::into_pyerr)?
+            .column_tags()
+            .map_err(error::into_pyerr)?;
+        Ok(column_tags
+            .into_iter()
+            .map(|(column, tags)| (column, tags.into()))
+            .collect())
+    }
+
+    fn add_column_tag(&mut self, column: &str, key: &str, value: &str) -> PyResult<()> {
+        let view = self.view.clone();
+        self.tx()
+            .add_view_column_tag(&view, column, key, value)
+            .map_err(error::into_pyerr)
+    }
+
+    fn remove_column_tag(&mut self, column: &str, key: &str) -> PyResult<()> {
+        let view = self.view.clone();
+        self.tx()
+            .remove_view_column_tag(&view, column, key)
             .map_err(error::into_pyerr)
     }
 }

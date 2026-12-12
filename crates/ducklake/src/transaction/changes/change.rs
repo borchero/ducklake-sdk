@@ -639,14 +639,7 @@ impl Change {
             | AddTableColumnTag { column_ref, .. }
             | RemoveTableColumnTag { column_ref, .. } => Some(column_ref.table_ref),
             AddTableColumn { column_refs, .. } => column_refs.first().map(|r| r.table_ref),
-            CreateSchema { .. }
-            | DeleteSchema { .. }
-            | CreateView { .. }
-            | DeleteView { .. }
-            | AddViewColumnTag { .. }
-            | RemoveViewColumnTag { .. }
-            | CreateMacro { .. }
-            | DeleteMacro { .. } => None,
+            _ => None,
         }
     }
 
@@ -672,25 +665,10 @@ impl Change {
                 Some(column_ref.table_ref)
             }
             AddTableColumn { column_refs, .. } => column_refs.first().map(|r| r.table_ref),
-            CreateSchema { .. }
-            | DeleteSchema { .. }
-            | WriteTableDataFiles { .. }
-            | WriteTableInlineData { .. }
             // NOTE: As opposed to `changes_schema` where we have to consider ALL items that
             //  affect caching of the catalog, we do not want to consider changes that do not
             //  affect the schema (i.e. how data is stored) of individual tables here.
-            | DeleteTable { .. }
-            | UpdateTableSortInfo { .. }
-            | AddTableColumnTag { .. }
-            | RemoveTableColumnTag { .. }
-            | AddTableTag { .. }
-            | RemoveTableTag { .. }
-            | CreateView { .. }
-            | DeleteView { .. }
-            | AddViewColumnTag { .. }
-            | RemoveViewColumnTag { .. }
-            | CreateMacro { .. }
-            | DeleteMacro { .. } => None,
+            _ => None,
         }
     }
 
@@ -700,25 +678,7 @@ impl Change {
             WriteTableDataFiles { .. } | WriteTableInlineData { .. } | AddTableColumn { .. } => {
                 true
             }
-            CreateSchema { .. }
-            | DeleteSchema { .. }
-            | CreateTable { .. }
-            | RenameTable { .. }
-            | UpdateTablePartitioning { .. }
-            | UpdateTableSortInfo { .. }
-            | DeleteTable { .. }
-            | AddTableTag { .. }
-            | RemoveTableTag { .. }
-            | CreateView { .. }
-            | DeleteView { .. }
-            | AddViewColumnTag { .. }
-            | RemoveViewColumnTag { .. }
-            | CreateMacro { .. }
-            | DeleteMacro { .. }
-            | UpdateTableColumn { .. }
-            | RemoveTableColumn { .. }
-            | AddTableColumnTag { .. }
-            | RemoveTableColumnTag { .. } => false,
+            _ => false,
         }
     }
 }

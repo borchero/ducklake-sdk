@@ -84,13 +84,30 @@ def test_remove_missing_view_column_tag_raises(view: dl.View, column: str) -> No
 def test_add_view_column_tag_in_transaction(shared_ducklake: dl.Ducklake, view: dl.View) -> None:
     # Act
     with shared_ducklake.transaction() as tx:
-        tx.add_view_column_tag(view.name, "x", "comment", "first")
-        tx.add_view_column_tag(view.name, "y", "comment", "second")
-        tx.remove_view_column_tag(view.name, "y", "comment")
-        tx.add_view_column_tag(view.name, "x", "comment", "overwritten")
+        tx_view = tx.view(view.name)
+        tx_view.add_column_tag("x", "comment", "first")
+        tx_view.add_column_tag("y", "comment", "second")
+        tx_view.remove_column_tag("y", "comment")
+        tx_view.add_column_tag("x", "comment", "overwritten")
 
     # Assert
     assert shared_ducklake.get_view(view.name).column_tags == {"x": {"comment": "overwritten"}}
+
+
+def test_transaction_view_column_tags_include_uncommitted_changes(
+    shared_ducklake: dl.Ducklake, view: dl.View
+) -> None:
+    # Arrange
+    view.add_column_tag("y", "comment", "committed")
+
+    # Act
+    with shared_ducklake.transaction() as tx:
+        tx_view = tx.view(view.name)
+        tx_view.add_column_tag("x", "comment", "uncommitted")
+        column_tags = tx_view.column_tags
+
+    # Assert
+    assert column_tags == {"x": {"comment": "uncommitted"}, "y": {"comment": "committed"}}
 
 
 def test_add_view_column_tag_then_delete_view(shared_ducklake: dl.Ducklake, view: dl.View) -> None:
@@ -99,7 +116,7 @@ def test_add_view_column_tag_then_delete_view(shared_ducklake: dl.Ducklake, view
 
     # Act
     with shared_ducklake.transaction() as tx:
-        tx.add_view_column_tag(name, "x", "comment", "value")
+        tx.view(name).add_column_tag("x", "comment", "value")
         tx.delete_view(name)
 
     # Assert

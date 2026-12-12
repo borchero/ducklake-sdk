@@ -99,13 +99,13 @@ impl View {
         key: &str,
         value: &str,
     ) -> DucklakeResult<()> {
-        self.within_transaction(|tx, name| tx.add_view_column_tag(name, column, key, value))
+        self.within_transaction(|tx, name| tx.view(name)?.add_column_tag(column, key, value))
             .await
     }
 
     /// Remove a tag from a column of the view.
     pub async fn remove_column_tag(&self, column: &str, key: &str) -> DucklakeResult<()> {
-        self.within_transaction(|tx, name| tx.remove_view_column_tag(name, column, key))
+        self.within_transaction(|tx, name| tx.view(name)?.remove_column_tag(column, key))
             .await
     }
 

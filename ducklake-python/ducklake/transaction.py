@@ -23,7 +23,12 @@ if TYPE_CHECKING:
     import polars as pl
     from polars._typing import EngineType
 
-    from ._native import PyDataFilePathGenerator, PyTransaction, PyTransactionTable
+    from ._native import (
+        PyDataFilePathGenerator,
+        PyTransaction,
+        PyTransactionTable,
+        PyTransactionView,
+    )
     from ._storage import StorageOptionSet
     from .typedefs import ArrowStreamExportable
 
@@ -96,6 +101,32 @@ class Transaction:
         return TransactionTable._from_pytransaction_table(
             pytransaction_table, self._storage_options
         )
+
+    def list_views(self, schema: str | None = None) -> list[TransactionView]:
+        """List all views in the transaction-local catalog.
+
+        Args:
+            schema: Optional schema name to filter views by. If None, returns all views across
+                all schemas.
+
+        Returns:
+            A list of transaction view objects, optionally filtered by schema.
+        """
+        return [
+            TransactionView._from_pytransaction_view(view) for view in self._pytx.list_views(schema)
+        ]
+
+    def view(self, name: str | QualifiedName) -> TransactionView:
+        """Get the view with the provided name within this transaction.
+
+        Args:
+            name: The name of the view. If a string is provided, the schema is optional and
+                defaults to "main".
+
+        Raises:
+            NotFoundError: If the view does not exist.
+        """
+        return TransactionView._from_pytransaction_view(self._pytx.view(name))
 
     def create_table(
         self,
@@ -202,45 +233,6 @@ class Transaction:
             NotFoundError: If the view does not exist and `if_not_exists` is "fail".
         """
         self._pytx.delete_view(name, if_not_exists)
-
-    def add_view_column_tag(
-        self, name: str | tuple[str, str] | QualifiedName, column: str, key: str, value: str
-    ) -> None:
-        """Add a new tag to a column of a view, overwriting any existing tag with the same key.
-
-        The column is referenced by its name and is not validated against the view's query.
-
-        Args:
-            name: The name of the view. If a string is provided, the schema is optional and
-                defaults to "main".
-            column: The name of the column to add the tag to.
-            key: The key of the tag.
-            value: The value of the tag.
-
-        Raises:
-            NotFoundError: If the view does not exist.
-            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
-                tags on view columns.
-        """
-        self._pytx.add_view_column_tag(name, column, key, value)
-
-    def remove_view_column_tag(
-        self, name: str | tuple[str, str] | QualifiedName, column: str, key: str
-    ) -> None:
-        """Remove an existing tag from a column of a view.
-
-        Args:
-            name: The name of the view. If a string is provided, the schema is optional and
-                defaults to "main".
-            column: The name of the column to remove the tag from.
-            key: The key of the tag.
-
-        Raises:
-            NotFoundError: If the view does not exist or no tag for the provided key exists.
-            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
-                tags on view columns.
-        """
-        self._pytx.remove_view_column_tag(name, column, key)
 
     def commit(self) -> None:
         self._pytx.commit()
@@ -580,3 +572,80 @@ class TransactionTable:
             column if isinstance(column, str) else list(column),
             key,
         )
+
+
+# ----------------------------------------------------------------------------------------------- #
+#                                               VIEW                                              #
+# ----------------------------------------------------------------------------------------------- #
+
+
+class TransactionView:
+    _pytxview: PyTransactionView
+
+    @classmethod
+    def _from_pytransaction_view(cls, pytransaction_view: PyTransactionView) -> TransactionView:
+        view = cls.__new__(cls)
+        view._pytxview = pytransaction_view
+        return view
+
+    @property
+    def tags(self) -> dict[str, str]:
+        """The view's tags, including changes made within this transaction."""
+        return self._pytxview.tags
+
+    def get_tag(self, key: str) -> str | None:
+        """Get a tag by key, or ``None`` if it is absent, without copying all tags."""
+        return self._pytxview.get_tag(key)
+
+    @property
+    def column_tags(self) -> dict[str, dict[str, str]]:
+        """The tags associated with the view's columns, indexed by column name, including changes
+        made within this transaction.
+
+        Columns without tags are omitted.
+        """
+        return self._pytxview.column_tags
+
+    # ------------------------------------------------------------------------------------------- #
+    #                                         PROPERTIES                                          #
+    # ------------------------------------------------------------------------------------------- #
+
+    @property
+    def name(self) -> QualifiedName:
+        """The fully qualified name of the view."""
+        return QualifiedName(*self._pytxview.name)
+
+    # ------------------------------------------------------------------------------------------- #
+    #                                          MUTATIONS                                          #
+    # ------------------------------------------------------------------------------------------- #
+
+    def add_column_tag(self, column: str, key: str, value: str) -> None:
+        """Add a new tag to a column, overwriting any existing tag with the same key.
+
+        The column is referenced by its (case-insensitive) name and is not validated against the
+        view's query.
+
+        Args:
+            column: The name of the column to add the tag to.
+            key: The key of the tag.
+            value: The value of the tag.
+
+        Raises:
+            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
+                tags on view columns.
+        """
+        self._pytxview.add_column_tag(column, key, value)
+
+    def remove_column_tag(self, column: str, key: str) -> None:
+        """Remove an existing tag from a column.
+
+        Args:
+            column: The name of the column to remove the tag from.
+            key: The key of the tag.
+
+        Raises:
+            NotFoundError: If no tag for the provided key exists.
+            OutdatedVersionError: If the catalog implements DuckLake v1.0 which does not support
+                tags on view columns.
+        """
+        self._pytxview.remove_column_tag(column, key)
