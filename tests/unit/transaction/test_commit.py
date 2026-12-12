@@ -54,33 +54,38 @@ def test_edit_pending_tags(ducklake: dl.Ducklake, catalog_url: str) -> None:
 
 @pytest.fixture(params=[False, True], ids=["new-statistics", "existing-statistics"])
 def statistics_tables(
-    ducklake: dl.Ducklake, request: pytest.FixtureRequest
+    shared_ducklake: dl.Ducklake, random_table_name: str, request: pytest.FixtureRequest
 ) -> tuple[list[str], int]:
-    names = ["first", "second"]
-    with ducklake.transaction() as tx:
+    names = [f"{random_table_name}_first", f"{random_table_name}_second"]
+    with shared_ducklake.transaction() as tx:
         for name in names:
             tx.create_table(name, {"x": dl.Int64(), "y": dl.Int64()})
     if request.param:
-        _write_files(ducklake, names, [0])
+        _write_files(shared_ducklake, names, [0])
     return names, int(request.param)
 
 
 def test_table_statistics_across_multiple_writes(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine, statistics_tables: tuple[list[str], int]
+    shared_ducklake: dl.Ducklake,
+    shared_catalog_engine: sa.Engine,
+    statistics_tables: tuple[list[str], int],
 ) -> None:
     # Arrange
     names, seeded_files = statistics_tables
     files_per_table = seeded_files + 2
+    table_ids = _table_ids(shared_catalog_engine, names)
 
     # Act
-    _write_files(ducklake, names, [1, 2])
+    _write_files(shared_ducklake, names, [1, 2])
 
     # Assert
-    with catalog_engine.connect() as connection:
+    with shared_catalog_engine.connect() as connection:
         rows = connection.execute(
-            sa.text(
-                "SELECT record_count, next_row_id, file_size_bytes FROM ducklake_table_stats ORDER BY table_id"
-            )
+            _in_tables(
+                "SELECT record_count, next_row_id, file_size_bytes FROM ducklake_table_stats "
+                "WHERE table_id IN :table_ids ORDER BY table_id"
+            ),
+            {"table_ids": table_ids},
         ).all()
     assert rows == [
         (
@@ -93,21 +98,25 @@ def test_table_statistics_across_multiple_writes(
 
 
 def test_column_statistics_across_multiple_writes(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine, statistics_tables: tuple[list[str], int]
+    shared_ducklake: dl.Ducklake,
+    shared_catalog_engine: sa.Engine,
+    statistics_tables: tuple[list[str], int],
 ) -> None:
     # Arrange
     names, _ = statistics_tables
+    table_ids = _table_ids(shared_catalog_engine, names)
 
     # Act
-    _write_files(ducklake, names, [1, 2])
+    _write_files(shared_ducklake, names, [1, 2])
 
     # Assert
-    with catalog_engine.connect() as connection:
+    with shared_catalog_engine.connect() as connection:
         rows = connection.execute(
-            sa.text(
+            _in_tables(
                 "SELECT min_value, max_value, contains_null FROM ducklake_table_column_stats "
-                "ORDER BY table_id, column_id"
-            )
+                "WHERE table_id IN :table_ids ORDER BY table_id, column_id"
+            ),
+            {"table_ids": table_ids},
         ).all()
     assert rows == [
         ("-3", "3", True),
@@ -220,14 +229,18 @@ def test_inline_write_then_add_unsupported_type_rejects_commit(
 
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize("inline_first", [False, True], ids=["file-first", "inline-first"])
+@pytest.mark.parametrize("existing_table", [False, True], ids=["new-table", "existing-table"])
 def test_mixed_writes_allocate_row_ids_in_request_order(
-    ducklake: dl.Ducklake,
-    catalog_engine: sa.Engine,
+    shared_ducklake: dl.Ducklake,
+    shared_catalog_engine: sa.Engine,
+    random_table_name: str,
     spec_version: str,
     existing_table: bool,
     inline_first: bool,
 ) -> None:
     # Arrange
+    if existing_table:
+        shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     inline_data = pl.DataFrame({"x": [1, 2]})
     file = dl.WriteDataFile(
         "file.parquet",
@@ -235,9 +248,11 @@ def test_mixed_writes_allocate_row_ids_in_request_order(
     )
 
     # Act
-    with ducklake.transaction() as tx:
+    with shared_ducklake.transaction() as tx:
         table = (
-            tx.table("table") if existing_table else tx.create_table("table", {"x": dl.Int64()})
+            tx.table(random_table_name)
+            if existing_table
+            else tx.create_table(random_table_name, {"x": dl.Int64()})
         )
         if inline_first:
             table.write_polars(inline_data)
@@ -246,10 +261,17 @@ def test_mixed_writes_allocate_row_ids_in_request_order(
             table.write_polars(inline_data)
 
     # Assert
-    with catalog_engine.connect() as connection:
-        file_start = connection.scalar(sa.text("SELECT row_id_start FROM ducklake_data_file"))
+    [table_id] = _table_ids(shared_catalog_engine, [random_table_name])
+    with shared_catalog_engine.connect() as connection:
+        file_start = connection.scalar(
+            sa.text("SELECT row_id_start FROM ducklake_data_file WHERE table_id = :table_id"),
+            {"table_id": table_id},
+        )
         inline_name = connection.scalar(
-            sa.text("SELECT table_name FROM ducklake_inlined_data_tables")
+            sa.text(
+                "SELECT table_name FROM ducklake_inlined_data_tables WHERE table_id = :table_id"
+            ),
+            {"table_id": table_id},
         )
         row_id_name = "row_id" if spec_version == "1.0" else "_ducklake_row_id"
         row_id = sa.table(inline_name, sa.column(row_id_name)).c[row_id_name]
@@ -284,96 +306,112 @@ def test_removed_pending_column_reserves_field_id(
 
 
 @pytest.fixture()
-def tables_with_history(ducklake: dl.Ducklake) -> list[str]:
-    names = ["first", "second"]
-    with ducklake.transaction() as tx:
+def tables_with_history(shared_ducklake: dl.Ducklake, random_table_name: str) -> list[str]:
+    names = [f"{random_table_name}_first", f"{random_table_name}_second"]
+    with shared_ducklake.transaction() as tx:
         for name in names:
             tx.create_table(name, {"x": dl.Int64()})
-    _rename_tables(ducklake, names, "_previous")
+    _rename_tables(shared_ducklake, names, "_previous")
     return [f"{name}_previous" for name in names]
 
 
 def test_renames_preserve_table_metadata(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine, tables_with_history: list[str]
+    shared_ducklake: dl.Ducklake, shared_catalog_engine: sa.Engine, tables_with_history: list[str]
 ) -> None:
     # Arrange
-    metadata = sa.text(
+    metadata = _in_tables(
         "SELECT table_id, table_uuid, schema_id, path, path_is_relative FROM ducklake_table "
-        "WHERE end_snapshot IS NULL ORDER BY table_id"
+        "WHERE end_snapshot IS NULL AND table_id IN :table_ids ORDER BY table_id"
     )
-    with catalog_engine.connect() as connection:
-        before = connection.execute(metadata).all()
+    parameters = {"table_ids": _table_ids(shared_catalog_engine, tables_with_history)}
+    with shared_catalog_engine.connect() as connection:
+        before = connection.execute(metadata, parameters).all()
 
     # Act
-    _rename_tables(ducklake, tables_with_history, "_renamed")
+    _rename_tables(shared_ducklake, tables_with_history, "_renamed")
 
     # Assert
-    with catalog_engine.connect() as connection:
-        assert connection.execute(metadata).all() == before
+    with shared_catalog_engine.connect() as connection:
+        assert connection.execute(metadata, parameters).all() == before
 
 
 def test_renames_preserve_table_history(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine, tables_with_history: list[str]
+    shared_ducklake: dl.Ducklake,
+    shared_catalog_engine: sa.Engine,
+    random_table_name: str,
+    tables_with_history: list[str],
 ) -> None:
     # Arrange
     names = tables_with_history
+    table_ids = _table_ids(shared_catalog_engine, names)
 
     # Act
-    _rename_tables(ducklake, names, "_renamed")
+    _rename_tables(shared_ducklake, names, "_renamed")
 
     # Assert
-    with catalog_engine.connect() as connection:
+    with shared_catalog_engine.connect() as connection:
         history = (
             connection.execute(
-                sa.text("SELECT table_name FROM ducklake_table ORDER BY table_id, begin_snapshot")
+                _in_tables(
+                    "SELECT table_name FROM ducklake_table WHERE table_id IN :table_ids "
+                    "ORDER BY table_id, begin_snapshot"
+                ),
+                {"table_ids": table_ids},
             )
             .scalars()
             .all()
         )
     assert history == [
-        "first",
-        "first_previous",
-        "first_previous_renamed",
-        "second",
-        "second_previous",
-        "second_previous_renamed",
+        f"{random_table_name}_{suffix}"
+        for suffix in [
+            "first",
+            "first_previous",
+            "first_previous_renamed",
+            "second",
+            "second_previous",
+            "second_previous_renamed",
+        ]
     ]
 
 
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 def test_inline_write_uses_latest_schema_registration(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine
+    shared_ducklake: dl.Ducklake, shared_catalog_engine: sa.Engine, random_table_name: str
 ) -> None:
     # Arrange
-    with ducklake.transaction() as tx:
-        tx.create_table("table", {"x": dl.Int64()})
-    with ducklake.transaction() as tx:
-        tx.table("table").add_column(dl.Column("y", dl.Int64()))
+    with shared_ducklake.transaction() as tx:
+        tx.create_table(random_table_name, {"x": dl.Int64()})
+    with shared_ducklake.transaction() as tx:
+        tx.table(random_table_name).add_column(dl.Column("y", dl.Int64()))
+    [table_id] = _table_ids(shared_catalog_engine, [random_table_name])
     registrations = sa.table(
         "ducklake_inlined_data_tables",
         sa.column("table_id"),
         sa.column("table_name"),
         sa.column("schema_version"),
     )
-    with catalog_engine.begin() as connection:
+    own_registrations = registrations.c.table_id == table_id
+    with shared_catalog_engine.begin() as connection:
         rows = (
             connection.execute(
-                sa.select(registrations).order_by(registrations.c.schema_version.desc())
+                sa.select(registrations)
+                .where(own_registrations)
+                .order_by(registrations.c.schema_version.desc())
             )
             .mappings()
             .all()
         )
         latest_name = rows[0]["table_name"]
-        connection.execute(sa.delete(registrations))
+        connection.execute(sa.delete(registrations).where(own_registrations))
         connection.execute(sa.insert(registrations), [dict(row) for row in rows])
 
     # Act
-    with ducklake.transaction() as tx:
-        tx.table("table").write_polars(pl.DataFrame({"x": [1], "y": [2]}))
+    with shared_ducklake.transaction() as tx:
+        tx.table(random_table_name).write_polars(pl.DataFrame({"x": [1], "y": [2]}))
 
     # Assert
     latest = sa.table(latest_name, sa.column("x"), sa.column("y"))
-    with catalog_engine.connect() as connection:
+    with shared_catalog_engine.connect() as connection:
         assert connection.execute(sa.select(latest)).all() == [(1, 2)]
 
 
@@ -433,33 +471,36 @@ def test_only_changed_column_statistics_are_updated(
 
 
 @pytest.fixture()
-def file_metadata_tables(ducklake: dl.Ducklake) -> list[str]:
-    names = ["first", "second"]
-    with ducklake.transaction() as tx:
+def file_metadata_tables(shared_ducklake: dl.Ducklake, random_table_name: str) -> list[str]:
+    names = [f"{random_table_name}_first", f"{random_table_name}_second"]
+    with shared_ducklake.transaction() as tx:
         for name in names:
             tx.create_table(name, {"x": dl.Int64(), "y": dl.Int64()})
     return names
 
 
 def test_file_column_statistics_across_multiple_writes(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine, file_metadata_tables: list[str]
+    shared_ducklake: dl.Ducklake, shared_catalog_engine: sa.Engine, file_metadata_tables: list[str]
 ) -> None:
     # Arrange
     names = file_metadata_tables
+    table_ids = _table_ids(shared_catalog_engine, names)
 
     # Act
-    _write_files(ducklake, names, [1, 2])
+    _write_files(shared_ducklake, names, [1, 2])
 
     # Assert
-    with catalog_engine.connect() as connection:
+    with shared_catalog_engine.connect() as connection:
         rows = connection.execute(
-            sa.text(
+            _in_tables(
                 "SELECT t.table_name, d.path, f.column_id, f.min_value, f.max_value "
                 "FROM ducklake_file_column_stats f JOIN ducklake_data_file d "
                 "ON f.data_file_id = d.data_file_id AND f.table_id = d.table_id "
                 "JOIN ducklake_table t ON f.table_id = t.table_id "
+                "WHERE f.table_id IN :table_ids "
                 "ORDER BY t.table_name, d.path, f.column_id"
-            )
+            ),
+            {"table_ids": table_ids},
         ).all()
     assert rows == [
         (
@@ -478,10 +519,11 @@ def test_file_column_statistics_across_multiple_writes(
 @pytest.mark.skip_config(catalog="sqlite", reason="Exercises PostgreSQL COPY.")
 @pytest.mark.skip_config(catalog="mysql", reason="Exercises PostgreSQL COPY.")
 def test_postgres_copy_preserves_metadata(
-    ducklake: dl.Ducklake, catalog_engine: sa.Engine
+    shared_ducklake: dl.Ducklake, shared_catalog_engine: sa.Engine, random_table_name: str
 ) -> None:
     # Arrange: ten columns per statistics row require COPY above 6,553 rows.
-    table = ducklake.create_table("table", {"x": dl.Varchar()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Varchar()})
+    [table_id] = _table_ids(shared_catalog_engine, [random_table_name])
     values = [None, "", "\\N", "tab\tline\nreturn\rslash\\雪'\""]
     values = [values[index % len(values)] for index in range(6554)]
     files = [
@@ -499,11 +541,13 @@ def test_postgres_copy_preserves_metadata(
     table.write_data_files(files)
 
     # Assert
-    with catalog_engine.connect() as connection:
+    with shared_catalog_engine.connect() as connection:
         rows = connection.execute(
             sa.text(
-                "SELECT min_value, max_value FROM ducklake_file_column_stats ORDER BY data_file_id"
-            )
+                "SELECT min_value, max_value FROM ducklake_file_column_stats "
+                "WHERE table_id = :table_id ORDER BY data_file_id"
+            ),
+            {"table_id": table_id},
         ).all()
     assert rows == [(value, value) for value in values]
 
@@ -613,6 +657,18 @@ def _rename_tables(ducklake: dl.Ducklake, names: list[str], suffix: str) -> None
     with ducklake.transaction() as tx:
         for name in names:
             tx.table(name).rename(f"{name}{suffix}")
+
+
+def _in_tables(query: str) -> sa.TextClause:
+    return sa.text(query).bindparams(sa.bindparam("table_ids", expanding=True))
+
+
+def _table_ids(engine: sa.Engine, names: list[str]) -> list[int]:
+    query = sa.text(
+        "SELECT DISTINCT table_id FROM ducklake_table WHERE table_name IN :names ORDER BY table_id"
+    ).bindparams(sa.bindparam("names", expanding=True))
+    with engine.connect() as connection:
+        return list(connection.scalars(query, {"names": names}))
 
 
 def _inline_table_names(engine: sa.Engine) -> set[str]:
