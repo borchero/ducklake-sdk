@@ -674,12 +674,10 @@ impl Change {
 
     fn requires_table_stats(&self) -> bool {
         use Change::*;
-        match self {
-            WriteTableDataFiles { .. } | WriteTableInlineData { .. } | AddTableColumn { .. } => {
-                true
-            }
-            _ => false,
-        }
+        matches!(
+            self,
+            WriteTableDataFiles { .. } | WriteTableInlineData { .. } | AddTableColumn { .. }
+        )
     }
 }
 
