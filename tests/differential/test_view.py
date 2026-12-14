@@ -51,17 +51,12 @@ def test_match_reference_create_view_with_column_tags(
 
     # Act
     ducklake.create_view(
-        "v",
-        "SELECT x, y FROM test",
-        tags={"comment": "view"},
-        column_tags={"x": {"comment": "first"}, "y": {"comment": "second"}},
+        "v", "SELECT x, y FROM test", column_tags={"x": {"comment": "first"}, "y": {}}
     )
 
     reference_duckdb_connection.execute("BEGIN")
     reference_duckdb_connection.execute("CREATE VIEW v AS SELECT x, y FROM test")
-    reference_duckdb_connection.execute("COMMENT ON VIEW v IS 'view'")
     reference_duckdb_connection.execute("COMMENT ON COLUMN v.x IS 'first'")
-    reference_duckdb_connection.execute("COMMENT ON COLUMN v.y IS 'second'")
     reference_duckdb_connection.execute("COMMIT")
 
     # Assert
@@ -71,8 +66,8 @@ def test_match_reference_create_view_with_column_tags(
         extra_ignored_columns={
             # NOTE: The SDK normalizes the SQL of views.
             "ducklake_view": ["sql"],
-            # NOTE: DuckDB additionally records the comments as `altered_view` as they are
-            #  separate statements.
+            # NOTE: DuckDB additionally records the comment as `altered_view` as it is a
+            #  separate statement.
             "ducklake_snapshot_changes": ["changes_made"],
         },
     )

@@ -97,6 +97,15 @@ class Transaction:
         ]
 
     def table(self, name: str | QualifiedName) -> TransactionTable:
+        """Get the table with the provided name within this transaction.
+
+        Args:
+            name: The name of the table. If a string is provided, the schema is optional and
+                defaults to "main".
+
+        Raises:
+            NotFoundError: If the table does not exist.
+        """
         pytransaction_table = self._pytx.table(name)
         return TransactionTable._from_pytransaction_table(
             pytransaction_table, self._storage_options
@@ -113,7 +122,8 @@ class Transaction:
             A list of transaction view objects, optionally filtered by schema.
         """
         return [
-            TransactionView._from_pytransaction_view(view) for view in self._pytx.list_views(schema)
+            TransactionView._from_pytransaction_view(view)
+            for view in self._pytx.list_views(schema)
         ]
 
     def view(self, name: str | QualifiedName) -> TransactionView:
@@ -599,8 +609,7 @@ class TransactionView:
 
     @property
     def column_tags(self) -> dict[str, dict[str, str]]:
-        """The tags associated with the view's columns, indexed by column name, including changes
-        made within this transaction.
+        """The tags of the view's columns by name, including changes made within this transaction.
 
         Columns without tags are omitted.
         """

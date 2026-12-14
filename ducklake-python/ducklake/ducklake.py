@@ -447,10 +447,7 @@ class Ducklake:
             The newly created :class:`View`.
 
         Raises:
-            ValueError: If the provided SQL is not a single `SELECT` query or if tags are
-                provided for the same column multiple times.
-            OutdatedVersionError: If column tags are provided and the catalog implements DuckLake
-                v1.0 which does not support tags on view columns.
+            ValueError: If the provided SQL is not a single `SELECT` query.
         """
         pyview = self._pyducklake.create_view(
             name,

@@ -945,6 +945,23 @@ mod tests {
     }
 
     #[test]
+    fn test_change_set_drops_view_column_tag_of_deleted_view() {
+        let changes = vec![
+            Change::AddViewColumnTag {
+                view_ref: ViewRef::mock(1),
+                column: "x".to_string(),
+                tag: crate::Tag {
+                    key: "k".to_string(),
+                    value: "v".to_string(),
+                },
+            },
+            make_delete_view(1),
+        ];
+        let set = ChangeSet::new(changes);
+        assert!(matches!(changes_of(&set), [Change::DeleteView { .. }]));
+    }
+
+    #[test]
     fn test_change_set_cancels_create_and_delete_macro() {
         let changes = vec![make_create_macro(1, "main.m"), make_delete_macro(1)];
         let set = ChangeSet::new(changes);

@@ -90,9 +90,6 @@ impl View {
     }
 
     /// Add a tag to a column of the view, overwriting any existing tag with the same key.
-    ///
-    /// The column is referenced by its (case-insensitive) name and is not validated against the
-    /// view's query.
     pub async fn add_column_tag(
         &self,
         column: &str,
