@@ -96,6 +96,8 @@ pub enum DucklakeError {
     InvalidPath { path: String, reason: &'static str },
     #[error("metadata key '{0}' cannot be set")]
     ReadOnlyMetadata(String),
+    #[error("metadata key '{key}' {reason}")]
+    InvalidMetadataKey { key: String, reason: &'static str },
     #[error("invalid default value for column '{column}': {reason}")]
     InvalidDefault {
         column: String,

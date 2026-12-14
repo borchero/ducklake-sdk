@@ -452,32 +452,23 @@ class Table:
         from the metadata (i.e. revert it to its default).
 
         Raises:
-            ValueError: If a key is read-only and cannot be set or if `skip_stats_columns`
-                references a column that is not a top-level column of the table.
+            ValueError: If a key is read-only and cannot be set.
+            NotFoundError: If `skip_stats_columns` references a column that is not a top-level
+                column of the table.
 
         See Also:
             :meth:`Ducklake.set_metadata` for setting metadata options at the global or schema
             scope.
         """
         for key, value in options.items():
-            if key == "skip_stats_columns" and value is not None:
-                value = self._serialize_skip_stats_columns(value)  # ty: ignore[invalid-argument-type]
-            self._pytable.set_metadata(
-                key,
-                _serialize_metadata_value(value),  # ty: ignore[invalid-argument-type]
-            )
-
-    def _serialize_skip_stats_columns(self, columns: str | Sequence[str]) -> str | None:
-        # NOTE: Like DuckDB, we reference columns by their field IDs such that the option is
-        #  retained when columns are renamed.
-        if isinstance(columns, str):
-            columns = [columns]
-        field_ids = {column.name: column.field_id for column in self.schema.columns}
-        if unknown := [column for column in columns if column not in field_ids]:
-            raise ValueError(f"cannot skip statistics for unknown columns {unknown}")
-        if not columns:
-            return None
-        return ",".join(str(field_ids[column]) for column in columns)
+            if key == "skip_stats_columns":
+                columns = [value] if isinstance(value, str) else list(value or [])  # ty: ignore[invalid-argument-type]
+                self._pytable.set_skip_stats_columns(columns)
+            else:
+                self._pytable.set_metadata(
+                    key,
+                    _serialize_metadata_value(value),  # ty: ignore[invalid-argument-type]
+                )
 
     # ------------------------------------------------------------------------------------------- #
     #                                         MAINTENANCE                                         #

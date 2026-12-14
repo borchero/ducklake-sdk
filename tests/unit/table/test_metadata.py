@@ -1,6 +1,7 @@
 import pytest
 
 import ducklake as dl
+import ducklake.exceptions as dlexc
 
 
 def test_default_table_metadata(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
@@ -157,5 +158,11 @@ def test_table_metadata_skip_stats_columns_unknown_column(
     table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
 
     # Act & Assert
-    with pytest.raises(ValueError, match="unknown columns"):
+    with pytest.raises(dlexc.NotFoundError, match="missing"):
         table.set_metadata(skip_stats_columns=["x", "missing"])
+
+
+def test_global_metadata_skip_stats_columns_raises(shared_ducklake: dl.Ducklake) -> None:
+    # Act & Assert
+    with pytest.raises(ValueError, match="individual tables"):
+        shared_ducklake.set_metadata(skip_stats_columns="x")

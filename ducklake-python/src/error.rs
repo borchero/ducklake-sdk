@@ -51,6 +51,7 @@ pub(crate) fn into_pyerr(error: DucklakeError) -> PyErr {
         | InvalidTimeZone(_)
         | InvalidDatabaseOptions(_)
         | ReadOnlyMetadata { .. }
+        | InvalidMetadataKey { .. }
         | InvalidEncryptionKey
         | SnapshotPinned
         | InvalidChanges(_)

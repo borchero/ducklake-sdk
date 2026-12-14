@@ -205,6 +205,10 @@ impl PyTable {
         Ok(Wrap(info))
     }
 
+    pub fn set_skip_stats_columns(&self, py: Python, columns: Vec<String>) -> PyResult<()> {
+        block_on(py, self.0.set_skip_stats_columns(&columns)).map_err(error::into_pyerr)
+    }
+
     pub fn set_metadata(&self, py: Python, key: String, value: Option<String>) -> PyResult<()> {
         if let Some(v) = value {
             block_on(py, self.0.set_metadata(&key, &v)).map_err(error::into_pyerr)

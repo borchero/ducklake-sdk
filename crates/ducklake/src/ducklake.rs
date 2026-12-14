@@ -825,6 +825,12 @@ impl Ducklake {
         schema: Option<&str>,
     ) -> DucklakeResult<()> {
         self.conn.check_writable()?;
+        if key == spec::metadata::SKIP_STATS_COLUMNS {
+            return Err(DucklakeError::InvalidMetadataKey {
+                key: key.to_string(),
+                reason: "can only be set for individual tables",
+            });
+        }
         if let Some(schema_name) = schema {
             let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
             let catalog = snapshot.catalog().await?;
