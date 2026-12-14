@@ -44,9 +44,9 @@ impl Schema {
         result
     }
 
-    /// Get the field IDs of the top-level columns with the provided field IDs along with the
-    /// field IDs of all of their descendants.
-    pub(crate) fn field_ids_within(&self, top_level_ids: &[i64]) -> HashSet<i64> {
+    /// Get the field IDs of the leaf columns within the top-level columns with the provided field
+    /// IDs, i.e. the columns which have statistics.
+    pub(crate) fn leaf_field_ids_within(&self, top_level_ids: &[i64]) -> HashSet<i64> {
         self.columns
             .values()
             .filter(|column| {
@@ -55,6 +55,7 @@ impl Schema {
                     .is_some_and(|id| top_level_ids.contains(&id))
             })
             .flat_map(Column::flatten)
+            .filter(|flattened| !flattened.column.dtype.is_nested())
             .filter_map(|flattened| flattened.column.field_id)
             .collect()
     }

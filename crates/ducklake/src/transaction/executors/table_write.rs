@@ -5,6 +5,7 @@ use std::sync::Arc;
 use arrow_array::RecordBatch;
 use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as ArrowSchema};
 
+use crate::caches::TableStats;
 use crate::catalog::TableRef;
 use crate::spec::*;
 use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
@@ -144,7 +145,7 @@ pub(crate) async fn write_table_data(
         .written_columns
         .entry(table_id)
         .or_default()
-        .extend(all_column_ids);
+        .extend(all_column_ids.into_iter().chain(skipped_columns));
 
     Ok(())
 }
@@ -284,7 +285,7 @@ pub(crate) async fn write_table_inline_data(
         .written_columns
         .entry(table_id)
         .or_default()
-        .extend(all_column_ids);
+        .extend(all_column_ids.into_iter().chain(skipped_columns));
 
     Ok(())
 }
@@ -295,13 +296,15 @@ pub(crate) async fn write_table_inline_data(
 
 /* ------------------------------------ TABLE STATS - UPDATE ----------------------------------- */
 
-/// Get the IDs of the columns for which no value statistics are collected.
+/// Get the IDs of the leaf columns for which no value statistics are collected.
 fn skipped_stats_columns(state: &CommitState<'_>, table_ref: TableRef) -> HashSet<i64> {
     let skipped = state.table_metadata(table_ref).skip_stats_columns;
     if skipped.is_empty() {
         return HashSet::new();
     }
-    state.table_schema(table_ref).field_ids_within(&skipped)
+    state
+        .table_schema(table_ref)
+        .leaf_field_ids_within(&skipped)
 }
 
 async fn update_table_stats_from_file(
@@ -324,7 +327,6 @@ async fn update_table_stats_from_file(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         if skipped_columns.contains(&column_id) {
-            stats.forget_value_stats();
             continue;
         }
         stats.update_contains_nan(column_stats.contains_nan);
@@ -336,6 +338,7 @@ async fn update_table_stats_from_file(
                 .is_none_or(|c| c < data_file.num_rows),
         );
     }
+    forget_value_stats(state.table_stats(table_id).await?, skipped_columns);
     Ok(())
 }
 
@@ -355,7 +358,6 @@ async fn update_table_stats_from_inline_data(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         if skipped_columns.contains(column_id) {
-            stats.forget_value_stats();
             continue;
         }
         stats.update_contains_nan(column_stats.contains_nan);
@@ -366,5 +368,14 @@ async fn update_table_stats_from_inline_data(
             column_stats.null_count.is_none_or(|c| c < num_rows),
         );
     }
+    forget_value_stats(stats, skipped_columns);
     Ok(())
+}
+
+/// Forget the value statistics of the skipped columns, regardless of whether the written data
+/// comes with statistics for them.
+fn forget_value_stats(stats: &mut TableStats, skipped_columns: &HashSet<i64>) {
+    for &column_id in skipped_columns {
+        stats.column_stats_mut(column_id).forget_value_stats();
+    }
 }

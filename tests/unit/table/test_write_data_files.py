@@ -6,6 +6,7 @@ from pathlib import Path
 import polars as pl
 import pyarrow as pa
 import pytest
+import sqlalchemy as sa
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
@@ -94,6 +95,35 @@ def test_write_data_files_with_statistics(
     assert stats.column_stats[1].max_value == 3
     assert stats.column_stats[1].min_is_exact == expected_is_exact
     assert stats.column_stats[1].max_is_exact == expected_is_exact
+
+
+def test_write_data_files_forgets_bounds_of_skipped_columns(
+    shared_ducklake: dl.Ducklake, shared_catalog_engine: sa.Engine, random_table_name: str
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    statistics = dl.DataFileStatistics(
+        1, column_stats={1: dl.ColumnStats(min_value=1, max_value=1, null_count=0)}
+    )
+    table.write_data_files([dl.WriteDataFile("a.parquet", statistics=statistics)])
+    table.set_metadata(skip_stats_columns=["x"])
+
+    # Act
+    table.write_data_files(
+        [dl.WriteDataFile("b.parquet", statistics=dl.DataFileStatistics(num_rows=1))]
+    )
+
+    # Assert
+    with shared_catalog_engine.connect() as connection:
+        bounds = connection.execute(
+            sa.text(
+                "SELECT s.min_value, s.max_value FROM ducklake_table_column_stats s "
+                "JOIN ducklake_table t ON s.table_id = t.table_id "
+                "WHERE t.table_name = :name AND t.end_snapshot IS NULL"
+            ),
+            {"name": random_table_name},
+        ).one()
+    assert tuple(bounds) == (None, None)
 
 
 def test_write_data_files_mixed(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
