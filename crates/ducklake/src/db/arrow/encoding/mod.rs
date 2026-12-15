@@ -16,7 +16,6 @@ use crate::spec::literals::Element;
 pub(in crate::db) trait ArrayExtractor<E: TypeEncoder>: Send + Sync {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()>;
     fn extract_text(&self, row_idx: usize) -> Option<String>;
-    /// Extract the value as an element of a nested literal.
     fn extract_element(&self, row_idx: usize) -> Element {
         self.extract_text(row_idx).into()
     }
