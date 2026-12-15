@@ -64,10 +64,16 @@ def test_match_reference_create_and_delete(
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
 
 
-@pytest.fixture()
-def nested_schemas(
-    ducklake: dl.Ducklake, reference_duckdb_connection: duckdb.DuckDBPyConnection
+@pytest.mark.differential
+@pytest.mark.requires_spec(">=1.1")
+@pytest.mark.usefixtures("nested_schemas")
+def test_match_reference_create_nested_schemas(
+    ducklake: dl.Ducklake,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    catalog_url: str,
+    reference_catalog_url: str,
 ) -> None:
+    # Act
     ducklake.create_schema("sales")
     ducklake.create_schema("sales.europe")
     ducklake.create_table("sales.europe.orders", {"x": dl.Int64()})
@@ -78,14 +84,7 @@ def nested_schemas(
     reference_duckdb_connection.execute("CREATE TABLE sales.europe.orders (x BIGINT)")
     reference_duckdb_connection.execute("CREATE SCHEMA sales.europe.berlin")
 
-
-@pytest.mark.differential
-@pytest.mark.requires_spec(">=1.1")
-@pytest.mark.usefixtures("nested_schemas")
-def test_match_reference_create_nested_schemas(
-    catalog_url: str, reference_catalog_url: str
-) -> None:
-    # Act & Assert
+    # Assert
     # NOTE: Nested schemas are stored in directories named after their (random) UUIDs.
     assert_ducklake_catalogs_equal(
         reference_catalog_url,
