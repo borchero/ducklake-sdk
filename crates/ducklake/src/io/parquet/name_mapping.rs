@@ -45,10 +45,11 @@ pub(crate) fn map_statistics_by_name(
     // as null unless they are read as an initial default whose statistics are unknown. Columns
     // within list or map elements do not have one value per row, so their null count is unknown.
     for (column, repeated) in leaves.missing {
+        let reads_null = column.initial_default.is_none() && !repeated;
         let stats = FileColumnStats {
             size_bytes: Some(0),
-            null_count: (column.initial_default.is_none() && !repeated)
-                .then_some(statistics.num_rows),
+            value_count: reads_null.then_some(0),
+            null_count: reads_null.then_some(statistics.num_rows),
             min: None,
             max: None,
             contains_nan: None,
@@ -75,6 +76,7 @@ pub(crate) fn map_statistics_by_name(
         };
         let stats = FileColumnStats {
             size_bytes: None,
+            value_count: Some(statistics.num_rows - null_count),
             null_count: Some(null_count),
             min: value.clone().map(Bound::exact),
             max: value.map(Bound::exact),

@@ -193,14 +193,25 @@ fn derive_column_stats(
         Ordering::Greater,
         |maxes| io::arrow::aggregate::find_max(&data_type, maxes),
     );
-    let null_count = null_counts.and_then(|counts| aggregate::sum(&counts));
+    let null_count = null_counts
+        .and_then(|counts| aggregate::sum(&counts))
+        .map(|c| c as usize);
+    // NOTE: Like in DuckLake, the number of values is the number of entries of the column chunks
+    //  (including nulls) without the nulls.
+    let num_values: i64 = metadata
+        .row_groups()
+        .iter()
+        .map(|rg| rg.column(column_index).num_values())
+        .sum();
+    let value_count = null_count.and_then(|c| (num_values as usize).checked_sub(c));
 
     // Aggregate everything
     Ok(FileColumnStats {
         size_bytes: Some(size_bytes as usize),
         min,
         max,
-        null_count: null_count.map(|c| c as usize),
+        value_count,
+        null_count,
         contains_nan: None,
     })
 }

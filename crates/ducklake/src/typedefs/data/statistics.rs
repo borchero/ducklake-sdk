@@ -29,6 +29,8 @@ pub struct FileColumnStats {
     pub min: Option<Bound>,
     /// An upper bound of the column's values, i.e. its maximum if exact.
     pub max: Option<Bound>,
+    /// The number of non-null values in the column.
+    pub value_count: Option<usize>,
     /// The number of null values in the column.
     pub null_count: Option<usize>,
     /// Whether the column contains any NaN values.

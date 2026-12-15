@@ -128,7 +128,7 @@ pub(crate) async fn write_table_data(
                 table_id,
                 column_id,
                 column_size_bytes: stats.size_bytes.map(|s| s as i64),
-                value_count: None, // TODO: Populate this by updating DataFile
+                value_count: stats.value_count.map(|c| c as i64),
                 null_count: stats.null_count.map(|c| c as i64),
                 min_value: min.map(|bound| bound.value.to_string()),
                 max_value: max.map(|bound| bound.value.to_string()),
