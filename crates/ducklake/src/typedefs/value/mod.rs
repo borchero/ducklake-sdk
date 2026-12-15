@@ -350,7 +350,7 @@ mod tests {
         inner.insert("a".to_string(), Some(Value::Int32(1)));
         inner.insert("b".to_string(), None);
         let value = Value::Struct(inner);
-        assert_eq!(value.to_string(), "{a: 1, b: NULL}");
+        assert_eq!(value.to_string(), "{'a': 1, 'b': NULL}");
     }
 
     #[test]

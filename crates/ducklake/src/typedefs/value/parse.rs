@@ -2,96 +2,97 @@ use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 
 use super::Value;
-use crate::spec::literals;
+use crate::spec::literals::{self, BlobText, Element, Literal};
 use crate::{DucklakeError, DucklakeResult};
 
 impl Value {
+    /// Parse a value from its literal representation, `NULL` denoting a null value.
     pub(crate) fn parse(dtype: &crate::DataType, value: &str) -> DucklakeResult<Option<Self>> {
+        if value == literals::NULL_STRING {
+            return Ok(None);
+        }
+        Self::parse_non_null(dtype, value).map(Some)
+    }
+
+    /// Parse an element of a nested literal. Nested blobs are encoded in DuckDB's blob text
+    /// format rather than in hex.
+    fn parse_element(dtype: &crate::DataType, element: Element) -> DucklakeResult<Option<Self>> {
+        element
+            .map(|value| match dtype {
+                crate::DataType::Blob => Ok(Value::Blob(BlobText::parse(&value)?.into())),
+                _ => Self::parse_non_null(dtype, &value),
+            })
+            .transpose()
+    }
+
+    /// Parse a non-null value from its literal representation.
+    fn parse_non_null(dtype: &crate::DataType, value: &str) -> DucklakeResult<Self> {
         use crate::DataType::*;
         let result = match dtype {
-            Null if value == literals::NULL_STRING => None,
             Null => {
                 return Err(DucklakeError::Parsing(format!(
                     "values of the null type must be NULL, got '{value}'"
                 )));
             }
-            Boolean => literals::parse(value)?.map(Value::Boolean),
-            Int8 => literals::parse(value)?.map(Value::Int8),
-            Int16 => literals::parse(value)?.map(Value::Int16),
-            Int32 => literals::parse(value)?.map(Value::Int32),
-            Int64 => literals::parse(value)?.map(Value::Int64),
-            Int128 => literals::parse(value)?.map(Value::Int128),
-            UInt8 => literals::parse(value)?.map(Value::UInt8),
-            UInt16 => literals::parse(value)?.map(Value::UInt16),
-            UInt32 => literals::parse(value)?.map(Value::UInt32),
-            UInt64 => literals::parse(value)?.map(Value::UInt64),
-            UInt128 => literals::parse(value)?.map(Value::UInt128),
-            Float32 => literals::parse(value)?.map(Value::Float32),
-            Float64 => literals::parse(value)?.map(Value::Float64),
-            Decimal { .. } => literals::parse(value)?.map(Value::Decimal),
-            Time => literals::parse(value)?.map(Value::Time),
-            TimeTz => literals::parse(value)?.map(Value::TimeTz),
-            Date => literals::parse(value)?.map(Value::Date),
-            Timestamp { .. } => {
-                literals::parse::<DateTime<Utc>>(value)?.map(|v| Value::Timestamp(v.naive_utc()))
-            }
-            TimestampTz => literals::parse(value)?.map(Value::TimestampTz),
-            Interval => literals::parse(value)?.map(Value::Interval),
-            Varchar => literals::parse(value)?.map(Value::Varchar),
-            Blob => literals::parse(value)?.map(Value::Blob),
-            Json => literals::parse(value)?.map(Value::Json),
+            Boolean => Value::Boolean(Literal::parse(value)?),
+            Int8 => Value::Int8(Literal::parse(value)?),
+            Int16 => Value::Int16(Literal::parse(value)?),
+            Int32 => Value::Int32(Literal::parse(value)?),
+            Int64 => Value::Int64(Literal::parse(value)?),
+            Int128 => Value::Int128(Literal::parse(value)?),
+            UInt8 => Value::UInt8(Literal::parse(value)?),
+            UInt16 => Value::UInt16(Literal::parse(value)?),
+            UInt32 => Value::UInt32(Literal::parse(value)?),
+            UInt64 => Value::UInt64(Literal::parse(value)?),
+            UInt128 => Value::UInt128(Literal::parse(value)?),
+            Float32 => Value::Float32(Literal::parse(value)?),
+            Float64 => Value::Float64(Literal::parse(value)?),
+            Decimal { .. } => Value::Decimal(Literal::parse(value)?),
+            Time => Value::Time(Literal::parse(value)?),
+            TimeTz => Value::TimeTz(Literal::parse(value)?),
+            Date => Value::Date(Literal::parse(value)?),
+            Timestamp { .. } => Value::Timestamp(DateTime::<Utc>::parse(value)?.naive_utc()),
+            TimestampTz => Value::TimestampTz(Literal::parse(value)?),
+            Interval => Value::Interval(Literal::parse(value)?),
+            Varchar => Value::Varchar(Literal::parse(value)?),
+            Blob => Value::Blob(Literal::parse(value)?),
+            Json => Value::Json(Literal::parse(value)?),
             Variant | Geometry => {
-                if value == "NULL" {
-                    None
-                } else {
-                    return Err(DucklakeError::Parsing(format!(
-                        "parsing non-null {dtype} values is not supported"
-                    )));
-                }
+                return Err(DucklakeError::Parsing(format!(
+                    "parsing non-null {dtype} values is not supported"
+                )));
             }
-            Uuid => literals::parse(value)?.map(Value::Uuid),
-            List(inner) => literals::parse::<Vec<String>>(value)?
-                .map(|elements| {
-                    elements
-                        .into_iter()
-                        .map(|elem| Value::parse(&inner.dtype, &elem))
-                        .collect::<DucklakeResult<_>>()
-                })
-                .transpose()?
-                .map(Value::List),
-            Struct(fields) => literals::parse::<IndexMap<String, String>>(value)?
-                .map(|entries| {
-                    entries
-                        .into_iter()
-                        .map(|(key, value_str)| {
-                            let field =
-                                fields.iter().find(|f| f.name == key).ok_or_else(|| {
-                                    crate::DucklakeError::Parsing(format!(
-                                        "unknown struct field: {key}"
-                                    ))
-                                })?;
-                            let value = Value::parse(&field.dtype, &value_str)?;
-                            Ok((key, value))
-                        })
-                        .collect::<DucklakeResult<_>>()
-                })
-                .transpose()?
-                .map(Value::Struct),
-            Map(key, val) => literals::parse::<Vec<(String, String)>>(value)?
-                .map(|elements| {
-                    elements
-                        .into_iter()
-                        .map(|(k, v)| {
-                            let key = Value::parse(&key.dtype, &k)?.ok_or(
-                                DucklakeError::Parsing("encountered NULL map key".to_string()),
-                            )?;
-                            let value = Value::parse(&val.dtype, &v)?;
-                            Ok((key, value))
-                        })
-                        .collect::<DucklakeResult<_>>()
-                })
-                .transpose()?
-                .map(Value::Map),
+            Uuid => Value::Uuid(Literal::parse(value)?),
+            List(inner) => Value::List(
+                Vec::<Element>::parse(value)?
+                    .into_iter()
+                    .map(|elem| Value::parse_element(&inner.dtype, elem))
+                    .collect::<DucklakeResult<_>>()?,
+            ),
+            Struct(fields) => Value::Struct(
+                IndexMap::<String, Element>::parse(value)?
+                    .into_iter()
+                    .map(|(key, element)| {
+                        let field = fields.iter().find(|f| f.name == key).ok_or_else(|| {
+                            DucklakeError::Parsing(format!("unknown struct field: {key}"))
+                        })?;
+                        let value = Value::parse_element(&field.dtype, element)?;
+                        Ok((key, value))
+                    })
+                    .collect::<DucklakeResult<_>>()?,
+            ),
+            Map(key, val) => Value::Map(
+                Vec::<(Element, Element)>::parse(value)?
+                    .into_iter()
+                    .map(|(k, v)| {
+                        let key = Value::parse_element(&key.dtype, k)?.ok_or(
+                            DucklakeError::Parsing("encountered NULL map key".to_string()),
+                        )?;
+                        let value = Value::parse_element(&val.dtype, v)?;
+                        Ok((key, value))
+                    })
+                    .collect::<DucklakeResult<_>>()?,
+            ),
         };
         Ok(result)
     }

@@ -240,3 +240,69 @@ def test_match_reference_write_null_type(
     )
     with dl.connect(reference_catalog_url) as reference_ducklake:
         assert_frame_equal(reference_ducklake.table("test").read_polars(), data)
+
+
+@pytest.mark.differential
+@pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
+@pytest.mark.parametrize(
+    ("columns", "values"),
+    [
+        pytest.param(
+            "v VARIANT, l VARIANT[]",
+            "(42::VARIANT, [1::VARIANT, 'a'::VARIANT]), (NULL, NULL), "
+            "({'k': [1, 2], 'z': 'a'}::VARIANT, [])",
+            marks=pytest.mark.requires_spec(">=1.1"),
+            id="variant",
+        ),
+        pytest.param(
+            "s STRUCT(a VARIANT, b BIGINT), m MAP(VARCHAR, VARIANT)",
+            "({'a': {'k': 1}::VARIANT, 'b': 1}, MAP {'x': 'y'::VARIANT}), (NULL, NULL), "
+            "({'a': NULL, 'b': 2}, MAP {})",
+            marks=pytest.mark.requires_spec(">=1.1"),
+            id="nested-variant",
+        ),
+        pytest.param(
+            "b BLOB[], s VARCHAR[], m MAP(VARCHAR, BLOB)",
+            "(['[a'::BLOB, ' b ', 'NULL', '', '\\x00it''s\\x5C', NULL], "
+            "['[a', ' b ', 'NULL', '', 'it''s', NULL], MAP {'NULL': 'x', '{k}': NULL}), "
+            "(NULL, NULL, NULL), ([], [], MAP {})",
+            id="nested-special-values",
+        ),
+    ],
+)
+def test_match_reference_write_inline_reference_data(
+    ducklake: dl.Ducklake,
+    catalog_url: str,
+    reference_catalog_url: str,
+    reference_duckdb_connection: duckdb.DuckDBPyConnection,
+    columns: str,
+    values: str,
+) -> None:
+    # Arrange
+    reference_duckdb_connection.execute(f"CREATE TABLE test ({columns})")
+    reference_duckdb_connection.execute(f"INSERT INTO test VALUES {values}")
+    with dl.connect(reference_catalog_url) as reference_ducklake:
+        reference_table = reference_ducklake.table("test")
+        data = reference_table.read_polars()
+        table = ducklake.create_table("test", reference_table.schema)
+
+    # Act
+    table.write_polars(data)
+
+    # Assert
+    assert_ducklake_catalogs_equal(
+        reference_catalog_url,
+        catalog_url,
+        # NOTE: DuckLake no longer records bounds of variants but the reference extension still
+        #  records bounds of their text representation.
+        extra_ignored_columns={
+            "ducklake_table_column_stats": [
+                "min_value",
+                "max_value",
+                "min_is_exact",
+                "max_is_exact",
+            ]
+        },
+    )
+    assert table.scan().inline_data
+    assert table.read_polars().equals(data)

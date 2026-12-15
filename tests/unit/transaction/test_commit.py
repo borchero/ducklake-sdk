@@ -197,7 +197,19 @@ def test_inline_write_and_schema_change(ducklake: dl.Ducklake, write_first: bool
 
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 @pytest.mark.parametrize(
-    "dtype", [dl.Variant(), dl.List(dl.Variant()), dl.Geometry(), dl.List(dl.Geometry())]
+    "dtype",
+    [
+        pytest.param(
+            dl.Variant(),
+            marks=pytest.mark.requires_spec("<1.1"),
+        ),
+        pytest.param(
+            dl.List(dl.Variant()),
+            marks=pytest.mark.requires_spec("<1.1"),
+        ),
+        dl.Geometry(),
+        dl.List(dl.Geometry()),
+    ],
 )
 def test_inline_write_then_add_unsupported_type_rejects_commit(
     ducklake: dl.Ducklake, catalog_url: str, existing_table: bool, dtype: dl.DataType

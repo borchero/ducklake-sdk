@@ -160,7 +160,7 @@ impl Table {
             .conn
             .pool()
             .dialect()
-            .supports_data_inlining(&table.schema());
+            .supports_data_inlining(&table.schema(), self.conn.spec_version());
         Ok((metadata, generator, supports_inlining, meta.encrypted()))
     }
 

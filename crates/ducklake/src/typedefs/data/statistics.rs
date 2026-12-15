@@ -78,6 +78,11 @@ impl Bound {
         value: Option<&str>,
         is_exact: Option<bool>,
     ) -> DucklakeResult<Option<Self>> {
+        // NOTE: The DuckDB extension records bounds of the text representation of variants and
+        //  geometries, which the SDK cannot parse and therefore ignores.
+        if !dtype.has_scalar_bounds() {
+            return Ok(None);
+        }
         let Some(value) = value.map(|v| Value::parse(dtype, v)).transpose()?.flatten() else {
             return Ok(None);
         };

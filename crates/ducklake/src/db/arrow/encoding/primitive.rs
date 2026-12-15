@@ -1,3 +1,4 @@
+use arrow_array::cast::AsArray;
 use arrow_array::{Array, ArrayRef};
 use arrow_schema::TimeUnit;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -31,8 +32,9 @@ macro_rules! impl_array_extractor {
                 Ok(())
             }
 
-            fn extract_text(&self, row_idx: usize) -> String {
-                literals::format(self.option_value(row_idx).as_ref())
+            fn extract_text(&self, row_idx: usize) -> Option<String> {
+                self.option_value(row_idx)
+                    .map(|v| literals::Literal::format(&v))
             }
         }
     };
@@ -92,8 +94,8 @@ impl<E: TypeEncoder> ArrayExtractor<E> for NullArrayExtractor {
         Ok(())
     }
 
-    fn extract_text(&self, _row_idx: usize) -> String {
-        literals::format(None::<&i32>)
+    fn extract_text(&self, _row_idx: usize) -> Option<String> {
+        None
     }
 }
 
@@ -195,8 +197,8 @@ impl<E: TypeEncoder> ArrayExtractor<E> for StringArrayExtractor {
         Ok(())
     }
 
-    fn extract_text(&self, row_idx: usize) -> String {
-        literals::format(self.option_value(row_idx).map(str::to_string).as_ref())
+    fn extract_text(&self, row_idx: usize) -> Option<String> {
+        self.option_value(row_idx).map(str::to_string)
     }
 }
 
@@ -237,7 +239,57 @@ impl<E: TypeEncoder> ArrayExtractor<E> for BinaryArrayExtractor {
         Ok(())
     }
 
-    fn extract_text(&self, row_idx: usize) -> String {
-        literals::format(self.option_value(row_idx).map(<[u8]>::to_vec).as_ref())
+    fn extract_text(&self, row_idx: usize) -> Option<String> {
+        self.option_value(row_idx).map(|bytes| {
+            let mut out = String::with_capacity(bytes.len());
+            literals::BlobText::write(bytes, &mut out);
+            out
+        })
+    }
+}
+
+/* ------------------------------------------ VARIANT ------------------------------------------ */
+
+/// Encodes variants in their Parquet encoding as the concatenation of their metadata and value.
+pub(super) struct VariantArrayExtractor {
+    array: arrow_array::StructArray,
+    metadata: arrow_array::BinaryArray,
+    value: arrow_array::BinaryArray,
+}
+
+impl VariantArrayExtractor {
+    pub(super) fn new(array: &ArrayRef) -> Self {
+        let array = array.as_struct().clone();
+        let metadata = array.column(0).as_binary::<i32>().clone();
+        let value = array.column(1).as_binary::<i32>().clone();
+        Self {
+            array,
+            metadata,
+            value,
+        }
+    }
+
+    fn option_parts(&self, row_idx: usize) -> Option<[&[u8]; 2]> {
+        (!self.array.is_null(row_idx))
+            .then(|| [self.metadata.value(row_idx), self.value.value(row_idx)])
+    }
+}
+
+impl<E: TypeEncoder> ArrayExtractor<E> for VariantArrayExtractor {
+    fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
+        let value = self.option_parts(row_idx).map(|parts| parts.concat());
+        let value = E::encode_binary(value.as_deref());
+        args.add(value).map_err(sqlx::Error::Encode)?;
+        Ok(())
+    }
+
+    fn extract_text(&self, row_idx: usize) -> Option<String> {
+        self.option_parts(row_idx).map(|parts| {
+            let mut out = String::with_capacity(parts.iter().map(|part| part.len()).sum());
+            parts
+                .iter()
+                .for_each(|part| literals::BlobText::write(part, &mut out));
+            out
+        })
     }
 }

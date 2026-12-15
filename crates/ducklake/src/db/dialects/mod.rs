@@ -27,6 +27,7 @@ use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use sqlx::SqlSafeStr;
 
 use crate::DucklakeError;
+use crate::spec::SpecVersion;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Dialect {
@@ -51,7 +52,11 @@ impl Dialect {
     }
 
     /// Whether this catalog backend can store the entire schema in an inline data table.
-    pub(crate) fn supports_data_inlining(&self, schema: &crate::Schema) -> bool {
+    pub(crate) fn supports_data_inlining(
+        &self,
+        schema: &crate::Schema,
+        version: SpecVersion,
+    ) -> bool {
         let max_columns = match self {
             // SQLite's default SQLITE_MAX_COLUMN, including DuckLake's three system columns.
             #[cfg(feature = "sqlite")]
@@ -65,7 +70,7 @@ impl Dialect {
             && schema
                 .columns
                 .values()
-                .all(|column| self.column_type_for_data_inlining(&column.dtype).is_ok())
+                .all(|column| column.dtype.supports_data_inlining(version))
             && match self {
                 #[cfg(feature = "postgres")]
                 Dialect::Postgres => postgres::inline_row_fits(schema),
@@ -74,15 +79,12 @@ impl Dialect {
             }
     }
 
+    /// The column type of an inline data table for a type that supports data inlining as
+    /// determined by [`Self::supports_data_inlining`].
     pub(crate) fn column_type_for_data_inlining(
         &self,
         data_type: &crate::DataType,
     ) -> crate::DucklakeResult<ColumnType> {
-        if !data_type.supports_data_inlining() {
-            return Err(DucklakeError::InvalidDataType(format!(
-                "{data_type} cannot be inlined in this catalog"
-            )));
-        }
         Ok(match self {
             #[cfg(feature = "postgres")]
             Dialect::Postgres => postgres::column_type_for_data_type(data_type),

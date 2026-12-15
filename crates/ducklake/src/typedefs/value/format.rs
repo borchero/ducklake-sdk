@@ -36,21 +36,26 @@ impl Display for Value {
             List(values) => {
                 let inner = values
                     .iter()
-                    .map(|v| Value::to_string_opt(v.as_ref()))
+                    .map(|v| v.as_ref().map(Value::to_element_string))
                     .collect::<Vec<_>>();
                 literals::format(Some(&inner)).fmt(f)
             }
             Struct(values) => {
                 let inner = values
                     .iter()
-                    .map(|(k, v)| (k.to_string(), Value::to_string_opt(v.as_ref())))
+                    .map(|(k, v)| (k.to_string(), v.as_ref().map(Value::to_element_string)))
                     .collect::<IndexMap<_, _>>();
                 literals::format(Some(&inner)).fmt(f)
             }
             Map(entries) => {
                 let inner = entries
                     .iter()
-                    .map(|(k, v)| (k.to_string(), Value::to_string_opt(v.as_ref())))
+                    .map(|(k, v)| {
+                        (
+                            Some(k.to_element_string()),
+                            v.as_ref().map(Value::to_element_string),
+                        )
+                    })
                     .collect::<Vec<_>>();
                 literals::format(Some(&inner)).fmt(f)
             }
@@ -59,6 +64,19 @@ impl Display for Value {
 }
 
 impl Value {
+    /// Format the value as an element of a nested literal. Nested blobs are encoded in DuckDB's
+    /// blob text format rather than in hex.
+    fn to_element_string(&self) -> String {
+        match self {
+            Value::Blob(bytes) => {
+                let mut out = String::with_capacity(bytes.len());
+                literals::BlobText::write(bytes, &mut out);
+                out
+            }
+            _ => self.to_string(),
+        }
+    }
+
     pub(crate) fn to_string_opt(val: Option<&Value>) -> String {
         val.as_ref()
             .map(|v| v.to_string())

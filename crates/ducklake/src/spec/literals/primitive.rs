@@ -1,5 +1,7 @@
 // Literal encoding/decoding follows the ducklake specs statistics encoding
 // https://ducklake.select/docs/stable/specification/data_types#type-encoding-for-statistics
+use std::fmt::Write;
+
 use chrono::{NaiveDate, NaiveTime};
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -67,6 +69,60 @@ impl Literal for Vec<u8> {
 
     fn format(&self) -> String {
         hex::encode(self)
+    }
+}
+
+/// A blob in DuckDB's text representation, which nested values use for their blob fields:
+/// printable ASCII characters are kept while all other bytes are escaped as `\xHH`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BlobText(pub Vec<u8>);
+
+impl BlobText {
+    /// Write the blob text representation of the provided bytes to `out`.
+    pub(crate) fn write(bytes: &[u8], out: &mut String) {
+        for &byte in bytes {
+            if (32..=126).contains(&byte) && !matches!(byte, b'\\' | b'\'' | b'"') {
+                out.push(byte as char);
+            } else {
+                write!(out, "\\x{byte:02X}").expect("writing to a string never fails");
+            }
+        }
+    }
+}
+
+impl From<BlobText> for Vec<u8> {
+    fn from(blob: BlobText) -> Self {
+        blob.0
+    }
+}
+
+impl Literal for BlobText {
+    fn parse(s: &str) -> DucklakeResult<Self> {
+        let bytes = s.as_bytes();
+        let mut result = Vec::with_capacity(bytes.len());
+        let mut idx = 0;
+        while idx < bytes.len() {
+            if bytes[idx] == b'\\' {
+                let escape = bytes
+                    .get(idx..idx + 4)
+                    .filter(|escape| escape[1] == b'x')
+                    .ok_or_else(|| DucklakeError::Parsing(format!("invalid blob literal: {s}")))?;
+                let mut byte = [0u8];
+                hex::decode_to_slice(&escape[2..], &mut byte)?;
+                result.push(byte[0]);
+                idx += 4;
+            } else {
+                result.push(bytes[idx]);
+                idx += 1;
+            }
+        }
+        Ok(Self(result))
+    }
+
+    fn format(&self) -> String {
+        let mut out = String::with_capacity(self.0.len());
+        Self::write(&self.0, &mut out);
+        out
     }
 }
 
@@ -175,6 +231,31 @@ mod tests {
         let parsed = <Uuid as Literal>::parse(input).unwrap();
         assert_eq!(parsed, Uuid::from_str(input).unwrap());
         assert_eq!(parsed.format(), input);
+    }
+
+    #[rstest]
+    #[case(r"\x01a\x5C\x27\x22 ~\x7F\xFF\x0A", vec![0x01, b'a', b'\\', b'\'', b'"', b' ', b'~', 0x7f, 0xff, b'\n'])]
+    #[case("", vec![])]
+    fn test_blob_text_roundtrip(#[case] input: &str, #[case] expected: Vec<u8>) {
+        // Act
+        let parsed = BlobText::parse(input).unwrap();
+        let formatted = parsed.format();
+
+        // Assert
+        assert_eq!(parsed.0, expected);
+        assert_eq!(formatted, input);
+    }
+
+    #[rstest]
+    #[case(r"\x0")]
+    #[case(r"\y01")]
+    #[case(r"\xZZ")]
+    fn test_blob_text_invalid(#[case] input: &str) {
+        // Act
+        let result = BlobText::parse(input);
+
+        // Assert
+        assert!(result.is_err());
     }
 
     #[rstest]

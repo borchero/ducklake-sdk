@@ -47,8 +47,9 @@ pub(super) fn column_type_for_data_type(data_type: &DataType) -> ColumnType {
         | DataType::List(_)
         | DataType::Struct(_)
         | DataType::Map(_, _) => ColumnType::string(None),
-        DataType::Blob => ColumnType::Blob,
-        DataType::Variant | DataType::Geometry => unreachable!("type cannot be inlined"),
+        // NOTE: Variants are stored in their Parquet encoding
+        DataType::Blob | DataType::Variant => ColumnType::Blob,
+        DataType::Geometry => unreachable!("type cannot be inlined"),
     }
 }
 

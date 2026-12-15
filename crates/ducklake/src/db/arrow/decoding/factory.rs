@@ -44,7 +44,8 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
         DataType::Varchar => Box::new(StringViewArrayAppender::new()),
         DataType::Blob => Box::new(LargeBinaryArrayAppender::new()),
         DataType::Json => Box::new(StringViewArrayAppender::new()),
-        DataType::Variant | DataType::Geometry => {
+        DataType::Variant => Box::new(VariantArrayAppender::new(field)),
+        DataType::Geometry => {
             return Err(crate::DucklakeError::UnsupportedArrowDataType(format!(
                 "{} inline data",
                 column.dtype
@@ -62,8 +63,10 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
                 .into(),
         )?),
         DataType::Map(_, _) => {
-            let entries = column.to_arrow_field();
-            Box::new(MapArrayAppender::<D>::new(Arc::new(entries))?)
+            let arrow_schema::DataType::Map(entries, _) = field.data_type() else {
+                unreachable!("maps are represented as Arrow maps")
+            };
+            Box::new(MapArrayAppender::<D>::new(entries.clone())?)
         }
     };
     Ok(appender)

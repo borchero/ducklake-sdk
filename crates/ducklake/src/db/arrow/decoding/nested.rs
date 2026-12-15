@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 
 use super::{ArrayAppender, TypeDecoder, factory};
 use crate::DucklakeResult;
-use crate::spec::literals;
+use crate::spec::literals::{Element, Literal};
 
 /* -------------------------------------------- LIST ------------------------------------------- */
 
@@ -35,14 +35,10 @@ impl<D: TypeDecoder> ArrayAppender<D> for LargeListArrayAppender<D> {
     }
 
     fn append_text(&mut self, text: &str) -> DucklakeResult<()> {
-        if let Some(elements) = literals::parse::<Vec<String>>(text)? {
-            for elem in elements {
-                self.builder.values().append_text(&elem)?;
-            }
-            self.builder.append(true);
-        } else {
-            self.append_null();
+        for elem in Vec::<Element>::parse(text)? {
+            self.builder.values().append_element(elem.as_deref())?;
         }
+        self.builder.append(true);
         Ok(())
     }
 
@@ -98,19 +94,15 @@ impl<D: TypeDecoder> ArrayAppender<D> for StructArrayAppender<D> {
     }
 
     fn append_text(&mut self, text: &str) -> DucklakeResult<()> {
-        if let Some(entries) = literals::parse::<IndexMap<String, String>>(text)? {
-            for (field_name, value) in entries {
-                self.builder
-                    .field_builder::<ColumnArrayBuilder<D>>(
-                        self.field_indices.get(&field_name).copied().unwrap(),
-                    )
-                    .unwrap()
-                    .append_text(&value)?;
-            }
-            self.builder.append(true);
-        } else {
-            self.append_null();
+        for (field_name, value) in IndexMap::<String, Element>::parse(text)? {
+            self.builder
+                .field_builder::<ColumnArrayBuilder<D>>(
+                    self.field_indices.get(&field_name).copied().unwrap(),
+                )
+                .unwrap()
+                .append_element(value.as_deref())?;
         }
+        self.builder.append(true);
         Ok(())
     }
 
@@ -167,16 +159,12 @@ impl<D: TypeDecoder> ArrayAppender<D> for MapArrayAppender<D> {
     }
 
     fn append_text(&mut self, text: &str) -> DucklakeResult<()> {
-        if let Some(entries) = literals::parse::<Vec<(String, String)>>(text)? {
-            for (key, value) in entries {
-                let (keys, values) = self.builder.entries();
-                keys.append_text(&key)?;
-                values.append_text(&value)?;
-            }
-            self.builder.append(true)?;
-        } else {
-            self.append_null();
+        for (key, value) in Vec::<(Element, Element)>::parse(text)? {
+            let (keys, values) = self.builder.entries();
+            keys.append_element(key.as_deref())?;
+            values.append_element(value.as_deref())?;
         }
+        self.builder.append(true)?;
         Ok(())
     }
 
@@ -205,8 +193,11 @@ impl<D: TypeDecoder> ColumnArrayBuilder<D> {
         Self { inner, len: 0 }
     }
 
-    fn append_text(&mut self, text: &str) -> DucklakeResult<()> {
-        self.inner.append_text(text)?;
+    fn append_element(&mut self, element: Option<&str>) -> DucklakeResult<()> {
+        match element {
+            Some(text) => self.inner.append_text(text)?,
+            None => self.inner.append_null(),
+        }
         self.len += 1;
         Ok(())
     }
