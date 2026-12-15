@@ -78,8 +78,6 @@ pub enum DucklakeError {
     Arrow(#[from] arrow_schema::ArrowError),
     #[error("parsing error: {0}")]
     Parsing(String),
-    #[error("invalid version: {0}")]
-    InvalidVersion(String),
     #[error("invalid path '{path}' (reason: {reason})")]
     InvalidPath { path: String, reason: &'static str },
     #[error("metadata key '{0}' cannot be set")]
