@@ -88,11 +88,8 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
 fn is_nanosecond(ob: Borrowed<'_, '_, PyAny>) -> PyResult<bool> {
     let precision: PyBackedStr = ob.getattr("precision")?.extract()?;
     match &*precision {
-        "microseconds" => Ok(false),
         "nanoseconds" => Ok(true),
-        _ => Err(PyTypeError::new_err(format!(
-            "Invalid precision: {precision}"
-        ))),
+        _ => Ok(false),
     }
 }
 
