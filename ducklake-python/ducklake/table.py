@@ -110,13 +110,7 @@ class Table:
     @property
     def metadata(self) -> TableMetadata:
         """The metadata associated with the table."""
-        metadata = self._pytable.metadata
-        # NOTE: The native metadata references columns to skip statistics for by their field IDs.
-        if field_ids := metadata["skip_stats_columns"]:
-            metadata["skip_stats_columns"] = [
-                column.name for column in self.schema.columns if column.field_id in field_ids
-            ]
-        return metadata
+        return self._pytable.metadata
 
     @property
     def _duckdb_connection(self) -> duckdb.DuckDBPyConnection:
@@ -462,8 +456,7 @@ class Table:
         """
         for key, value in options.items():
             if key == "skip_stats_columns":
-                columns = [value] if isinstance(value, str) else list(value or [])  # ty: ignore[invalid-argument-type]
-                self._pytable.set_skip_stats_columns(columns)
+                self._pytable.set_skip_stats_columns(value)  # ty: ignore[invalid-argument-type]
             else:
                 self._pytable.set_metadata(
                     key,

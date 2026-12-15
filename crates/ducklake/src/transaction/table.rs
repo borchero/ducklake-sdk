@@ -347,9 +347,9 @@ impl<'a> Transaction<'a> {
         // Derive metadata
         // NOTE: We must not unwrap the IDs here as, otherwise, we run into issues with pending
         //  tables that were created in the current transaction.
-        let metadata = self
-            .metadata
-            .table_metadata(table.parent_schema().id(), table.id());
+        let metadata =
+            self.metadata
+                .table_metadata(table.parent_schema().id(), table.id(), &table.schema());
 
         // Construct result
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
@@ -1274,12 +1274,7 @@ impl Transaction<'_> {
         }
         let reason = if version >= SpecVersion::V1_1 {
             "names starting with '_ducklake_' are reserved for internal use"
-        } else if self
-            .metadata
-            .table_metadata(schema_id, table_id)
-            .data_inlining_row_limit
-            > 0
-        {
+        } else if self.metadata.data_inlining_row_limit(schema_id, table_id) > 0 {
             // NOTE: Before DuckLake v1.1, the names are only reserved if data inlining is enabled
             "the name is reserved for internal use while data inlining is enabled, disable data inlining by setting 'data_inlining_row_limit' to 0 or upgrade the catalog"
         } else {

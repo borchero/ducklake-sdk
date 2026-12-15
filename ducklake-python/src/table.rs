@@ -59,8 +59,8 @@ impl PyTable {
     }
 
     #[getter]
-    pub fn metadata(&self) -> PyResult<Wrap<TableMetadata>> {
-        let metadata = self.0.metadata();
+    pub fn metadata(&self, py: Python) -> PyResult<Wrap<TableMetadata>> {
+        let metadata = block_on(py, self.0.metadata()).map_err(error::into_pyerr)?;
         Ok(metadata.into())
     }
 
@@ -205,7 +205,12 @@ impl PyTable {
         Ok(Wrap(info))
     }
 
-    pub fn set_skip_stats_columns(&self, py: Python, columns: Vec<String>) -> PyResult<()> {
+    pub fn set_skip_stats_columns(
+        &self,
+        py: Python,
+        columns: Option<Vec<String>>,
+    ) -> PyResult<()> {
+        let columns = columns.unwrap_or_default();
         block_on(py, self.0.set_skip_stats_columns(&columns)).map_err(error::into_pyerr)
     }
 

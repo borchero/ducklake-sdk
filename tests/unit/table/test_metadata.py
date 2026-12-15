@@ -119,7 +119,7 @@ def test_table_metadata_skip_stats_columns(
     table.set_metadata(skip_stats_columns=["z", "y"])
 
     # Assert
-    assert table.metadata["skip_stats_columns"] == ["y", "z"]
+    assert table.metadata["skip_stats_columns"] == ["z", "y"]
 
 
 def test_table_metadata_skip_stats_columns_follow_renames(

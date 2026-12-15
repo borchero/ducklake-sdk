@@ -189,7 +189,7 @@ pub(crate) fn create_inlined_data_table(
     dialect: db::Dialect,
 ) {
     // Without inlining, storage is created lazily on the first explicit inline write.
-    if state.table_metadata(*table_ref).data_inlining_row_limit == 0 {
+    if state.data_inlining_row_limit(*table_ref) == 0 {
         return;
     }
 
@@ -298,7 +298,7 @@ pub(crate) async fn write_table_inline_data(
 
 /// Get the IDs of the leaf columns for which no value statistics are collected.
 fn skipped_stats_columns(state: &CommitState<'_>, table_ref: TableRef) -> HashSet<i64> {
-    let skipped = state.table_metadata(table_ref).skip_stats_columns;
+    let skipped = state.skip_stats_field_ids(table_ref);
     if skipped.is_empty() {
         return HashSet::new();
     }

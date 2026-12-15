@@ -101,9 +101,11 @@ impl Table {
     }
 
     /// Get the metadata set on this table.
-    pub fn metadata(&self) -> TableMetadata {
+    pub async fn metadata(&self) -> DucklakeResult<TableMetadata> {
+        let snapshot = self.conn.current_snapshot();
+        let schema = snapshot.catalog().await?.table(self.id)?.schema();
         let meta = self.conn.metadata();
-        meta.table_metadata(Some(self.schema_id), Some(self.id))
+        Ok(meta.table_metadata(Some(self.schema_id), Some(self.id), &schema))
     }
 
     /// Get the Arrow schema of the table.
@@ -163,7 +165,7 @@ impl Table {
         let table = catalog.table(self.id)?;
 
         let meta = self.conn.metadata();
-        let metadata = meta.table_metadata(Some(self.schema_id), Some(self.id));
+        let metadata = meta.table_metadata(Some(self.schema_id), Some(self.id), &table.schema());
         let data_path = table.data_path(&meta.data_path());
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
         let supports_inlining = self
