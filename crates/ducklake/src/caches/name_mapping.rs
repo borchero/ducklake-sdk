@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 use itertools::Itertools;
 
 use crate::spec::*;
-use crate::store::{CatalogStore, ColumnMappings};
+use crate::store::CatalogStore;
 use crate::{DucklakeError, DucklakeResult, NameMapping};
 
 /// A table's name mapping, compared by content.
@@ -91,35 +91,23 @@ impl NameMappingCache {
         if next_file_id <= loaded_until {
             return Ok(());
         }
-        let ColumnMappings { mappings, names } = self
+        let loaded = self
             .store
             .column_mappings(loaded_until..next_file_id)
-            .await?;
-
-        let mut loaded: HashMap<_, _> = mappings
+            .await?
             .into_iter()
-            .map(|mapping| {
-                (
-                    mapping.mapping_id,
-                    (mapping.table_id, mapping.r#type, Vec::new()),
-                )
-            })
-            .collect();
-        for name in names {
-            if let Some((_, _, names)) = loaded.get_mut(&name.mapping_id) {
-                names.push(name);
-            }
-        }
-        let loaded = loaded
-            .into_iter()
-            .map(|(mapping_id, (table_id, r#type, names))| {
-                if r#type.as_deref() != Some(MAP_BY_NAME) {
+            .map(|(mapping, names)| {
+                if mapping.r#type.as_deref() != Some(MAP_BY_NAME) {
                     return Err(DucklakeError::Parsing(format!(
-                        "unsupported column mapping type {type:?}"
+                        "unsupported column mapping type {:?}",
+                        mapping.r#type
                     )));
                 }
                 let names = parse(names).map_err(DucklakeError::Parsing)?;
-                Ok((mapping_id, NameMappingKey::new(table_id, names)))
+                Ok((
+                    mapping.mapping_id,
+                    NameMappingKey::new(mapping.table_id, names),
+                ))
             })
             .collect::<DucklakeResult<Vec<_>>>()?;
 

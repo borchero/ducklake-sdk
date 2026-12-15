@@ -40,8 +40,6 @@ pub(super) async fn insert(
     tx.insert_entity(entity, spec_version)
         .await
         .map_err(|error| {
-            // NOTE: The message of all supported databases contains the name of the table (or of
-            //  the constraint, which includes the table name).
             if db::is_unique_violation_of(&error, &applied_migration::Table.to_string()) {
                 DucklakeError::MigrationConflict(migration.name.clone())
             } else {

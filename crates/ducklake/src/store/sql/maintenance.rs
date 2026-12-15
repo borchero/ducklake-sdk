@@ -19,7 +19,6 @@ use sea_query::{
 };
 
 use super::db;
-use super::db::sea_query_ext::CreatableEntity;
 use super::lookup_table::LookupTableHandle;
 use crate::spec::*;
 use crate::store::{ExpirationPaths, FileReference, SnapshotFilter};
@@ -35,31 +34,36 @@ const CLEANED_UP_FILE_ID_LOOKUP_TABLE: &str = "__ducklake_cleaned_up_data_file_i
 /*                                       SNAPSHOT EXPIRATION                                     */
 /* --------------------------------------------------------------------------------------------- */
 
-/// Find the snapshots matching the provided filter and, if paths are provided, expire them.
+/// Find the snapshots matching the provided filter which can be expired.
+pub(super) async fn expirable_snapshots(
+    pool: &db::Pool,
+    filter: SnapshotFilter,
+) -> DucklakeResult<Vec<DucklakeSnapshot>> {
+    // NOTE: Finding the snapshots may create a lookup table, hence the transaction.
+    let mut tx = pool.begin().await?;
+    let snapshots = find_expired_snapshots(&mut tx, filter).await?;
+    tx.rollback().await?;
+    Ok(snapshots)
+}
+
+/// Expire the snapshots matching the provided filter and return them.
 pub(super) async fn expire_snapshots(
     pool: &db::Pool,
     spec_version: SpecVersion,
     filter: SnapshotFilter,
-    paths: Option<ExpirationPaths>,
+    paths: ExpirationPaths,
 ) -> DucklakeResult<Vec<DucklakeSnapshot>> {
     let mut tx = pool.begin().await?;
     let snapshots = find_expired_snapshots(&mut tx, filter).await?;
 
-    if let Some(paths) = paths {
-        // If we're not in dry-run mode, we actually expire all snapshots
-        let snapshot_ids: Vec<_> = snapshots.iter().map(|s| s.snapshot_id).collect();
-        let snapshot_id_lookup_table =
-            LookupTableHandle::new(&mut tx, SNAPSHOT_ID_LOOKUP_TABLE, &snapshot_ids).await?;
+    let snapshot_ids: Vec<_> = snapshots.iter().map(|s| s.snapshot_id).collect();
+    let snapshot_id_lookup_table =
+        LookupTableHandle::new(&mut tx, SNAPSHOT_ID_LOOKUP_TABLE, &snapshot_ids).await?;
 
-        expire(&mut tx, &paths, &snapshot_id_lookup_table, spec_version).await?;
+    expire(&mut tx, paths, &snapshot_id_lookup_table, spec_version).await?;
 
-        snapshot_id_lookup_table.drop(&mut tx).await?;
-        tx.commit().await?;
-    } else {
-        // If we performed a dry-run, we simply rollback the transaction
-        tx.rollback().await?;
-    }
-
+    snapshot_id_lookup_table.drop(&mut tx).await?;
+    tx.commit().await?;
     Ok(snapshots)
 }
 
@@ -69,7 +73,7 @@ pub(super) async fn expire_snapshots(
 
 async fn expire(
     tx: &mut db::Transaction<'_>,
-    paths: &ExpirationPaths,
+    paths: ExpirationPaths,
     snapshot_ids: &LookupTableHandle,
     spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
@@ -257,10 +261,15 @@ async fn delete_tables(
 
 async fn mark_data_files_for_deletion(
     tx: &mut db::Transaction<'_>,
-    paths: &ExpirationPaths,
+    paths: ExpirationPaths,
     spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
-    let data_path = &paths.data_path;
+    // If a table exists in the latest snapshot, we know its path already
+    let ExpirationPaths {
+        data_path,
+        table_data_paths: mut path_by_table_id,
+    } = paths;
+    let data_path = &data_path;
 
     // 1) Find all data files and delete files to be marked for deletion
     let data_files_query = Query::select()
@@ -307,17 +316,10 @@ async fn mark_data_files_for_deletion(
         .chain(expired_delete_files.iter().map(|item| item.1))
         .unique()
         .collect::<Vec<_>>();
-    let mut path_by_table_id = HashMap::new();
     for table_id in unique_table_ids {
         if let Entry::Vacant(e) = path_by_table_id.entry(table_id) {
-            if let Some(path) = paths.table_data_paths.get(&table_id) {
-                // If the table exists in the latest snapshot, we know its path
-                e.insert(path.clone());
-            } else {
-                // Otherwise, we need to query it from the catalog
-                let path = query_table_data_path(tx, table_id, data_path).await?;
-                e.insert(path);
-            }
+            // The paths of all other tables need to be queried from the catalog
+            e.insert(query_table_data_path(tx, table_id, data_path).await?);
         }
     }
 
@@ -668,16 +670,14 @@ pub(super) async fn referenced_files(pool: &db::Pool) -> DucklakeResult<Vec<File
         .into_iter()
         .map(|(table_id, path, path_is_relative)| FileReference {
             table_id: Some(table_id),
-            path,
-            path_is_relative,
+            path: io::DucklakePath::new(&path, path_is_relative),
         })
         .chain(
             scheduled_files
                 .into_iter()
                 .map(|(path, path_is_relative)| FileReference {
                     table_id: None,
-                    path,
-                    path_is_relative,
+                    path: io::DucklakePath::new(&path, path_is_relative),
                 }),
         )
         .collect())

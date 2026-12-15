@@ -3,7 +3,6 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use rust_decimal::Decimal;
 use sea_query::ColumnType;
-use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
 use uuid::Uuid;
 
@@ -16,7 +15,7 @@ use crate::store::sql::db::arrow::{
     TypeDecoder,
     TypeEncoder,
 };
-use crate::store::sql::db::driver_error;
+use crate::store::sql::db::dialects::get_column;
 use crate::{DataType, DucklakeResult};
 
 pub(in crate::store::sql::db) struct SqliteDialect;
@@ -76,113 +75,113 @@ impl TypeDecoder for SqliteDialect {
     type Row = SqliteRow;
 
     fn decode_bool(row: &SqliteRow, name: &str) -> DucklakeResult<Option<bool>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i8(row: &SqliteRow, name: &str) -> DucklakeResult<Option<i8>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i16(row: &SqliteRow, name: &str) -> DucklakeResult<Option<i16>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i32(row: &SqliteRow, name: &str) -> DucklakeResult<Option<i32>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i64(row: &SqliteRow, name: &str) -> DucklakeResult<Option<i64>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i128(row: &Self::Row, name: &str) -> DucklakeResult<Option<i128>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_u8(row: &SqliteRow, name: &str) -> DucklakeResult<Option<u8>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_u16(row: &SqliteRow, name: &str) -> DucklakeResult<Option<u16>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_u32(row: &SqliteRow, name: &str) -> DucklakeResult<Option<u32>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_u64(row: &SqliteRow, name: &str) -> DucklakeResult<Option<u64>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_u128(row: &Self::Row, name: &str) -> DucklakeResult<Option<u128>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_f32(row: &SqliteRow, name: &str) -> DucklakeResult<Option<f32>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_f64(row: &SqliteRow, name: &str) -> DucklakeResult<Option<f64>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_decimal(row: &SqliteRow, name: &str) -> DucklakeResult<Option<Decimal>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_time(row: &Self::Row, name: &str) -> DucklakeResult<Option<chrono::NaiveTime>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_time_tz(row: &SqliteRow, name: &str) -> DucklakeResult<Option<TimeWithTimezone>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_date(row: &Self::Row, name: &str) -> DucklakeResult<Option<NaiveDate>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_timestamp(row: &Self::Row, name: &str) -> DucklakeResult<Option<NaiveDateTime>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_timestamp_tz(row: &Self::Row, name: &str) -> DucklakeResult<Option<DateTime<Utc>>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_interval(row: &Self::Row, name: &str) -> DucklakeResult<Option<Interval>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_string(row: &SqliteRow, name: &str) -> DucklakeResult<Option<String>> {
         // NOTE: Unlike for other types, `NULL` is a valid string and must not be read as null.
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_binary(row: &Self::Row, name: &str) -> DucklakeResult<Option<Vec<u8>>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_uuid(row: &Self::Row, name: &str) -> DucklakeResult<Option<Uuid>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 }
 

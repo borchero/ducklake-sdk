@@ -27,8 +27,8 @@ use sea_query_sqlx::{SqlxBinder, SqlxValues};
 use sqlx::SqlSafeStr;
 
 use super::as_database_error;
-use crate::DucklakeError;
 use crate::spec::SpecVersion;
+use crate::{DucklakeError, DucklakeResult};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Dialect {
@@ -275,4 +275,15 @@ impl Dialect {
             }
         })
     }
+}
+
+/// Decode the value of the column with the provided name from a row.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn get_column<'r, 'n, R, T>(row: &'r R, name: &'n str) -> DucklakeResult<T>
+where
+    R: sqlx::Row,
+    &'n str: sqlx::ColumnIndex<R>,
+    T: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+{
+    row.try_get(name).map_err(super::driver_error)
 }

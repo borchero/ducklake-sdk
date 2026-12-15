@@ -29,8 +29,6 @@ struct DucklakeConnectionInner {
     /// The store which holds the catalog. The store is constant for the lifetime of the Ducklake
     /// connection.
     store: Arc<dyn CatalogStore>,
-    /// The version of the DuckLake specification that the catalog implements.
-    spec_version: SpecVersion,
     /// Metadata queried from the catalog store upon initialization. The metadata is never
     /// re-read from the store after initialization but is updated in-memory if changes are
     /// made via this connection.
@@ -116,23 +114,16 @@ impl Ducklake {
     /// Returns an error if the catalog database is not initialized yet. In this case, use
     /// [`Ducklake::create`] instead.
     pub async fn connect(options: ConnectOptions) -> DucklakeResult<Self> {
-        let snapshot = match options.connection_type {
-            ConnectionType::Latest => None,
-            ConnectionType::SnapshotId(id) => Some(SnapshotSelector::Id(id)),
-            ConnectionType::SnapshotTimestamp(timestamp) => {
-                Some(SnapshotSelector::Timestamp(timestamp))
-            }
-        };
         let catalog = store::open(
             &options.url,
             &options.database_options,
             options.upgrade,
-            snapshot,
+            options.snapshot,
         )
         .await?;
         Ok(Self::new(
             catalog,
-            snapshot.is_some(),
+            options.snapshot.is_some(),
             options.readonly,
             options.storage_options,
             options.time_zone,
@@ -162,7 +153,6 @@ impl Ducklake {
     ) -> Self {
         let OpenedCatalog {
             store,
-            spec_version,
             snapshot,
             metadata,
         } = catalog;
@@ -181,7 +171,6 @@ impl Ducklake {
         };
         let connection = DucklakeConnectionInner {
             store,
-            spec_version,
             metadata_cache: Arc::new(metadata_cache),
             snapshot_cache: Arc::new(snapshot_cache),
             storage_options,
@@ -239,7 +228,6 @@ impl Ducklake {
     fn with_mode(&self, mode: ConnectionMode) -> Self {
         let connection = DucklakeConnectionInner {
             store: self.conn.0.store.clone(),
-            spec_version: self.conn.0.spec_version,
             metadata_cache: self.conn.0.metadata_cache.clone(),
             snapshot_cache: self.conn.0.snapshot_cache.clone(),
             storage_options: self.conn.0.storage_options.clone(),
@@ -472,8 +460,8 @@ impl Ducklake {
 }
 
 impl DucklakeConnection {
-    pub(crate) fn store(&self) -> &Arc<dyn CatalogStore> {
-        &self.0.store
+    pub(crate) fn store(&self) -> &dyn CatalogStore {
+        self.0.store.as_ref()
     }
 
     pub(crate) fn snapshot_cache(&self) -> &SnapshotCache {
@@ -553,7 +541,6 @@ impl DucklakeConnection {
         let tx = Transaction::new(
             &self.0.snapshot_cache,
             &self.0.store,
-            self.0.spec_version,
             &self.0.storage_options,
             metadata,
             author_info.unwrap_or_default(),

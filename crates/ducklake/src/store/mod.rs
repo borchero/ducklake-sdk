@@ -34,8 +34,6 @@ use crate::{AuthorInfo, DatabaseOptions, DucklakeError, DucklakeResult, TableSta
 pub(crate) struct OpenedCatalog {
     /// The store which holds the catalog.
     pub store: Arc<dyn CatalogStore>,
-    /// The version of the DuckLake specification that the catalog implements.
-    pub spec_version: SpecVersion,
     /// The snapshot that was requested when connecting.
     pub snapshot: DucklakeSnapshot,
     /// All metadata entries of the catalog.
@@ -102,17 +100,20 @@ fn resolve_target_version(version: SpecVersion, upgrade: bool) -> DucklakeResult
 /// when connecting to it (see [`create`] and [`open`]). Every method is atomic: it either applies
 /// entirely or not at all.
 #[async_trait::async_trait]
-pub(crate) trait CatalogStore: Send + Sync + 'static {
+pub(crate) trait CatalogStore: Any + Send + Sync {
     /* --------------------------------------- LIFECYCLE --------------------------------------- */
 
-    /// Access the store as [`Any`] to allow implementations to compare themselves to other stores.
-    fn as_any(&self) -> &dyn Any;
+    /// The version of the DuckLake specification that the catalog implements.
+    fn spec_version(&self) -> SpecVersion;
 
     /// Whether this store and the provided store hold the same catalog.
     fn is_same_catalog(&self, other: &dyn CatalogStore) -> bool;
 
     /// Whether the store can hold the rows of tables with the provided schema inline.
     fn supports_data_inlining(&self, schema: &crate::Schema) -> bool;
+
+    /// Check that the store is reachable, failing otherwise.
+    async fn ping(&self) -> DucklakeResult<()>;
 
     /// Gracefully disconnect from the store.
     async fn close(&self);
@@ -160,8 +161,11 @@ pub(crate) trait CatalogStore: Send + Sync + 'static {
     /// recently added ones.
     async fn column_history(&self, table_id: i64) -> DucklakeResult<Vec<DucklakeColumn>>;
 
-    /// All column mappings with an ID in the provided range along with their names.
-    async fn column_mappings(&self, mapping_ids: Range<i64>) -> DucklakeResult<ColumnMappings>;
+    /// All column mappings with an ID in the provided range, each along with its names.
+    async fn column_mappings(
+        &self,
+        mapping_ids: Range<i64>,
+    ) -> DucklakeResult<Vec<(DucklakeColumnMapping, Vec<DucklakeNameMapping>)>>;
 
     /// Set (or, if no value is provided, unset) the metadata option with the provided key.
     async fn update_metadata(
@@ -210,15 +214,22 @@ pub(crate) trait CatalogStore: Send + Sync + 'static {
 
     /* -------------------------------------- MAINTENANCE -------------------------------------- */
 
+    /// The snapshots matching the provided filter which [`CatalogStore::expire_snapshots`] would
+    /// expire, i.e. all of them with the exception of the latest snapshot.
+    async fn expirable_snapshots(
+        &self,
+        filter: SnapshotFilter,
+    ) -> DucklakeResult<Vec<DucklakeSnapshot>>;
+
     /// Expire the snapshots matching the provided filter with the exception of the latest
     /// snapshot. This removes all entities that only expired snapshots can reach and schedules
     /// their files for deletion.
     ///
-    /// Returns the matching snapshots. If no paths are provided, nothing is expired.
+    /// Returns the expired snapshots.
     async fn expire_snapshots(
         &self,
         filter: SnapshotFilter,
-        paths: Option<ExpirationPaths>,
+        paths: ExpirationPaths,
     ) -> DucklakeResult<Vec<DucklakeSnapshot>>;
 
     /// The files scheduled for deletion, optionally restricted to the files that were scheduled
@@ -308,13 +319,6 @@ pub(crate) struct CatalogEntities {
     pub sort_infos: Vec<DucklakeSortInfo>,
     /// The expressions of `sort_infos`.
     pub sort_expressions: Vec<DucklakeSortExpression>,
-}
-
-/// Column mappings along with their names.
-pub(crate) struct ColumnMappings {
-    pub mappings: Vec<DucklakeColumnMapping>,
-    /// The names of `mappings`.
-    pub names: Vec<DucklakeNameMapping>,
 }
 
 /// The object that a metadata option applies to.
@@ -424,9 +428,8 @@ pub(crate) struct CatalogChanges {
     /// Tables which require storage for inlined data along with their schemas. Storage that is
     /// current for the schema of a table is reused.
     pub inline_tables: HashMap<i64, crate::Schema>,
-    /// Rows to add to the storage for inlined data of `inline_tables`. The batches hold the
-    /// columns of the table followed by the columns of [`DucklakeInlinedData`].
-    pub inline_data: HashMap<i64, Vec<RecordBatch>>,
+    /// Rows to add to the storage for inlined data of `inline_tables`.
+    pub inline_data: HashMap<i64, Vec<InlineRows>>,
     pub statistics: StatisticsChanges,
 }
 
@@ -452,6 +455,14 @@ impl TagChange {
             value: None,
         }
     }
+}
+
+/// Rows of a table to store inline in the catalog.
+pub(crate) struct InlineRows {
+    /// The rows, holding the columns of the table.
+    pub rows: RecordBatch,
+    /// The row ID of the first row. Subsequent rows have consecutive IDs.
+    pub first_row_id: i64,
 }
 
 #[derive(Default)]
@@ -494,6 +505,5 @@ pub(crate) struct FileReference {
     /// The table that the file belongs to. The path of the file is relative to the data path of
     /// the table, if any, and relative to the data path of the catalog otherwise.
     pub table_id: Option<i64>,
-    pub path: String,
-    pub path_is_relative: bool,
+    pub path: io::DucklakePath,
 }

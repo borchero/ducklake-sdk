@@ -106,15 +106,14 @@ impl Ducklake {
         // Resolve all referenced file paths to object store locations.
         let mut result = HashSet::new();
         for file in files {
-            let file_path = io::DucklakePath::new(&file.path, file.path_is_relative);
             let path = match file.table_id {
                 Some(table_id) => catalog
                     .table(table_id)
                     .unwrap()
                     .data_path(data_path)
-                    .join(&file_path),
+                    .join(&file.path),
                 // Files scheduled for deletion store paths relative to the catalog's data path.
-                None => data_path.join(&file_path),
+                None => data_path.join(&file.path),
             };
             result.insert(path.resolve()?.path());
         }

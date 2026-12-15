@@ -15,6 +15,10 @@ impl Ducklake {
     pub async fn delete(&mut self) -> DucklakeResult<()> {
         self.conn.check_writable()?;
 
+        // Deleting the data files cannot be undone, so we make sure beforehand that the catalog
+        // can be cleaned up afterwards.
+        self.conn.store().ping().await?;
+
         // First, we delete all data files
         let data_path = self.conn.metadata().data_path().resolve()?;
         let store = data_path.object_store(Some(self.conn.storage_options().to_vec()));

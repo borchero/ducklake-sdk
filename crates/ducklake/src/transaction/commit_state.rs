@@ -11,7 +11,7 @@ use crate::caches::{
     TableStats,
 };
 use crate::catalog::{Catalog, ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
-use crate::spec::{DucklakeTableColumnStats, DucklakeTableStats, SpecVersion};
+use crate::spec::{DucklakeTableColumnStats, DucklakeTableStats};
 use crate::store::StatisticsChanges;
 use crate::{DucklakeResult, NameMapping};
 
@@ -33,8 +33,6 @@ pub(crate) struct CommitState<'a> {
     // The next file ID of the snapshot that this commit builds on: all mappings in the catalog
     // have a smaller ID.
     snapshot_next_file_id: i64,
-    // The version of the specification that the catalog implements.
-    spec_version: SpecVersion,
 }
 
 impl<'a> CommitState<'a> {
@@ -45,10 +43,8 @@ impl<'a> CommitState<'a> {
         metadata: &'a Metadata,
         schema_changed: bool,
         table_stats: Option<Arc<HashMap<i64, TableStats>>>,
-        spec_version: SpecVersion,
     ) -> Self {
         Self {
-            spec_version,
             mapping_cache,
             snapshot_next_file_id: snapshot_info.next_file_id,
             name_mappings: HashMap::new(),
@@ -68,11 +64,6 @@ impl<'a> CommitState<'a> {
 /* -------------------------------------- CHANGE-LEVEL API ------------------------------------- */
 
 impl<'a> CommitState<'a> {
-    /// The version of the specification that the catalog implements.
-    pub(crate) fn spec_version(&self) -> SpecVersion {
-        self.spec_version
-    }
-
     /// Obtain the ID for the schema with the provided name. If the schema does not yet
     /// exist, a new ID is generated from the catalog ID sequence.
     pub(crate) fn schema_id(&mut self, schema_ref: SchemaRef) -> i64 {

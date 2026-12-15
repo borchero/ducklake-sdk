@@ -3,7 +3,6 @@
 use chrono::{DateTime, FixedOffset, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc};
 use rust_decimal::Decimal;
 use sea_query::ColumnType;
-use sqlx::Row;
 use sqlx::postgres::types::PgTimeTz;
 use sqlx::postgres::{PgArguments, PgRow};
 use uuid::Uuid;
@@ -17,7 +16,7 @@ use crate::store::sql::db::arrow::{
     TypeDecoder,
     TypeEncoder,
 };
-use crate::store::sql::db::driver_error;
+use crate::store::sql::db::dialects::get_column;
 use crate::{DataType, DucklakeResult};
 
 pub(in crate::store::sql::db) struct PostgresDialect;
@@ -104,75 +103,74 @@ impl TypeDecoder for PostgresDialect {
     type Row = PgRow;
 
     fn decode_bool(row: &PgRow, name: &str) -> DucklakeResult<Option<bool>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i8(row: &PgRow, name: &str) -> DucklakeResult<Option<i8>> {
-        let value: Option<i16> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<i16> = get_column(row, name)?;
         Ok(value.map(|v| v as i8))
     }
 
     fn decode_i16(row: &PgRow, name: &str) -> DucklakeResult<Option<i16>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i32(row: &PgRow, name: &str) -> DucklakeResult<Option<i32>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i64(row: &PgRow, name: &str) -> DucklakeResult<Option<i64>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_i128(row: &Self::Row, name: &str) -> DucklakeResult<Option<i128>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_u8(row: &PgRow, name: &str) -> DucklakeResult<Option<u8>> {
-        let value: Option<i32> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<i32> = get_column(row, name)?;
         Ok(value.map(|v| v as u8))
     }
 
     fn decode_u16(row: &PgRow, name: &str) -> DucklakeResult<Option<u16>> {
-        let value: Option<i32> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<i32> = get_column(row, name)?;
         Ok(value.map(|v| v as u16))
     }
 
     fn decode_u32(row: &PgRow, name: &str) -> DucklakeResult<Option<u32>> {
-        let value: Option<i64> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<i64> = get_column(row, name)?;
         Ok(value.map(|v| v as u32))
     }
 
     fn decode_u64(row: &PgRow, name: &str) -> DucklakeResult<Option<u64>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_u128(row: &Self::Row, name: &str) -> DucklakeResult<Option<u128>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_f32(row: &PgRow, name: &str) -> DucklakeResult<Option<f32>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_f64(row: &PgRow, name: &str) -> DucklakeResult<Option<f64>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_decimal(row: &PgRow, name: &str) -> DucklakeResult<Option<Decimal>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_time(row: &Self::Row, name: &str) -> DucklakeResult<Option<chrono::NaiveTime>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_time_tz(row: &PgRow, name: &str) -> DucklakeResult<Option<TimeWithTimezone>> {
-        let value: Option<PgTimeTz<NaiveTime, FixedOffset>> =
-            row.try_get(name).map_err(driver_error)?;
+        let value: Option<PgTimeTz<NaiveTime, FixedOffset>> = get_column(row, name)?;
         Ok(value.map(|v| TimeWithTimezone {
             time: v.time,
             offset: v.offset,
@@ -180,23 +178,22 @@ impl TypeDecoder for PostgresDialect {
     }
 
     fn decode_date(row: &Self::Row, name: &str) -> DucklakeResult<Option<NaiveDate>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_timestamp(row: &Self::Row, name: &str) -> DucklakeResult<Option<NaiveDateTime>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_timestamp_tz(row: &Self::Row, name: &str) -> DucklakeResult<Option<DateTime<Utc>>> {
-        let value: Option<&str> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<&str> = get_column(row, name)?;
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
     fn decode_interval(row: &Self::Row, name: &str) -> DucklakeResult<Option<Interval>> {
-        let value: Option<sqlx::postgres::types::PgInterval> =
-            row.try_get(name).map_err(driver_error)?;
+        let value: Option<sqlx::postgres::types::PgInterval> = get_column(row, name)?;
         Ok(value.map(|v| Interval {
             months: Months::new(v.months as u32),
             delta: TimeDelta::microseconds(v.microseconds),
@@ -204,20 +201,20 @@ impl TypeDecoder for PostgresDialect {
     }
 
     fn decode_string(row: &PgRow, name: &str) -> DucklakeResult<Option<String>> {
-        let value: Option<Vec<u8>> = row.try_get(name).map_err(driver_error)?;
+        let value: Option<Vec<u8>> = get_column(row, name)?;
         Ok(value.map(String::from_utf8).transpose()?)
     }
 
     fn decode_binary(row: &Self::Row, name: &str) -> DucklakeResult<Option<Vec<u8>>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_uuid(row: &Self::Row, name: &str) -> DucklakeResult<Option<Uuid>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 
     fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>> {
-        row.try_get(name).map_err(driver_error)
+        get_column(row, name)
     }
 }
 

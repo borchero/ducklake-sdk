@@ -72,7 +72,7 @@ impl Table {
 
         // Scan the table
         let scan = scan::scan_table_for_transfer(
-            self.conn.store().as_ref(),
+            self.conn.store(),
             self.id,
             snapshot,
             self.conn.snapshot_cache(),

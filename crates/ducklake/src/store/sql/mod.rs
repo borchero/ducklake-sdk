@@ -47,7 +47,7 @@ impl SqlCatalogStore {
         spec_version: SpecVersion,
         config: InitConfig,
     ) -> DucklakeResult<OpenedCatalog> {
-        // Initialize the database pool and create the catalog schema if it doesn't exist
+        // Initialize the database pool and create the catalog schema unless it exists already
         let pool = db::Pool::new(url, options).await?;
         if pool
             .table_exists(&ducklake_metadata::Table.to_string())
@@ -98,7 +98,6 @@ impl SqlCatalogStore {
         let metadata = catalog::metadata(conn).await?;
         Ok(OpenedCatalog {
             store: Arc::new(Self { pool, spec_version }),
-            spec_version,
             snapshot,
             metadata,
         })
@@ -109,13 +108,12 @@ impl SqlCatalogStore {
 impl CatalogStore for SqlCatalogStore {
     /* --------------------------------------- LIFECYCLE --------------------------------------- */
 
-    fn as_any(&self) -> &dyn Any {
-        self
+    fn spec_version(&self) -> SpecVersion {
+        self.spec_version
     }
 
     fn is_same_catalog(&self, other: &dyn CatalogStore) -> bool {
-        other
-            .as_any()
+        (other as &dyn Any)
             .downcast_ref::<Self>()
             .is_some_and(|other| self.pool.is_same_catalog(&other.pool))
     }
@@ -124,6 +122,11 @@ impl CatalogStore for SqlCatalogStore {
         self.pool
             .dialect()
             .supports_data_inlining(schema, self.spec_version)
+    }
+
+    async fn ping(&self) -> DucklakeResult<()> {
+        self.pool.list_tables().await?;
+        Ok(())
     }
 
     async fn close(&self) {
@@ -187,7 +190,10 @@ impl CatalogStore for SqlCatalogStore {
         catalog::column_history(&self.pool, table_id).await
     }
 
-    async fn column_mappings(&self, mapping_ids: Range<i64>) -> DucklakeResult<ColumnMappings> {
+    async fn column_mappings(
+        &self,
+        mapping_ids: Range<i64>,
+    ) -> DucklakeResult<Vec<(DucklakeColumnMapping, Vec<DucklakeNameMapping>)>> {
         catalog::column_mappings(&self.pool, mapping_ids).await
     }
 
@@ -242,10 +248,17 @@ impl CatalogStore for SqlCatalogStore {
 
     /* -------------------------------------- MAINTENANCE -------------------------------------- */
 
+    async fn expirable_snapshots(
+        &self,
+        filter: SnapshotFilter,
+    ) -> DucklakeResult<Vec<DucklakeSnapshot>> {
+        maintenance::expirable_snapshots(&self.pool, filter).await
+    }
+
     async fn expire_snapshots(
         &self,
         filter: SnapshotFilter,
-        paths: Option<ExpirationPaths>,
+        paths: ExpirationPaths,
     ) -> DucklakeResult<Vec<DucklakeSnapshot>> {
         maintenance::expire_snapshots(&self.pool, self.spec_version, filter, paths).await
     }

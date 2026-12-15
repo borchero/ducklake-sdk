@@ -21,7 +21,6 @@ use super::catalog::Catalog;
 use crate::caches::{Metadata, Snapshot, SnapshotCache};
 use crate::migrations::MigrationRecord;
 use crate::primitives::Borrowed;
-use crate::spec::*;
 use crate::store::{CatalogChanges, CatalogCommit, CatalogStore, CommitOutcome};
 use crate::{DucklakeError, DucklakeResult, QualifiedName};
 
@@ -31,8 +30,6 @@ pub struct Transaction<'a> {
     snapshot_cache: Borrowed<'a, SnapshotCache>,
     /// The store which holds the catalog.
     store: Borrowed<'a, Arc<dyn CatalogStore>>,
-    /// The version of the DuckLake specification that the catalog implements.
-    spec_version: SpecVersion,
     /// The storage options to use for connecting to cloud storage.
     storage_options: Borrowed<'a, Vec<(String, String)>>,
 
@@ -80,7 +77,6 @@ impl<'a> Transaction<'a> {
     pub(crate) async fn new(
         snapshot_cache: &'a SnapshotCache,
         store: &'a Arc<dyn CatalogStore>,
-        spec_version: SpecVersion,
         storage_options: &'a Vec<(String, String)>,
         metadata: Arc<Metadata>,
         author_info: AuthorInfo,
@@ -91,7 +87,6 @@ impl<'a> Transaction<'a> {
         let tx = Transaction {
             snapshot_cache: Borrowed::new(snapshot_cache),
             store: Borrowed::new(store),
-            spec_version,
             storage_options: Borrowed::new(storage_options),
             metadata,
             changes: Vec::new(),
@@ -210,7 +205,6 @@ impl<'a> Transaction<'a> {
         Transaction {
             snapshot_cache: self.snapshot_cache.into_owned(),
             store: self.store.into_owned(),
-            spec_version: self.spec_version,
             storage_options: self.storage_options.into_owned(),
             metadata: self.metadata,
             changes: self.changes,
@@ -261,7 +255,6 @@ impl<'a> Transaction<'a> {
                 &self.metadata,
                 change_set.changes_schema(),
                 table_stats,
-                self.spec_version,
             );
 
             // Apply the changes from the transaction

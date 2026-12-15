@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use sea_query::{Asterisk, Expr, ExprTrait, JoinType, Order, Query};
@@ -8,7 +8,7 @@ use super::db::sea_query_ext::CreatableEntity;
 use super::query_clauses::FilterForSnapshot;
 use crate::DucklakeResult;
 use crate::spec::*;
-use crate::store::{CatalogEntities, ColumnMappings, MetadataScope};
+use crate::store::{CatalogEntities, MetadataScope};
 
 macro_rules! snapshot_query {
     ($entity:ident, $snapshot_id:expr) => {
@@ -213,7 +213,7 @@ type MappingRow = (
 pub(super) async fn column_mappings(
     pool: &db::Pool,
     mapping_ids: Range<i64>,
-) -> DucklakeResult<ColumnMappings> {
+) -> DucklakeResult<Vec<(DucklakeColumnMapping, Vec<DucklakeNameMapping>)>> {
     use ducklake_column_mapping as mappings;
     use ducklake_name_mapping as names;
 
@@ -252,11 +252,7 @@ pub(super) async fn column_mappings(
         .to_owned();
     let rows: Vec<MappingRow> = pool.fetch_all(&query).await?;
 
-    let mut mapping_ids = HashSet::new();
-    let mut result = ColumnMappings {
-        mappings: Vec::new(),
-        names: Vec::new(),
-    };
+    let mut result = HashMap::new();
     for (
         mapping_id,
         table_id,
@@ -268,15 +264,16 @@ pub(super) async fn column_mappings(
         is_partition,
     ) in rows
     {
-        if mapping_ids.insert(mapping_id) {
-            result.mappings.push(DucklakeColumnMapping {
+        let (_, names) = result.entry(mapping_id).or_insert_with(|| {
+            let mapping = DucklakeColumnMapping {
                 mapping_id,
                 table_id,
                 r#type,
-            });
-        }
+            };
+            (mapping, Vec::new())
+        });
         if let Some(column_id) = column_id {
-            result.names.push(DucklakeNameMapping {
+            names.push(DucklakeNameMapping {
                 mapping_id,
                 column_id,
                 source_name,
@@ -286,7 +283,7 @@ pub(super) async fn column_mappings(
             });
         }
     }
-    Ok(result)
+    Ok(result.into_values().collect())
 }
 
 /* --------------------------------------------------------------------------------------------- */

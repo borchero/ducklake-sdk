@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::store::SnapshotSelector;
+
 /* ------------------------------------------- CREATE ------------------------------------------ */
 
 /// Options for creating a new DuckLake instance.
@@ -89,19 +91,14 @@ impl CreateOptions {
 
 /* ------------------------------------------ CONNECT ------------------------------------------ */
 
-pub(crate) enum ConnectionType {
-    Latest,
-    SnapshotId(i64),
-    SnapshotTimestamp(chrono::DateTime<chrono::Utc>),
-}
-
 /// Options for connecting to an existing DuckLake instance.
 pub struct ConnectOptions {
     pub(crate) url: String,
     pub(crate) upgrade: bool,
     pub(crate) readonly: bool,
     pub(crate) storage_options: Vec<(String, String)>,
-    pub(crate) connection_type: ConnectionType,
+    /// The snapshot to connect to. If `None`, connects to the latest snapshot.
+    pub(crate) snapshot: Option<SnapshotSelector>,
     pub(crate) time_zone: chrono_tz::Tz,
     pub(crate) database_options: DatabaseOptions,
 }
@@ -114,7 +111,7 @@ impl ConnectOptions {
             upgrade: false,
             readonly: false,
             storage_options: Vec::new(),
-            connection_type: ConnectionType::Latest,
+            snapshot: None,
             time_zone: chrono_tz::UTC,
             database_options: DatabaseOptions::default(),
         }
@@ -176,19 +173,19 @@ impl ConnectOptions {
 
     /// Connect to the latest state of the catalog (default).
     pub fn with_latest_snapshot(mut self) -> Self {
-        self.connection_type = ConnectionType::Latest;
+        self.snapshot = None;
         self
     }
 
     /// Connect to the state of the catalog at the specified snapshot ID.
     pub fn with_snapshot_id(mut self, snapshot_id: i64) -> Self {
-        self.connection_type = ConnectionType::SnapshotId(snapshot_id);
+        self.snapshot = Some(SnapshotSelector::Id(snapshot_id));
         self
     }
 
     /// Connect to the state of the catalog at the specified snapshot timestamp.
     pub fn with_snapshot_timestamp(mut self, timestamp: chrono::DateTime<chrono::Utc>) -> Self {
-        self.connection_type = ConnectionType::SnapshotTimestamp(timestamp);
+        self.snapshot = Some(SnapshotSelector::Timestamp(timestamp));
         self
     }
 }

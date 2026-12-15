@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use arrow_array::{Int64Array, RecordBatch};
+use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as ArrowSchema};
 use itertools::Itertools;
 use sea_query::{
     Alias,
@@ -14,7 +17,7 @@ use sea_query::{
     Value,
 };
 
-use super::db::sea_query_ext::{CreatableEntity, CreateTable, EntityColumn, InsertableEntity};
+use super::db::sea_query_ext::{CreateTable, EntityColumn, InsertableEntity};
 use super::{db, migrations};
 use crate::DucklakeResult;
 use crate::spec::*;
@@ -23,6 +26,7 @@ use crate::store::{
     CatalogCommit,
     CommitOutcome,
     FileChanges,
+    InlineRows,
     StatisticsChanges,
     TagChange,
 };
@@ -315,6 +319,7 @@ async fn persist(
         changes.inline_tables,
         changes.inline_data,
         &changes.schema_changed_tables,
+        snapshot_id,
         schema_version,
         spec_version,
     )
@@ -446,8 +451,9 @@ async fn persist_files(
 async fn persist_inline_data(
     tx: &mut db::Transaction<'_>,
     tables: HashMap<i64, crate::Schema>,
-    data: HashMap<i64, Vec<arrow_array::RecordBatch>>,
+    data: HashMap<i64, Vec<InlineRows>>,
     schema_changed_tables: &HashSet<i64>,
+    snapshot_id: i64,
     schema_version: i64,
     spec_version: SpecVersion,
 ) -> DucklakeResult<()> {
@@ -512,11 +518,49 @@ async fn persist_inline_data(
 
     for (table_id, batches) in data {
         let name = &names[&table_id];
-        for batch in batches {
+        for rows in batches {
+            let batch = inlined_data_batch(rows, snapshot_id, spec_version)?;
             tx.insert_all_arrow(name, batch).await?;
         }
     }
     Ok(())
+}
+
+/// Append the columns of [`DucklakeInlinedData`] to the provided rows of a table which are added
+/// by the provided snapshot.
+fn inlined_data_batch(
+    rows: InlineRows,
+    snapshot_id: i64,
+    spec_version: SpecVersion,
+) -> DucklakeResult<RecordBatch> {
+    let InlineRows { rows, first_row_id } = rows;
+    let num_rows = rows.num_rows();
+    let row_ids = first_row_id..(first_row_id + num_rows as i64);
+    let begin_snapshot = std::iter::repeat_n(snapshot_id, num_rows);
+    let end_snapshot = std::iter::repeat_n(Option::<i64>::None, num_rows);
+
+    let mut fields = rows.schema().fields().to_vec();
+    for column in [
+        ducklake_inlined_data::Column::RowId,
+        ducklake_inlined_data::Column::BeginSnapshot,
+        ducklake_inlined_data::Column::EndSnapshot,
+    ] {
+        fields.push(Arc::new(ArrowField::new(
+            DucklakeInlinedData::column_name(column, spec_version),
+            ArrowDataType::Int64,
+            true,
+        )));
+    }
+
+    let mut columns = rows.columns().to_vec();
+    columns.push(Arc::new(Int64Array::from_iter(row_ids)));
+    columns.push(Arc::new(Int64Array::from_iter(begin_snapshot)));
+    columns.push(Arc::new(Int64Array::from_iter(end_snapshot)));
+
+    Ok(RecordBatch::try_new(
+        Arc::new(ArrowSchema::new(fields)),
+        columns,
+    )?)
 }
 
 /// Find the latest inline storage of each table that is not older than the table's schema, i.e.

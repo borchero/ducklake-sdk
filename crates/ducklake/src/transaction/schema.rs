@@ -1,7 +1,6 @@
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
 use crate::spec::{SpecVersion, UuidText, VersionedFeature, ducklake_schema};
-use crate::store::entity::EntityColumn;
 use crate::{DucklakeResult, IntoQualifiedName, QualifiedName, io};
 
 /// Schemas nested in other schemas, introduced in DuckLake v1.1.
@@ -40,7 +39,7 @@ impl<'a> Transaction<'a> {
         let parent_ref = match name.parent() {
             [] => None,
             parent => {
-                self.spec_version.check_supports(&NestedSchemas)?;
+                self.store.spec_version().check_supports(&NestedSchemas)?;
                 Some(self.catalog().schema(parent)?.ref_())
             }
         };

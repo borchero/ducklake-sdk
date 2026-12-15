@@ -62,29 +62,29 @@ impl Ducklake {
         filter: SnapshotFilter,
         dry_run: DryRun,
     ) -> DucklakeResult<Vec<SnapshotMetadata>> {
-        // In dry-run mode, we only find the snapshots that would be expired. Otherwise, the
-        // store requires the paths of all tables to schedule their files for deletion.
-        let paths = if matches!(dry_run, DryRun::No) {
-            let latest_snapshot = self.conn.snapshot(SnapshotAccess::Write).await?;
-            let catalog = latest_snapshot.catalog().await?;
-            let data_path = self.conn.metadata().data_path();
-            let mut table_data_paths = HashMap::new();
-            for schema in catalog.list_schemas() {
-                for table in schema.list_tables() {
-                    if let Some(table_id) = table.id() {
-                        table_data_paths.insert(table_id, table.data_path(&data_path));
+        let store = self.conn.store();
+        let snapshots = match dry_run {
+            DryRun::Yes => store.expirable_snapshots(filter).await?,
+            DryRun::No => {
+                // The store requires the paths of all tables to schedule their files for deletion
+                let latest_snapshot = self.conn.snapshot(SnapshotAccess::Write).await?;
+                let catalog = latest_snapshot.catalog().await?;
+                let data_path = self.conn.metadata().data_path();
+                let mut table_data_paths = HashMap::new();
+                for schema in catalog.list_schemas() {
+                    for table in schema.list_tables() {
+                        if let Some(table_id) = table.id() {
+                            table_data_paths.insert(table_id, table.data_path(&data_path));
+                        }
                     }
                 }
+                let paths = ExpirationPaths {
+                    data_path,
+                    table_data_paths,
+                };
+                store.expire_snapshots(filter, paths).await?
             }
-            Some(ExpirationPaths {
-                data_path,
-                table_data_paths,
-            })
-        } else {
-            None
         };
-
-        let snapshots = self.conn.store().expire_snapshots(filter, paths).await?;
         Ok(snapshots.into_iter().map(SnapshotMetadata::from).collect())
     }
 }

@@ -325,7 +325,7 @@ impl Table {
             .table(self.id)?
             .data_path(&self.conn.metadata().data_path());
         scan::scan_table(
-            self.conn.store().as_ref(),
+            self.conn.store(),
             self.id,
             snapshot,
             self.conn.snapshot_cache(),

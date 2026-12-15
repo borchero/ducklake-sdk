@@ -553,7 +553,7 @@ impl Transaction<'_> {
 /* ------------------------------------------- ERRORS ------------------------------------------ */
 
 /// Turn an error of the database driver into an error of the catalog store.
-pub(crate) fn driver_error(error: sqlx::Error) -> DucklakeError {
+fn driver_error(error: sqlx::Error) -> DucklakeError {
     DucklakeError::CatalogStore(CatalogStoreError::new(error))
 }
 
@@ -586,9 +586,8 @@ pub(crate) fn is_unique_violation(error: &DucklakeError) -> bool {
 pub(crate) fn is_unique_violation_of(error: &DucklakeError, table: &str) -> bool {
     // NOTE: The message of all supported databases contains the name of the table (or of the
     //  constraint, which includes the table name).
-    as_database_error(error).is_some_and(|error| {
-        error.kind() == sqlx::error::ErrorKind::UniqueViolation && error.message().contains(table)
-    })
+    is_unique_violation(error)
+        && as_database_error(error).is_some_and(|error| error.message().contains(table))
 }
 
 /* ------------------------------------------ LOGGING ------------------------------------------ */
