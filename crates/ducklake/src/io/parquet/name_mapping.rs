@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use arrow_schema::{DataType as ArrowType, Field, Fields, Schema};
 
 use crate::{
+    Bound,
     Column,
     DataFileStatistics,
     DataType,
@@ -50,8 +51,8 @@ pub(crate) fn map_statistics_by_name(
         let stats = FileColumnStats {
             size_bytes: None,
             null_count: Some(null_count),
-            min_value: value.clone(),
-            max_value: value,
+            min: value.clone().map(Bound::exact),
+            max: value.map(Bound::exact),
             contains_nan: None,
         };
         statistics.column_stats.insert(entry.target_field_id, stats);

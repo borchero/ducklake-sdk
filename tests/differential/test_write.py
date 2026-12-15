@@ -60,7 +60,12 @@ _BUCKET_PARTITION_IGNORED_COLUMNS = {
             "VARCHAR",
             [f"item-{i}" for i in range(100)],
             lambda v: f"'{v}'",
-            {},
+            # NOTE: Polars truncates string statistics without recording whether they are exact,
+            #  hence, `ducklake-sdk` must consider them inexact.
+            {
+                "ducklake_table_column_stats": ["min_is_exact", "max_is_exact"],
+                "ducklake_file_column_stats": ["min_is_exact", "max_is_exact"],
+            },
             id="varchar",
         ),
         pytest.param(

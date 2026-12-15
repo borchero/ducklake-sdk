@@ -97,6 +97,18 @@ impl PartialOrd for Value {
     }
 }
 
+impl Value {
+    /// Whether statistics bounds of this value's type are always exact, i.e. never truncated
+    /// like strings may be.
+    pub(crate) fn has_exact_bounds(&self) -> bool {
+        use Value::*;
+        !matches!(
+            self,
+            Interval(_) | Varchar(_) | Blob(_) | Json(_) | List(_) | Struct(_) | Map(_)
+        )
+    }
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /*                                             TESTS                                             */
 /* --------------------------------------------------------------------------------------------- */

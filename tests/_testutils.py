@@ -128,15 +128,7 @@ _IGNORED_COLUMNS: dict[str, list[str]] = {
     "ducklake_schema": ["schema_uuid"],
     "ducklake_table": ["table_uuid"],
     "ducklake_data_file": ["path", "file_order", "file_size_bytes", "footer_size"],
-    # NOTE: The SDK does not (yet) record whether min/max statistics are exact and leaves the
-    #  `{min,max}_is_exact` columns empty, i.e. marks the exactness of bounds as unknown.
-    "ducklake_file_column_stats": [
-        "column_size_bytes",
-        "value_count",
-        "min_is_exact",
-        "max_is_exact",
-    ],
-    "ducklake_table_column_stats": ["min_is_exact", "max_is_exact"],
+    "ducklake_file_column_stats": ["column_size_bytes", "value_count"],
     "ducklake_table_stats": ["file_size_bytes"],
     "ducklake_files_scheduled_for_deletion": ["path", "schedule_start"],
 }

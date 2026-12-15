@@ -4,7 +4,7 @@ use crate::catalog::{ColumnRef, SchemaRef, TableRef};
 use crate::spec::*;
 use crate::transaction::transaction_changes::TagChange;
 use crate::transaction::{CommitState, TransactionChanges};
-use crate::{DucklakeResult, Value, db, io};
+use crate::{Bound, DucklakeResult, Value, db, io};
 
 /* --------------------------------------------------------------------------------------------- */
 /*                                             TABLE                                             */
@@ -331,7 +331,11 @@ pub(crate) async fn add_table_column(
                 Value::Float64(value) => value.is_nan(),
                 _ => false,
             }));
-            stats.update_bounds(value, value);
+            stats.update_bounds(
+                value.cloned().map(Bound::exact),
+                value.cloned().map(Bound::exact),
+                value.is_some(),
+            );
             changes
                 .written_columns
                 .entry(table_id)

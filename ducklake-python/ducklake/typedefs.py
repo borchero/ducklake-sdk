@@ -677,12 +677,16 @@ class ColumnStats:
         size_bytes: int | None = None,
         min_value: Value | None = None,
         max_value: Value | None = None,
+        min_is_exact: bool | None = None,
+        max_is_exact: bool | None = None,
         null_count: int | None = None,
         contains_nan: bool | None = None,
     ) -> None:
         self.size_bytes = size_bytes
         self.min_value = min_value
         self.max_value = max_value
+        self.min_is_exact = min_is_exact
+        self.max_is_exact = max_is_exact
         self.null_count = null_count
         self.contains_nan = contains_nan
 
@@ -691,6 +695,8 @@ class ColumnStats:
             f"ColumnStats(size_bytes={self.size_bytes}, "
             f"min_value={self.min_value!r}, "
             f"max_value={self.max_value!r}, "
+            f"min_is_exact={self.min_is_exact}, "
+            f"max_is_exact={self.max_is_exact}, "
             f"null_count={self.null_count}, "
             f"contains_nan={self.contains_nan})"
         )

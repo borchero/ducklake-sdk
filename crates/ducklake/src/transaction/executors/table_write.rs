@@ -8,7 +8,7 @@ use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as Arr
 use crate::catalog::TableRef;
 use crate::spec::*;
 use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
-use crate::{ArrayColumnStats, DucklakeResult, db, io};
+use crate::{ArrayColumnStats, Bound, DucklakeResult, db, io};
 
 /* ------------------------------------------- FILES ------------------------------------------- */
 
@@ -122,12 +122,12 @@ pub(crate) async fn write_table_data(
                 column_size_bytes: stats.size_bytes.map(|s| s as i64),
                 value_count: None, // TODO: Populate this by updating DataFile
                 null_count: stats.null_count.map(|c| c as i64),
-                min_value: stats.min_value.as_ref().map(|v| v.to_string()),
-                max_value: stats.max_value.as_ref().map(|v| v.to_string()),
+                min_value: stats.min.as_ref().map(|bound| bound.value.to_string()),
+                max_value: stats.max.as_ref().map(|bound| bound.value.to_string()),
                 contains_nan: stats.contains_nan,
                 extra_stats: None, // TODO: Support extra stats
-                min_is_exact: None,
-                max_is_exact: None,
+                min_is_exact: stats.min.as_ref().map(|bound| bound.is_exact),
+                max_is_exact: stats.max.as_ref().map(|bound| bound.is_exact),
             };
             files.column_stats.push(ducklake_column_stat);
         }
@@ -300,8 +300,11 @@ async fn update_table_stats_from_file(
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
         stats.update_bounds(
-            column_stats.min_value.as_ref(),
-            column_stats.max_value.as_ref(),
+            column_stats.min.clone(),
+            column_stats.max.clone(),
+            column_stats
+                .null_count
+                .is_none_or(|c| c < data_file.num_rows),
         );
     }
     Ok(())
@@ -322,9 +325,11 @@ async fn update_table_stats_from_inline_data(
 
         stats.update_contains_null(column_stats.null_count.map(|c| c > 0));
         stats.update_contains_nan(column_stats.contains_nan);
+        // NOTE: The bounds of inline data are computed from all values and, thus, exact.
         stats.update_bounds(
-            column_stats.min_value.as_ref(),
-            column_stats.max_value.as_ref(),
+            column_stats.min_value.clone().map(Bound::exact),
+            column_stats.max_value.clone().map(Bound::exact),
+            column_stats.null_count.is_none_or(|c| c < num_rows),
         );
     }
     Ok(())
