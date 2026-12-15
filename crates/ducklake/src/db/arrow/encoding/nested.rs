@@ -32,7 +32,9 @@ impl<E: TypeEncoder> LargeListArrayExtractor<E> {
         let offsets = self.array.value_offsets();
         let start = offsets[row_idx] as usize;
         let end = offsets[row_idx + 1] as usize;
-        let elements = (start..end).map(|i| self.inner.extract_text(i)).collect();
+        let elements = (start..end)
+            .map(|i| self.inner.extract_element(i))
+            .collect();
         Some(elements)
     }
 }
@@ -47,6 +49,10 @@ impl<E: TypeEncoder> ArrayExtractor<E> for LargeListArrayExtractor<E> {
 
     fn extract_text(&self, row_idx: usize) -> Option<String> {
         self.items(row_idx).map(|v| v.format())
+    }
+
+    fn extract_element(&self, row_idx: usize) -> Element {
+        ArrayExtractor::<E>::extract_text(self, row_idx).map_or(Element::Null, Element::Nested)
     }
 }
 
@@ -82,7 +88,7 @@ impl<E: TypeEncoder> StructArrayExtractor<E> {
         let entries = self
             .children
             .iter()
-            .map(|(name, child)| (name.clone(), child.extract_text(row_idx)))
+            .map(|(name, child)| (name.clone(), child.extract_element(row_idx)))
             .collect();
         Some(entries)
     }
@@ -98,6 +104,10 @@ impl<E: TypeEncoder> ArrayExtractor<E> for StructArrayExtractor<E> {
 
     fn extract_text(&self, row_idx: usize) -> Option<String> {
         self.entries(row_idx).map(|v| v.format())
+    }
+
+    fn extract_element(&self, row_idx: usize) -> Element {
+        ArrayExtractor::<E>::extract_text(self, row_idx).map_or(Element::Null, Element::Nested)
     }
 }
 
@@ -135,8 +145,8 @@ impl<E: TypeEncoder> MapArrayExtractor<E> {
         let end = offsets[row_idx + 1] as usize;
         let entries = (start..end)
             .map(|i| {
-                let key = self.key_encoder.extract_text(i);
-                let value = self.value_encoder.extract_text(i);
+                let key = self.key_encoder.extract_element(i);
+                let value = self.value_encoder.extract_element(i);
                 (key, value)
             })
             .collect();
@@ -154,5 +164,9 @@ impl<E: TypeEncoder> ArrayExtractor<E> for MapArrayExtractor<E> {
 
     fn extract_text(&self, row_idx: usize) -> Option<String> {
         self.formatted(row_idx).map(|v| v.format())
+    }
+
+    fn extract_element(&self, row_idx: usize) -> Element {
+        ArrayExtractor::<E>::extract_text(self, row_idx).map_or(Element::Null, Element::Nested)
     }
 }

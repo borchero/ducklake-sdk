@@ -12,14 +12,7 @@ import ducklake as dl
 @pytest.mark.parametrize(
     "directory",
     [
-        pytest.param(
-            "",
-            id="plain",
-            marks=pytest.mark.xfail(
-                reason="Statistics of columns missing from a file are not yet recorded.",
-                strict=True,
-            ),
-        ),
+        pytest.param("", id="plain"),
         pytest.param("part=a%20b", id="hive_partition"),
     ],
 )
