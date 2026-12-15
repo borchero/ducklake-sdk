@@ -59,9 +59,12 @@ impl PyTable {
     }
 
     #[getter]
-    pub fn metadata(&self, py: Python) -> PyResult<Wrap<TableMetadata>> {
-        let metadata = block_on(py, self.0.metadata()).map_err(error::into_pyerr)?;
-        Ok(metadata.into())
+    pub fn metadata<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let skip_stats_columns =
+            block_on(py, self.0.skip_stats_columns()).map_err(error::into_pyerr)?;
+        let metadata = Wrap(self.0.metadata()).into_pyobject(py)?;
+        metadata.set_item("skip_stats_columns", skip_stats_columns)?;
+        Ok(metadata)
     }
 
     pub fn rename(&mut self, py: Python, new_name: &str) -> PyResult<()> {

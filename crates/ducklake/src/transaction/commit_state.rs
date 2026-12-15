@@ -2,7 +2,14 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::caches::{Metadata, NameMappingCache, NameMappingKey, SnapshotInfo, TableStats};
+use crate::caches::{
+    Metadata,
+    NameMappingCache,
+    NameMappingKey,
+    SnapshotInfo,
+    TableMetadata,
+    TableStats,
+};
 use crate::catalog::{Catalog, ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
 use crate::spec::{DucklakeSnapshot, SpecVersion};
 use crate::{DucklakeResult, NameMapping, db};
@@ -201,10 +208,10 @@ impl<'a> CommitState<'a> {
         file_id
     }
 
-    pub(crate) fn data_inlining_row_limit(&self, table_ref: TableRef) -> u64 {
+    pub(crate) fn table_metadata(&self, table_ref: TableRef) -> TableMetadata {
         let table = self.catalog.table(table_ref).into_ok();
         self.metadata
-            .data_inlining_row_limit(table.parent_schema().id(), table.id())
+            .table_metadata(table.parent_schema().id(), table.id())
     }
 
     pub(crate) fn skip_stats_field_ids(&self, table_ref: TableRef) -> Vec<i64> {

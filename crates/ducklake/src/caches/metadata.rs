@@ -78,9 +78,6 @@ pub struct TableMetadata {
     pub auto_compact: bool,
     /// Whether to sort data by the table's sort key when inserting it.
     pub sort_on_insert: bool,
-    /// Names of the top-level columns for which no value statistics (i.e. bounds and NaN
-    /// presence) are collected. This also applies to all descendants of these columns.
-    pub skip_stats_columns: Vec<String>,
 }
 
 // Defaults taken from https://ducklake.select/docs/stable/duckdb/usage/configuration#ducklake-specific-configuration
@@ -187,15 +184,16 @@ impl Metadata {
             .unwrap_or(DEFAULT_DELETE_OLDER_THAN)
     }
 
-    /// Get the metadata of a table, resolving column references against the table's schema.
     pub(crate) fn table_metadata(
         &self,
         schema_id: Option<i64>,
         table_id: Option<i64>,
-        schema: &crate::Schema,
     ) -> TableMetadata {
         TableMetadata {
-            data_inlining_row_limit: self.data_inlining_row_limit(schema_id, table_id),
+            data_inlining_row_limit: self
+                .get_key(spec::metadata::DATA_INLINING_ROW_LIMIT, schema_id, table_id)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(DEFAULT_DATA_INLINING_ROW_LIMIT),
             target_file_size: self
                 .get_key(spec::metadata::TARGET_FILE_SIZE, schema_id, table_id)
                 .and_then(|s| s.parse().ok())
@@ -247,31 +245,12 @@ impl Metadata {
                 .get_key(spec::metadata::SORT_ON_INSERT, schema_id, table_id)
                 .map(|s| s == "true")
                 .unwrap_or(DEFAULT_SORT_ON_INSERT),
-            skip_stats_columns: self
-                .skip_stats_field_ids(table_id)
-                .into_iter()
-                .filter_map(|field_id| {
-                    schema
-                        .columns
-                        .values()
-                        .find(|column| column.field_id == Some(field_id))
-                        .map(|column| column.name.clone())
-                })
-                .collect(),
         }
     }
 
-    pub(crate) fn data_inlining_row_limit(
-        &self,
-        schema_id: Option<i64>,
-        table_id: Option<i64>,
-    ) -> u64 {
-        self.get_key(spec::metadata::DATA_INLINING_ROW_LIMIT, schema_id, table_id)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_DATA_INLINING_ROW_LIMIT)
-    }
-
-    /// Get the field IDs of the top-level columns for which no value statistics are collected.
+    /// Get the field IDs of the top-level columns of a table for which no value statistics (i.e.
+    /// bounds and NaN presence) are collected. This also applies to all descendants of these
+    /// columns.
     pub(crate) fn skip_stats_field_ids(&self, table_id: Option<i64>) -> Vec<i64> {
         self.get_key(spec::metadata::SKIP_STATS_COLUMNS, None, table_id)
             .and_then(|s| parse_field_ids(s).ok())

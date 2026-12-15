@@ -189,7 +189,7 @@ pub(crate) fn create_inlined_data_table(
     dialect: db::Dialect,
 ) {
     // Without inlining, storage is created lazily on the first explicit inline write.
-    if state.data_inlining_row_limit(*table_ref) == 0 {
+    if state.table_metadata(*table_ref).data_inlining_row_limit == 0 {
         return;
     }
 

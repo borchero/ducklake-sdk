@@ -101,11 +101,25 @@ impl Table {
     }
 
     /// Get the metadata set on this table.
-    pub async fn metadata(&self) -> DucklakeResult<TableMetadata> {
-        let snapshot = self.conn.current_snapshot();
-        let schema = snapshot.catalog().await?.table(self.id)?.schema();
+    pub fn metadata(&self) -> TableMetadata {
         let meta = self.conn.metadata();
-        Ok(meta.table_metadata(Some(self.schema_id), Some(self.id), &schema))
+        meta.table_metadata(Some(self.schema_id), Some(self.id))
+    }
+
+    /// Get the names of the top-level columns for which no value statistics (i.e. bounds and NaN
+    /// presence) are collected.
+    pub async fn skip_stats_columns(&self) -> DucklakeResult<Vec<String>> {
+        let field_ids = self.conn.metadata().skip_stats_field_ids(Some(self.id));
+        if field_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let snapshot = self.conn.current_snapshot();
+        let catalog = snapshot.catalog().await?;
+        let table = catalog.table(self.id)?;
+        Ok(field_ids
+            .into_iter()
+            .filter_map(|field_id| Some(table.column(field_id).ok()?.name().to_string()))
+            .collect())
     }
 
     /// Get the Arrow schema of the table.
@@ -165,7 +179,7 @@ impl Table {
         let table = catalog.table(self.id)?;
 
         let meta = self.conn.metadata();
-        let metadata = meta.table_metadata(Some(self.schema_id), Some(self.id), &table.schema());
+        let metadata = meta.table_metadata(Some(self.schema_id), Some(self.id));
         let data_path = table.data_path(&meta.data_path());
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
         let supports_inlining = self

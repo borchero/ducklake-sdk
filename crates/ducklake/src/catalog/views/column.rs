@@ -131,6 +131,10 @@ impl<'a, C: Deref<Target = Catalog>> ColumnView<'a, C> {
         self.inner().id
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.inner().name
+    }
+
     pub(crate) fn info(&self) -> crate::Column {
         self.table()
             .columns
