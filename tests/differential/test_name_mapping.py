@@ -49,4 +49,3 @@ def test_match_reference_add_data_files(
 
     # Assert
     assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
-
