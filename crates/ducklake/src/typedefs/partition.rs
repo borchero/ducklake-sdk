@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::spec::{SpecVersion, VersionedFeature};
 use crate::{DucklakeError, DucklakeResult};
 
 #[derive(Debug, Clone)]
@@ -41,6 +42,35 @@ pub enum PartitionTransform {
     Day,
     /// Extract the hour from a timestamp value.
     Hour,
+    /// Compute the number of years since the Unix epoch of a date or timestamp value.
+    EpochYear,
+    /// Compute the number of months since the Unix epoch of a date or timestamp value.
+    EpochMonth,
+    /// Compute the number of days since the Unix epoch of a date or timestamp value.
+    EpochDay,
+    /// Compute the number of hours since the Unix epoch of a date or timestamp value.
+    EpochHour,
+}
+
+impl VersionedFeature for PartitionTransform {
+    fn since(&self) -> SpecVersion {
+        match self {
+            PartitionTransform::Identity
+            | PartitionTransform::Bucket(_)
+            | PartitionTransform::Year
+            | PartitionTransform::Month
+            | PartitionTransform::Day
+            | PartitionTransform::Hour => SpecVersion::V1_0,
+            PartitionTransform::EpochYear
+            | PartitionTransform::EpochMonth
+            | PartitionTransform::EpochDay
+            | PartitionTransform::EpochHour => SpecVersion::V1_1,
+        }
+    }
+
+    fn describe(&self) -> String {
+        format!("the {self} partition transform")
+    }
 }
 
 impl FromStr for PartitionTransform {
@@ -55,6 +85,10 @@ impl FromStr for PartitionTransform {
             "month" => Ok(PartitionTransform::Month),
             "day" => Ok(PartitionTransform::Day),
             "hour" => Ok(PartitionTransform::Hour),
+            "epoch_year" => Ok(PartitionTransform::EpochYear),
+            "epoch_month" => Ok(PartitionTransform::EpochMonth),
+            "epoch_day" => Ok(PartitionTransform::EpochDay),
+            "epoch_hour" => Ok(PartitionTransform::EpochHour),
             _ => {
                 if let Some(caps) = RE_DECIMAL.captures(s) {
                     let num_buckets = caps[1]
@@ -78,6 +112,10 @@ impl Display for PartitionTransform {
             PartitionTransform::Month => "month",
             PartitionTransform::Day => "day",
             PartitionTransform::Hour => "hour",
+            PartitionTransform::EpochYear => "epoch_year",
+            PartitionTransform::EpochMonth => "epoch_month",
+            PartitionTransform::EpochDay => "epoch_day",
+            PartitionTransform::EpochHour => "epoch_hour",
         };
         write!(f, "{}", s)
     }
@@ -100,22 +138,16 @@ mod tests {
     #[case("month")]
     #[case("day")]
     #[case("hour")]
+    #[case("epoch_year")]
+    #[case("epoch_month")]
+    #[case("epoch_day")]
+    #[case("epoch_hour")]
     #[case("bucket(16)")]
     #[case("bucket(1)")]
     #[case("bucket(4294967295)")]
     fn test_partition_transform_roundtrip(#[case] input: &str) {
         let parsed: PartitionTransform = input.parse().unwrap();
         assert_eq!(parsed.to_string(), input);
-    }
-
-    #[rstest]
-    #[case("identity", matches!(PartitionTransform::Identity, _))]
-    #[case("year", matches!(PartitionTransform::Year, _))]
-    #[case("month", matches!(PartitionTransform::Month, _))]
-    #[case("day", matches!(PartitionTransform::Day, _))]
-    #[case("hour", matches!(PartitionTransform::Hour, _))]
-    fn test_partition_transform_simple_parse(#[case] input: &str, #[case] _marker: bool) {
-        assert!(input.parse::<PartitionTransform>().is_ok());
     }
 
     #[test]
@@ -147,6 +179,10 @@ mod tests {
     #[case(PartitionTransform::Month, "month")]
     #[case(PartitionTransform::Day, "day")]
     #[case(PartitionTransform::Hour, "hour")]
+    #[case(PartitionTransform::EpochYear, "epoch_year")]
+    #[case(PartitionTransform::EpochMonth, "epoch_month")]
+    #[case(PartitionTransform::EpochDay, "epoch_day")]
+    #[case(PartitionTransform::EpochHour, "epoch_hour")]
     #[case(PartitionTransform::Bucket(8), "bucket(8)")]
     fn test_partition_transform_display(
         #[case] transform: PartitionTransform,

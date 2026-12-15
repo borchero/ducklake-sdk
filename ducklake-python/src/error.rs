@@ -28,7 +28,7 @@ pub(crate) fn into_pyerr(error: DucklakeError) -> PyErr {
         CatalogAlreadyInitialized => AlreadyInitializedError::new_err(
             "catalog is already initialized, call `ducklake.connect()` instead",
         ),
-        OutdatedVersion(_, _) | CatalogVersionChanged { .. } => {
+        OutdatedVersion(_, _) | CatalogVersionChanged { .. } | UnsupportedByVersion { .. } => {
             OutdatedVersionError::new_err(error.to_string())
         }
         AlreadyExists { .. } => AlreadyExistsError::new_err(error.to_string()),

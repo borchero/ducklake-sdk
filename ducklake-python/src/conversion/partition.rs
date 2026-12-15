@@ -34,13 +34,10 @@ impl<'py> IntoPyObject<'py> for Wrap<PartitionColumn> {
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Bound<'py, Self::Target>, Self::Error> {
-        let (transform_str, num_buckets): (Option<&str>, Option<u32>) = match self.0.transform {
+        let (transform_str, num_buckets) = match self.0.transform {
             PartitionTransform::Identity => (None, None),
-            PartitionTransform::Bucket(n) => (Some("bucket"), Some(n)),
-            PartitionTransform::Year => (Some("year"), None),
-            PartitionTransform::Month => (Some("month"), None),
-            PartitionTransform::Day => (Some("day"), None),
-            PartitionTransform::Hour => (Some("hour"), None),
+            PartitionTransform::Bucket(n) => (Some("bucket".to_string()), Some(n)),
+            transform => (Some(transform.to_string()), None),
         };
         let tuple = (self.0.column, transform_str, num_buckets);
         tuple.into_pyobject(py)
