@@ -20,7 +20,8 @@ pub(in crate::db) struct SqliteDialect;
 
 pub(super) fn column_type_for_data_type(data_type: &DataType) -> ColumnType {
     match data_type {
-        DataType::Boolean
+        DataType::Null
+        | DataType::Boolean
         | DataType::Int8
         | DataType::Int16
         | DataType::Int32

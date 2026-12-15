@@ -178,6 +178,7 @@ impl<'a> Transaction<'a> {
             .and_then(|schema| schema.id());
         for column in &columns {
             self.check_column_name_not_reserved(&column.name, schema_id, None)?;
+            self.spec_version.check_supports(&column.dtype)?;
         }
         self.check_partitioning_supported(partition_columns.as_deref())?;
 
@@ -722,6 +723,7 @@ impl<'a> Transaction<'a> {
         if parent_path.as_ref().is_empty() {
             self.check_table_column_name_not_reserved(table_name, &column.name)?;
         }
+        self.spec_version.check_supports(&column.dtype)?;
         let mut table = Arc::make_mut(&mut self.catalog).table_mut(table_name)?;
         table.ensure_next_column_id(&self.pool).await?;
         let (parent_column_ref, column_refs) =

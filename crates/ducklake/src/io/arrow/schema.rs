@@ -183,7 +183,13 @@ fn match_column(
                 *sorted,
             )?))
         }
-        (ArrowType::Null, _) => Ok(arrow_array::new_null_array(target.data_type(), array.len())),
+        // NOTE: Writers that cannot represent Arrow's null type provide all-null arrays of
+        //  another type, e.g. DuckDB's INT32 columns in Parquet.
+        (ArrowType::Null, _) | (_, DataType::Null)
+            if array.logical_null_count() == array.len() =>
+        {
+            Ok(arrow_array::new_null_array(target.data_type(), array.len()))
+        }
         _ => {
             let source = Column::try_from(field)?;
             if source.dtype.can_read_as(&column.dtype) {

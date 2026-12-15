@@ -271,6 +271,81 @@ def test_write_parquet_inline(
     assert not table_column_stats[2]["contains_null"]
 
 
+@pytest.fixture(
+    params=[
+        0,
+        pytest.param(
+            10,
+            marks=pytest.mark.skip_config(
+                catalog="mysql", reason="Data inlining is not yet supported for MySQL."
+            ),
+        ),
+    ],
+    ids=["inlining-disabled", "inlining-enabled"],
+)
+def data_inlining_row_limit(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> int:
+    ducklake.set_metadata(data_inlining_row_limit=request.param)
+    return request.param
+
+
+_POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
+    reason="Polars exports null arrays with a buffer that Arrow-rs rejects.", strict=True
+)
+
+
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+def test_write_polars_null_types(
+    request: pytest.FixtureRequest, ducklake: dl.Ducklake, data_inlining_row_limit: int
+) -> None:
+    # Arrange
+    if data_inlining_row_limit > 0:
+        request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
+    table = ducklake.create_table(
+        "test",
+        {
+            "x": dl.Int64(),
+            "n": dl.Null(),
+            "l": dl.List(dl.Null()),
+            "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
+        },
+    )
+    df = pl.DataFrame(
+        {
+            "x": [1, 2],
+            "n": [None, None],
+            "l": [[None, None], None],
+            "s": [{"n": None, "i": 1}, None],
+        },
+        schema=pl.Schema(table.schema),
+    )
+
+    # Act
+    table.write_polars(df)
+
+    # Assert
+    assert_frame_equal(table.read_polars().sort("x"), df)
+
+
+@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+def test_read_polars_promoted_null_type(
+    request: pytest.FixtureRequest,
+    ducklake: dl.Ducklake,
+    data_inlining_row_limit: int,
+) -> None:
+    # Arrange
+    if data_inlining_row_limit > 0:
+        request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
+    table = ducklake.create_table("test", {"n": dl.Null()})
+    table.write_polars(pl.DataFrame({"n": [None, None]}))
+    table.update_column_dtype("n", dl.Varchar())
+
+    # Act
+    df = table.read_polars()
+
+    # Assert
+    assert_frame_equal(df, pl.DataFrame({"n": [None, None]}, schema={"n": pl.String}))
+
+
 # ------------------------------------------ PARTITIONS ----------------------------------------- #
 
 

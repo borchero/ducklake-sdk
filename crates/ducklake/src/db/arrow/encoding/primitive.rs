@@ -82,6 +82,21 @@ primitive_extractor! {TimestampTzArrayExtractor, arrow_array::TimestampMicroseco
 primitive_extractor! {IntervalArrayExtractor, arrow_array::IntervalMonthDayNanoArray, Interval, encode_interval}
 primitive_extractor! {UuidArrayExtractor, arrow_array::FixedSizeBinaryArray, Uuid, encode_uuid}
 
+/* -------------------------------------------- NULL ------------------------------------------- */
+
+pub(super) struct NullArrayExtractor;
+
+impl<E: TypeEncoder> ArrayExtractor<E> for NullArrayExtractor {
+    fn extract(&self, args: &mut E::Arguments, _row_idx: usize) -> DucklakeResult<()> {
+        args.add(E::encode_i32(None)).map_err(sqlx::Error::Encode)?;
+        Ok(())
+    }
+
+    fn extract_text(&self, _row_idx: usize) -> String {
+        literals::format(None::<&i32>)
+    }
+}
+
 /* ------------------------------------------ DECIMAL ------------------------------------------ */
 
 pub(super) struct DecimalArrayExtractor {

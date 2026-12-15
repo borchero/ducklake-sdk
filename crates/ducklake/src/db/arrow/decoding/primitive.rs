@@ -47,6 +47,33 @@ macro_rules! impl_array_appender_into_physical {
     };
 }
 
+/* -------------------------------------------- NULL ------------------------------------------- */
+
+#[derive(Default)]
+pub(in crate::db) struct NullArrayAppender {
+    len: usize,
+}
+
+impl<D: TypeDecoder> ArrayAppender<D> for NullArrayAppender {
+    fn append(&mut self, _row: &D::Row, _name: &str) -> DucklakeResult<()> {
+        self.len += 1;
+        Ok(())
+    }
+
+    fn append_text(&mut self, _text: &str) -> DucklakeResult<()> {
+        self.len += 1;
+        Ok(())
+    }
+
+    fn append_null(&mut self) {
+        self.len += 1;
+    }
+
+    fn finish(&mut self) -> ArrayRef {
+        Arc::new(arrow_array::NullArray::new(std::mem::take(&mut self.len)))
+    }
+}
+
 /* ----------------------------------------- PRIMITIVES ---------------------------------------- */
 
 macro_rules! primitive_appender {

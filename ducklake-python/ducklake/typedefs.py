@@ -246,6 +246,14 @@ class DataType(ABC):
         return self.__class__.__name__.lower()
 
 
+class Null(DataType):
+    """Data type whose values are always null.
+
+    Note:
+        This data type requires catalogs implementing DuckLake v1.1.
+    """
+
+
 class Boolean(DataType):
     """Boolean data type representing true/false values."""
 

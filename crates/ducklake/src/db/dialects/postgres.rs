@@ -21,6 +21,8 @@ pub(in crate::db) struct PostgresDialect;
 
 pub(super) fn column_type_for_data_type(data_type: &DataType) -> ColumnType {
     match data_type {
+        // NOTE: Like DuckDB, NULL columns are stored as integers
+        DataType::Null => ColumnType::Integer,
         DataType::Boolean => ColumnType::Boolean,
         DataType::Int8 => ColumnType::SmallInteger,
         DataType::Int16 => ColumnType::SmallInteger,

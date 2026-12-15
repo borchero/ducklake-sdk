@@ -13,6 +13,7 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
 ) -> DucklakeResult<Box<dyn ArrayAppender<D>>> {
     let column = crate::Column::try_from(field)?;
     let appender: Box<dyn ArrayAppender<D>> = match &column.dtype {
+        DataType::Null => Box::new(NullArrayAppender::default()),
         DataType::Boolean => Box::new(BooleanArrayAppender::new()),
         DataType::Int8 => Box::new(Int8ArrayAppender::new()),
         DataType::Int16 => Box::new(Int16ArrayAppender::new()),

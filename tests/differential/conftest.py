@@ -32,3 +32,14 @@ def reference_duckdb_connection(
         conn.execute("USE memory")
         conn.execute("DETACH my_ducklake")
         conn.close()
+
+
+@pytest.fixture(params=[0, 10], ids=["inlining-disabled", "inlining-enabled"])
+def reference_data_inlining_row_limit(
+    request: pytest.FixtureRequest, reference_duckdb_connection: duckdb.DuckDBPyConnection
+) -> int:
+    limit = request.param
+    reference_duckdb_connection.execute(
+        f"CALL my_ducklake.set_option('data_inlining_row_limit', {limit})"
+    )
+    return limit

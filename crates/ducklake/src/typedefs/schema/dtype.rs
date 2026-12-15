@@ -4,10 +4,12 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::Column;
+use crate::spec::{SpecVersion, VersionedFeature};
 
 /// A DuckLake data type.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataType {
+    Null,
     Boolean,
     Int8,
     Int16,
@@ -50,6 +52,11 @@ pub enum TimestampPrecision {
 }
 
 impl DataType {
+    /// Construct a [`DataType::Null`] value.
+    pub fn null() -> Self {
+        DataType::Null
+    }
+
     /// Construct a [`DataType::Boolean`] value.
     pub fn boolean() -> Self {
         DataType::Boolean
@@ -205,7 +212,11 @@ impl DataType {
         use DataType::*;
 
         // https://ducklake.select/docs/stable/duckdb/usage/schema_evolution#type-promotion
+        // NOTE: Like DuckDB, the variant type is considered nested here.
         matches!(
+            (self, target),
+            (Null, target) if !target.is_nested() && !matches!(target, Null | Variant)
+        ) || matches!(
             (self, target),
             (Int8, Int16 | Int32 | Int64)
                 | (Int16, Int32 | Int64)
@@ -234,17 +245,63 @@ impl DataType {
 
     /// Whether this type can be encoded in an inline data table by the SDK.
     pub(crate) fn supports_data_inlining(&self) -> bool {
+        !matches!(self, DataType::Variant | DataType::Geometry)
+            && self
+                .children()
+                .into_iter()
+                .all(DataType::supports_data_inlining)
+    }
+}
+
+impl DataType {
+    /// The nested types of this type, i.e. the types of its elements, fields, or keys and values.
+    fn children(&self) -> Vec<&DataType> {
         match self {
-            DataType::Variant | DataType::Geometry => false,
-            DataType::List(inner) => inner.dtype.supports_data_inlining(),
-            DataType::Struct(fields) => fields
-                .iter()
-                .all(|field| field.dtype.supports_data_inlining()),
-            DataType::Map(key, value) => {
-                key.dtype.supports_data_inlining() && value.dtype.supports_data_inlining()
-            }
-            _ => true,
+            DataType::List(inner) => vec![&inner.dtype],
+            DataType::Struct(fields) => fields.iter().map(|field| &field.dtype).collect(),
+            DataType::Map(key, value) => vec![&key.dtype, &value.dtype],
+            _ => vec![],
         }
+    }
+
+    /// A human-readable representation of this type including all nested types, e.g. `list[int8]`.
+    fn full_name(&self) -> String {
+        match self {
+            DataType::List(inner) => format!("list[{}]", inner.dtype.full_name()),
+            DataType::Struct(fields) => {
+                let fields = fields
+                    .iter()
+                    .map(|field| format!("{}: {}", field.name, field.dtype.full_name()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("struct[{fields}]")
+            }
+            DataType::Map(key, value) => {
+                format!(
+                    "map[{}, {}]",
+                    key.dtype.full_name(),
+                    value.dtype.full_name()
+                )
+            }
+            _ => self.to_string(),
+        }
+    }
+}
+
+impl VersionedFeature for DataType {
+    fn since(&self) -> SpecVersion {
+        let since = match self {
+            DataType::Null => SpecVersion::V1_1,
+            _ => SpecVersion::V1_0,
+        };
+        self.children()
+            .into_iter()
+            .map(DataType::since)
+            .fold(since, |a, b| if b > a { b } else { a })
+    }
+
+    fn describe(&self) -> String {
+        format!("the {} type", self.full_name())
     }
 }
 
@@ -253,6 +310,7 @@ impl DataType {
     pub(crate) fn parse_primitive(s: &str) -> crate::DucklakeResult<Self> {
         use crate::DataType::*;
         match s {
+            "null" => Ok(Null),
             "boolean" => Ok(Boolean),
             "int8" => Ok(Int8),
             "int16" => Ok(Int16),
@@ -309,6 +367,7 @@ impl Display for DataType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use DataType::*;
         match self {
+            Null => write!(f, "null"),
             Boolean => write!(f, "boolean"),
             Int8 => write!(f, "int8"),
             Int16 => write!(f, "int16"),
@@ -361,6 +420,7 @@ mod tests {
     use super::*;
 
     #[rstest]
+    #[case(DataType::null(), "null")]
     #[case(DataType::boolean(), "boolean")]
     #[case(DataType::int8(), "int8")]
     #[case(DataType::int16(), "int16")]
@@ -430,6 +490,19 @@ mod tests {
     }
 
     #[rstest]
+    #[case(DataType::int8(), DataType::int64(), true)]
+    #[case(DataType::null(), DataType::varchar(), true)]
+    #[case(DataType::null(), DataType::variant(), false)]
+    #[case(DataType::null(), DataType::list(DataType::int32()), false)]
+    fn test_can_promote_to(
+        #[case] source: DataType,
+        #[case] target: DataType,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(source.can_promote_to(&target), expected);
+    }
+
+    #[rstest]
     #[case(DataType::int32(), true)]
     #[case(DataType::list(DataType::int32()), true)]
     #[case(DataType::variant(), false)]
@@ -443,6 +516,36 @@ mod tests {
     #[case(DataType::map(DataType::geometry(), DataType::int32()), false)]
     fn test_supports_data_inlining(#[case] dtype: DataType, #[case] expected: bool) {
         assert_eq!(dtype.supports_data_inlining(), expected);
+    }
+
+    #[rstest]
+    #[case(DataType::int32(), SpecVersion::V1_0, "the int32 type")]
+    #[case(
+        DataType::list(DataType::int32()),
+        SpecVersion::V1_0,
+        "the list[int32] type"
+    )]
+    #[case(DataType::null(), SpecVersion::V1_1, "the null type")]
+    #[case(
+        DataType::list(DataType::null()),
+        SpecVersion::V1_1,
+        "the list[null] type"
+    )]
+    #[case(
+        DataType::struct_(vec![
+            Column::new("a".into(), DataType::int32()),
+            Column::new("b".into(), DataType::map(DataType::int32(), DataType::null())),
+        ]),
+        SpecVersion::V1_1,
+        "the struct[a: int32, b: map[int32, null]] type"
+    )]
+    fn test_versioned_feature(
+        #[case] dtype: DataType,
+        #[case] since: SpecVersion,
+        #[case] description: &str,
+    ) {
+        assert_eq!(dtype.since(), since);
+        assert_eq!(dtype.describe(), description);
     }
 
     #[test]
