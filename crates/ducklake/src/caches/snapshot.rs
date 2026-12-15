@@ -1,19 +1,17 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
-
 use super::catalog::{CatalogCache, LazyCatalog};
 use super::table_stats::{LazyTableStats, TableStatsCache};
+use crate::DucklakeResult;
 use crate::caches::{NameMappingCache, TableStats};
 use crate::catalog::Catalog;
 use crate::spec::*;
-use crate::{DucklakeResult, db};
+use crate::store::{CatalogStore, SchemaVersionSnapshot};
 
 #[derive(Clone)]
 pub(crate) struct SnapshotCache {
-    pool: db::Pool,
-    spec_version: SpecVersion,
+    store: Arc<dyn CatalogStore>,
     catalog_cache: CatalogCache,
     table_stats_cache: TableStatsCache,
     name_mappings: NameMappingCache,
@@ -21,39 +19,28 @@ pub(crate) struct SnapshotCache {
 }
 
 impl SnapshotCache {
-    pub(crate) async fn new(
-        pool: db::Pool,
-        spec_version: SpecVersion,
-        conn: &mut db::Connection,
-        snapshot_info: Option<SnapshotInfo>,
-    ) -> DucklakeResult<Self> {
-        let catalog_cache = CatalogCache::new(pool.clone(), spec_version);
-        let table_stats_cache = TableStatsCache::new(pool.clone());
-        let snapshot_info = match snapshot_info {
-            Some(snapshot_info) => snapshot_info,
-            None => SnapshotInfo::load_latest(conn, spec_version).await?,
-        };
+    /// Create a new cache whose current snapshot is the provided snapshot.
+    pub(crate) fn new(store: Arc<dyn CatalogStore>, snapshot_info: SnapshotInfo) -> Self {
+        let catalog_cache = CatalogCache::new(store.clone());
+        let table_stats_cache = TableStatsCache::new(store.clone());
         let current = Arc::new(Snapshot::new(
             snapshot_info,
             catalog_cache.clone(),
             table_stats_cache.clone(),
         ));
-        let cache = Self {
-            name_mappings: NameMappingCache::new(pool.clone()),
-            pool,
-            spec_version,
+        Self {
+            name_mappings: NameMappingCache::new(store.clone()),
+            store,
             catalog_cache,
             table_stats_cache,
             current: Arc::new(RwLock::new(current)),
-        };
-        Ok(cache)
+        }
     }
 
     /* ------------------------------------------ GET ------------------------------------------ */
 
     pub(crate) async fn get_latest(&self) -> DucklakeResult<Arc<Snapshot>> {
-        let mut conn = self.pool.acquire().await?;
-        let snapshot_info = SnapshotInfo::load_latest(&mut conn, self.spec_version).await?;
+        let snapshot_info = self.store.latest_snapshot().await?.into();
         let snapshot = self.insert_snapshot(snapshot_info);
         Ok(snapshot)
     }
@@ -75,22 +62,25 @@ impl SnapshotCache {
             return Ok(snapshot);
         }
 
-        // Try to find a live snapshot at this schema_version.
-        if let Some(info) =
-            SnapshotInfo::load_for_schema_version(&self.pool, schema_version).await?
+        match self
+            .store
+            .snapshot_for_schema_version(schema_version)
+            .await?
         {
-            return Ok(self.get_snapshot(info));
+            // There is a live snapshot at this schema_version.
+            SchemaVersionSnapshot::Live(snapshot) => Ok(self.get_snapshot(snapshot.into())),
+            // Expiring snapshots prunes all snapshots of a schema version but retains the schema
+            // version itself so older data files (and inlined data tables) can still be projected
+            // through their historical schema. The catalog can be reconstructed from any snapshot
+            // id that falls inside the schema_version's validity range. The synthesized
+            // SnapshotInfo is intentionally not cached: its sentinel `next_catalog_id` /
+            // `next_file_id` / `snapshot_time` are correct for the read path that lands here, but
+            // would be wrong for any cache hit that later reaches the table_stats accessor.
+            SchemaVersionSnapshot::Expired { begin_snapshot } => {
+                let info = SnapshotInfo::synthesize(begin_snapshot, schema_version);
+                Ok(self.new_snapshot(info))
+            }
         }
-
-        // Fall back to ducklake_schema_versions. ducklake_expire_snapshots prunes
-        // ducklake_snapshot but retains ducklake_schema_versions so older data files (and
-        // ducklake_inlined_data_tables) can still be projected through their historical
-        // schema. The synthesized SnapshotInfo is intentionally not cached: its sentinel
-        // `next_catalog_id` / `next_file_id` / `snapshot_time` are correct for the read path
-        // that lands here, but would be wrong for any cache hit that later reaches the
-        // table_stats accessor.
-        let info = SnapshotInfo::synthesize_for_schema_version(&self.pool, schema_version).await?;
-        Ok(self.new_snapshot(info))
     }
 
     /* ----------------------------------------- MODIFY ---------------------------------------- */
@@ -181,136 +171,16 @@ pub(crate) struct SnapshotInfo {
 }
 
 impl SnapshotInfo {
-    async fn load_latest(
-        conn: &mut db::Connection,
-        spec_version: SpecVersion,
-    ) -> DucklakeResult<Self> {
-        #[derive(sqlx::FromRow)]
-        struct LatestSnapshot {
-            #[sqlx(flatten)]
-            snapshot: DucklakeSnapshot,
-            catalog_version: String,
-        }
-
-        // Read the latest snapshot along with the catalog version. The version allows detecting
-        // that the catalog was upgraded by another connection without an additional query.
-        let query = Query::select()
-            .column(Asterisk)
-            .expr_as(
-                Expr::SubQuery(
-                    None,
-                    Box::new(sea_query::SubQueryStatement::SelectStatement(
-                        catalog_version_query(),
-                    )),
-                ),
-                Alias::new("catalog_version"),
-            )
-            .from(ducklake_snapshot::Table)
-            .order_by(
-                ducklake_snapshot::Column::SnapshotId,
-                sea_query::Order::Desc,
-            )
-            .limit(1)
-            .to_owned();
-        let latest: LatestSnapshot = conn.fetch_one(&query).await?;
-        spec_version.check_matches_catalog(&latest.catalog_version)?;
-
-        // Translate into snapshot struct
-        Ok(latest.snapshot.into())
-    }
-
-    pub(crate) async fn load_for_id(
-        conn: &mut db::Connection,
-        snapshot_id: i64,
-    ) -> DucklakeResult<Self> {
-        // Read the snapshot for the given ID
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_snapshot::Table)
-            .and_where(ducklake_snapshot::Column::SnapshotId.col().eq(snapshot_id))
-            .to_owned();
-        let snapshot: DucklakeSnapshot = conn.fetch_one(&query).await?;
-
-        // Translate into snapshot struct
-        Ok(snapshot.into())
-    }
-
-    pub(crate) async fn load_for_timestamp(
-        conn: &mut db::Connection,
-        timestamp: chrono::DateTime<chrono::Utc>,
-    ) -> DucklakeResult<Self> {
-        // Read the most recent snapshot at the provided timestamp
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_snapshot::Table)
-            .and_where(ducklake_snapshot::Column::SnapshotTime.col().lte(timestamp))
-            .order_by(
-                ducklake_snapshot::Column::SnapshotTime,
-                sea_query::Order::Desc,
-            )
-            .limit(1)
-            .to_owned();
-        let snapshot: DucklakeSnapshot = conn.fetch_one(&query).await?;
-
-        // Translate into snapshot struct
-        Ok(snapshot.into())
-    }
-
-    async fn load_for_schema_version(
-        pool: &db::Pool,
-        schema_version: i64,
-    ) -> DucklakeResult<Option<Self>> {
-        // Read the latest live snapshot for the given schema version.
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_snapshot::Table)
-            .and_where(
-                ducklake_snapshot::Column::SchemaVersion
-                    .col()
-                    .eq(schema_version),
-            )
-            .order_by(
-                ducklake_snapshot::Column::SnapshotId,
-                sea_query::Order::Desc,
-            )
-            .limit(1)
-            .to_owned();
-        let snapshot: Option<DucklakeSnapshot> = pool.fetch_optional(&query).await?;
-        Ok(snapshot.map(Into::into))
-    }
-
-    async fn synthesize_for_schema_version(
-        pool: &db::Pool,
-        schema_version: i64,
-    ) -> DucklakeResult<Self> {
-        // Used when ducklake_expire_snapshots has pruned every snapshot at this
-        // schema_version but ducklake_schema_versions still references it. The catalog can be
-        // reconstructed from any snapshot id that falls inside the schema_version's validity
-        // range; we use the earliest begin_snapshot recorded for it.
-        let query = Query::select()
-            .column(ducklake_schema_versions::Column::BeginSnapshot)
-            .from(ducklake_schema_versions::Table)
-            .and_where(
-                ducklake_schema_versions::Column::SchemaVersion
-                    .col()
-                    .eq(schema_version),
-            )
-            .order_by(
-                ducklake_schema_versions::Column::BeginSnapshot,
-                sea_query::Order::Asc,
-            )
-            .limit(1)
-            .to_owned();
-        let (begin_snapshot,): (i64,) = pool.fetch_one(&query).await?;
-
+    /// Synthesize the information for a snapshot which has expired.
+    fn synthesize(id: i64, schema_version: i64) -> Self {
         // Negative next_catalog_id and next_file_id to be abundantly clear these are fake
-        Ok(Self {
-            id: begin_snapshot,
+        Self {
+            id,
             schema_version,
             next_catalog_id: -1,
             next_file_id: -1,
             snapshot_time: chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0).unwrap(),
-        })
+        }
     }
 }
 
@@ -335,27 +205,22 @@ mod tests {
     use std::sync::Arc;
 
     use super::SnapshotCache;
-    use crate::db;
+    use crate::store;
 
     #[rstest::fixture]
     async fn cache() -> SnapshotCache {
-        let pool = db::Pool::new("sqlite://:memory:", &Default::default())
-            .await
-            .unwrap();
-        crate::spec::init_catalog(
-            &pool,
+        let catalog = store::create(
+            "sqlite://:memory:",
+            &Default::default(),
             crate::spec::SpecVersion::LATEST,
-            crate::spec::InitConfig {
+            store::InitConfig {
                 data_path: "file:///tmp/ducklake-cache-test/".to_string(),
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-        let mut conn = pool.acquire().await.unwrap();
-        SnapshotCache::new(pool, crate::spec::SpecVersion::LATEST, &mut conn, None)
-            .await
-            .unwrap()
+        SnapshotCache::new(catalog.store, catalog.snapshot.into())
     }
 
     #[rstest::rstest]

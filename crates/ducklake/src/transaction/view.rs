@@ -5,8 +5,8 @@ use itertools::Itertools;
 
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
-use crate::db::sea_query_ext::CreatableEntity;
 use crate::spec::{DUCKDB_DIALECT, DucklakeViewColumnTag, SpecVersion, VersionedFeature};
+use crate::store::entity::CreatableEntity;
 use crate::{
     DucklakeError,
     DucklakeResult,

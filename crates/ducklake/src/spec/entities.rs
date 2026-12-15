@@ -2,8 +2,7 @@ use ducklake_macros::ducklake_table;
 use sea_query::Iden;
 use strum::IntoEnumIterator;
 
-use super::{INLINED_COLUMN_PREFIX, SpecVersion};
-use crate::db::{UtcDateTime, UuidText, sea_query_ext};
+use super::{INLINED_COLUMN_PREFIX, SpecVersion, UtcDateTime, UuidText};
 
 /// This table describes the columns that are part of a table, including their types, default
 /// values etc.

@@ -1,17 +1,8 @@
 use chrono::{DateTime, Utc};
 use ducklake_macros::ducklake_table;
-use sea_query::Iden;
-#[cfg(feature = "python")]
-use sea_query::{Order, Query};
-use sqlx::error::ErrorKind;
 
 #[cfg(feature = "python")]
-use crate::Ducklake;
-use crate::db::sea_query_ext;
-#[cfg(feature = "python")]
-use crate::db::sea_query_ext::CreateTable;
-use crate::spec::SpecVersion;
-use crate::{DucklakeError, DucklakeResult, db};
+use crate::{Ducklake, DucklakeError, DucklakeResult};
 
 /// The maximum length of a migration name.
 #[cfg(feature = "python")]
@@ -37,10 +28,11 @@ pub struct AppliedMigration {
     pub applied_at: DateTime<Utc>,
 }
 
-/// A migration which is recorded as applied in the same database transaction as a commit.
+/// A migration which is recorded as applied atomically with a commit.
+#[derive(Clone)]
 pub(crate) struct MigrationRecord {
     pub(crate) name: String,
-    batch: i64,
+    pub(crate) batch: i64,
 }
 
 impl MigrationRecord {
@@ -57,39 +49,6 @@ impl MigrationRecord {
             batch,
         })
     }
-
-    /// Insert this migration as applied at the provided time into the table of applied migrations
-    /// as part of the provided database transaction.
-    ///
-    /// Fails with [`DucklakeError::MigrationConflict`] if the migration has already been recorded,
-    /// e.g. by a concurrent run.
-    pub(crate) async fn insert(
-        &self,
-        tx: &mut db::Transaction<'_>,
-        applied_at: DateTime<Utc>,
-        spec_version: SpecVersion,
-    ) -> DucklakeResult<()> {
-        let entity = AppliedMigration {
-            name: self.name.clone(),
-            batch: self.batch,
-            applied_at,
-        };
-        tx.insert_entity(entity, spec_version)
-            .await
-            .map_err(|error| match &error {
-                // NOTE: The message of all supported databases contains the name of the table (or of
-                //  the constraint, which includes the table name).
-                DucklakeError::Database(sqlx::Error::Database(db_error))
-                    if db_error.kind() == ErrorKind::UniqueViolation
-                        && db_error
-                            .message()
-                            .contains(&applied_migration::Table.to_string()) =>
-                {
-                    DucklakeError::MigrationConflict(self.name.clone())
-                }
-                _ => error,
-            })
-    }
 }
 
 #[cfg(feature = "python")]
@@ -99,16 +58,7 @@ impl Ducklake {
     ///
     /// This is idempotent and safe to call concurrently.
     pub async fn ensure_migrations_table(&self) -> DucklakeResult<()> {
-        let mut tx = self.conn.pool().begin().await?;
-        tx.execute(
-            sea_query::Table::create_entity::<AppliedMigration>(
-                tx.dialect(),
-                self.conn.spec_version(),
-            )
-            .if_not_exists(),
-        )
-        .await?;
-        tx.commit().await
+        self.conn.store().ensure_migrations_table().await
     }
 
     /// List all applied migrations ordered by batch and name.
@@ -116,19 +66,6 @@ impl Ducklake {
     /// If the table which records applied migrations does not exist, no migration has been applied
     /// and the result is empty. This never creates the table.
     pub async fn applied_migrations(&self) -> DucklakeResult<Vec<AppliedMigration>> {
-        use applied_migration::Column::*;
-
-        let pool = self.conn.pool();
-        let query = Query::select()
-            .columns([Name, Batch, AppliedAt])
-            .from(applied_migration::Table)
-            .order_by(Batch, Order::Asc)
-            .order_by(Name, Order::Asc)
-            .to_owned();
-        match pool.fetch_all::<AppliedMigration>(&query).await {
-            Ok(migrations) => Ok(migrations),
-            Err(error) if pool.dialect().is_table_not_found_error(&error) => Ok(Vec::new()),
-            Err(error) => Err(error),
-        }
+        self.conn.store().applied_migrations().await
     }
 }

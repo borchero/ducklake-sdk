@@ -8,13 +8,14 @@ use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as Arr
 use crate::caches::TableStats;
 use crate::catalog::TableRef;
 use crate::spec::*;
-use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
-use crate::{ArrayColumnStats, Bound, DucklakeResult, db, io};
+use crate::store::{CatalogChanges, CatalogStore};
+use crate::transaction::{CommitDataFile, CommitInlineData, CommitState};
+use crate::{ArrayColumnStats, Bound, DucklakeResult, io};
 
 /* ------------------------------------------- FILES ------------------------------------------- */
 
 pub(crate) async fn write_table_data(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
     data_files: &Vec<CommitDataFile>,
@@ -141,11 +142,7 @@ pub(crate) async fn write_table_data(
         }
     }
     // Record which table and column statistics need to be persisted.
-    changes
-        .written_columns
-        .entry(table_id)
-        .or_default()
-        .extend(all_column_ids.into_iter().chain(skipped_columns));
+    state.mark_columns_written(table_id, all_column_ids.into_iter().chain(skipped_columns));
 
     Ok(())
 }
@@ -183,10 +180,10 @@ fn flatten_name_mapping(
 /* ---------------------------------------- INLINE DATA ---------------------------------------- */
 
 pub(crate) fn create_inlined_data_table(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
-    dialect: db::Dialect,
+    store: &dyn CatalogStore,
 ) {
     // Without inlining, storage is created lazily on the first explicit inline write.
     if state.table_metadata(*table_ref).data_inlining_row_limit == 0 {
@@ -195,13 +192,13 @@ pub(crate) fn create_inlined_data_table(
 
     let table_id = state.table_id(*table_ref);
     let schema = state.table_schema(*table_ref);
-    if dialect.supports_data_inlining(&schema, state.spec_version()) {
+    if store.supports_data_inlining(&schema) {
         changes.inline_tables.insert(table_id, schema);
     }
 }
 
 pub(crate) async fn write_table_inline_data(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
     inline_data: &Vec<CommitInlineData>,
@@ -281,11 +278,7 @@ pub(crate) async fn write_table_inline_data(
     changes.inline_tables.insert(table_id, schema);
 
     // Record which table and column statistics need to be persisted.
-    changes
-        .written_columns
-        .entry(table_id)
-        .or_default()
-        .extend(all_column_ids.into_iter().chain(skipped_columns));
+    state.mark_columns_written(table_id, all_column_ids.into_iter().chain(skipped_columns));
 
     Ok(())
 }

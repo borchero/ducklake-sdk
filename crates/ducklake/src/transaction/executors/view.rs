@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
+use crate::DucklakeResult;
 use crate::catalog::{SchemaRef, ViewRef};
 use crate::spec::*;
-use crate::transaction::transaction_changes::TagChange;
-use crate::transaction::{CommitState, TransactionChanges};
-use crate::{DucklakeResult, db};
+use crate::store::{CatalogChanges, TagChange};
+use crate::transaction::CommitState;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn create_view<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     schema_ref: &SchemaRef,
     view_ref: &ViewRef,
@@ -24,7 +24,7 @@ pub(crate) fn create_view<'a>(
     // 1/3) Create the view
     let view = DucklakeView {
         view_id,
-        view_uuid: Some(db::UuidText::now_v7()),
+        view_uuid: Some(UuidText::now_v7()),
         begin_snapshot: state.snapshot_id(),
         end_snapshot: None,
         schema_id: state.schema_id(*schema_ref),
@@ -68,7 +68,7 @@ pub(crate) fn create_view<'a>(
 }
 
 pub(crate) fn delete_view<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     view_ref: &ViewRef,
 ) -> DucklakeResult<()> {
@@ -80,7 +80,7 @@ pub(crate) fn delete_view<'a>(
 }
 
 pub(crate) fn add_view_column_tag<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     view_ref: &ViewRef,
     column: &str,
@@ -96,7 +96,7 @@ pub(crate) fn add_view_column_tag<'a>(
 }
 
 pub(crate) fn remove_view_column_tag<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     view_ref: &ViewRef,
     column: &str,

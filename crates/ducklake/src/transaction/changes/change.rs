@@ -4,14 +4,10 @@ use itertools::Itertools;
 
 use super::{AppliedChange, AppliedChangeSet};
 use crate::catalog::{ColumnRef, MacroRef, SchemaRef, TableRef, ViewRef};
-use crate::transaction::{
-    CommitDataFile,
-    CommitInlineData,
-    CommitState,
-    TransactionChanges,
-    executors,
-};
-use crate::{DucklakeError, DucklakeResult, db, io};
+use crate::spec::UuidText;
+use crate::store::{CatalogChanges, CatalogStore};
+use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, executors};
+use crate::{DucklakeError, DucklakeResult, io};
 
 /* ----------------------------------------- CHANGE SET ---------------------------------------- */
 
@@ -171,16 +167,15 @@ impl ChangeSet {
     /// as the current snapshot ID.
     pub(crate) async fn apply(
         &self,
-        changes: &mut TransactionChanges,
+        changes: &mut CatalogChanges,
         state: &mut CommitState<'_>,
-        dialect: db::Dialect,
+        store: &dyn CatalogStore,
     ) -> DucklakeResult<()> {
         // The schema may have changed after inline data was queued. Validate its final schema
         // against the catalog backend before applying any changes.
         for change in &self.changes {
             if let Change::WriteTableInlineData { table_ref, .. } = change
-                && !dialect
-                    .supports_data_inlining(&state.table_schema(*table_ref), state.spec_version())
+                && !store.supports_data_inlining(&state.table_schema(*table_ref))
             {
                 return Err(DucklakeError::InvalidChanges(
                     "cannot inline data for this table; write Parquet files instead".into(),
@@ -196,7 +191,7 @@ impl ChangeSet {
             changes
                 .schema_changed_tables
                 .insert(state.table_id(table_ref));
-            executors::create_inlined_data_table(changes, state, &table_ref, dialect);
+            executors::create_inlined_data_table(changes, state, &table_ref, store);
         }
 
         // Finally, we need to check whether we wrote inline data without writing any data files.
@@ -251,7 +246,7 @@ pub(crate) enum Change {
         schema_ref: SchemaRef,
         parent_ref: Option<SchemaRef>,
         name: crate::QualifiedName,
-        uuid: db::UuidText,
+        uuid: UuidText,
         path: io::DucklakePath,
     },
     DeleteSchema {
@@ -436,7 +431,7 @@ impl Change {
 
     async fn apply<'a>(
         &self,
-        changes: &mut TransactionChanges,
+        changes: &mut CatalogChanges,
         state: &mut CommitState<'a>,
     ) -> DucklakeResult<()> {
         use Change::*;

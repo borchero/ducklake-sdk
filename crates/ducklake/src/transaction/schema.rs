@@ -1,8 +1,8 @@
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
-use crate::db::sea_query_ext::EntityColumn;
-use crate::spec::{SpecVersion, VersionedFeature, ducklake_schema};
-use crate::{DucklakeResult, IntoQualifiedName, QualifiedName, db, io};
+use crate::spec::{SpecVersion, UuidText, VersionedFeature, ducklake_schema};
+use crate::store::entity::EntityColumn;
+use crate::{DucklakeResult, IntoQualifiedName, QualifiedName, io};
 
 /// Schemas nested in other schemas, introduced in DuckLake v1.1.
 struct NestedSchemas;
@@ -45,7 +45,7 @@ impl<'a> Transaction<'a> {
             }
         };
 
-        let uuid = db::UuidText::now_v7();
+        let uuid = UuidText::now_v7();
         let path = path.unwrap_or_else(|| match parent_ref {
             Some(_) => uuid.0.to_string(),
             None => name.name().to_string(),

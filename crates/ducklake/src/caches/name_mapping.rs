@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 use itertools::Itertools;
-use sea_query::{Expr, ExprTrait, JoinType, Query};
 
 use crate::spec::*;
-use crate::{DucklakeError, DucklakeResult, NameMapping, db};
+use crate::store::{CatalogStore, ColumnMappings};
+use crate::{DucklakeError, DucklakeResult, NameMapping};
 
 /// A table's name mapping, compared by content.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -26,7 +26,7 @@ impl NameMappingKey {
 
 #[derive(Clone)]
 pub(crate) struct NameMappingCache {
-    pool: db::Pool,
+    store: Arc<dyn CatalogStore>,
     state: Arc<RwLock<CacheState>>,
 }
 
@@ -39,9 +39,9 @@ struct CacheState {
 }
 
 impl NameMappingCache {
-    pub(super) fn new(pool: db::Pool) -> Self {
+    pub(super) fn new(store: Arc<dyn CatalogStore>) -> Self {
         Self {
-            pool,
+            store,
             state: Arc::new(RwLock::new(CacheState::default())),
         }
     }
@@ -91,68 +91,23 @@ impl NameMappingCache {
         if next_file_id <= loaded_until {
             return Ok(());
         }
-        use ducklake_column_mapping as mappings;
-        use ducklake_name_mapping as names;
+        let ColumnMappings { mappings, names } = self
+            .store
+            .column_mappings(loaded_until..next_file_id)
+            .await?;
 
-        // Filter by ID range rather than ID list to stay within bind parameter limits. A single
-        // left join fetches the mappings along with their names, retaining empty mappings.
-        let query = Query::select()
-            .columns(
-                [
-                    mappings::Column::MappingId,
-                    mappings::Column::TableId,
-                    mappings::Column::Type,
-                ]
-                .map(|column| (mappings::Table, column)),
-            )
-            .columns(
-                [
-                    names::Column::ColumnId,
-                    names::Column::SourceName,
-                    names::Column::TargetFieldId,
-                    names::Column::ParentColumn,
-                    names::Column::IsPartition,
-                ]
-                .map(|column| (names::Table, column)),
-            )
-            .from(mappings::Table)
-            .join(
-                JoinType::LeftJoin,
-                names::Table,
-                Expr::col((mappings::Table, mappings::Column::MappingId))
-                    .equals((names::Table, names::Column::MappingId)),
-            )
-            .and_where(
-                Expr::col((mappings::Table, mappings::Column::MappingId))
-                    .between(loaded_until, next_file_id - 1),
-            )
-            .to_owned();
-        let rows: Vec<MappingRow> = self.pool.fetch_all(&query).await?;
-
-        let mut loaded: HashMap<_, (_, _, Vec<_>)> = HashMap::new();
-        for (
-            mapping_id,
-            table_id,
-            r#type,
-            column_id,
-            source_name,
-            target_field_id,
-            parent_column,
-            is_partition,
-        ) in rows
-        {
-            let (_, _, names) = loaded
-                .entry(mapping_id)
-                .or_insert_with(|| (table_id, r#type, Vec::new()));
-            if let Some(column_id) = column_id {
-                names.push(DucklakeNameMapping {
-                    mapping_id,
-                    column_id,
-                    source_name,
-                    target_field_id,
-                    parent_column,
-                    is_partition,
-                });
+        let mut loaded: HashMap<_, _> = mappings
+            .into_iter()
+            .map(|mapping| {
+                (
+                    mapping.mapping_id,
+                    (mapping.table_id, mapping.r#type, Vec::new()),
+                )
+            })
+            .collect();
+        for name in names {
+            if let Some((_, _, names)) = loaded.get_mut(&name.mapping_id) {
+                names.push(name);
             }
         }
         let loaded = loaded
@@ -177,20 +132,6 @@ impl NameMappingCache {
         Ok(())
     }
 }
-
-/// A `ducklake_column_mapping` row joined with one of its `ducklake_name_mapping` rows, if any:
-/// the mapping's ID, table ID and type, followed by the name's column ID, source name, target
-/// field ID, parent column and Hive partition flag.
-type MappingRow = (
-    i64,
-    i64,
-    Option<String>,
-    Option<i64>,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    Option<bool>,
-);
 
 // DuckLake compares sibling mappings by name, independent of their physical column order.
 fn sort(mapping: &mut [NameMapping]) {

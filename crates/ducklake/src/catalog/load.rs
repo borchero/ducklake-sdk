@@ -2,35 +2,11 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use itertools::Itertools;
-use sea_query::{Asterisk, ExprTrait, Query};
 
 use super::*;
-use crate::db::sea_query_ext::CreatableEntity;
+use crate::io;
 use crate::spec::*;
-use crate::{db, io};
-
-macro_rules! snapshot_query {
-    ($entity:ident, $snapshot_id:expr) => {
-        Query::select()
-            .column(Asterisk)
-            .from($entity::Table)
-            .filter_for_snapshot(
-                $entity::Column::BeginSnapshot.col(),
-                $entity::Column::EndSnapshot.col(),
-                $snapshot_id,
-            )
-            .to_owned()
-    };
-}
-
-// NOTE: DuckDB removes tags by recording them with a NULL value.
-macro_rules! snapshot_query_tags {
-    ($entity:ident, $snapshot_id:expr) => {
-        snapshot_query!($entity, $snapshot_id)
-            .and_where($entity::Column::Value.col().is_not_null())
-            .to_owned()
-    };
-}
+use crate::store::{CatalogEntities, CatalogStore};
 
 impl Catalog {
     /// Create a new, empty catalog.
@@ -46,119 +22,24 @@ impl Catalog {
         }
     }
 
-    /// Load the current catalog from the DuckLake catalog database referenced by the pool, at the
-    /// given snapshot.
-    pub(crate) async fn load(
-        pool: &db::Pool,
-        spec_version: SpecVersion,
-        snapshot_id: i64,
-    ) -> DucklakeResult<Self> {
-        // Fetch all relevant data in parallel. Since we're using snapshot filtering,
-        // we don't need a transaction for consistency - each query filters by the same
-        // snapshot_id which ensures we get a consistent view of the data.
-        let schemas_query = snapshot_query!(ducklake_schema, snapshot_id);
-        let tables_query = snapshot_query!(ducklake_table, snapshot_id);
-        let views_query = snapshot_query!(ducklake_view, snapshot_id);
-        let macros_query = snapshot_query!(ducklake_macro, snapshot_id);
-        let active_macro_ids = macros_query
-            .clone()
-            .clear_selects()
-            .column(ducklake_macro::Column::MacroId)
-            .to_owned();
-        let macro_impls_query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_macro_impl::Table)
-            .and_where(
-                ducklake_macro_impl::Column::MacroId
-                    .col()
-                    .in_subquery(active_macro_ids.clone()),
-            )
-            .to_owned();
-        let macro_parameters_query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_macro_parameters::Table)
-            .and_where(
-                ducklake_macro_parameters::Column::MacroId
-                    .col()
-                    .in_subquery(active_macro_ids),
-            )
-            .to_owned();
-        let columns_query = snapshot_query!(ducklake_column, snapshot_id);
-        let tags_query = snapshot_query_tags!(ducklake_tag, snapshot_id);
-        let column_tags_query = snapshot_query_tags!(ducklake_column_tag, snapshot_id);
-        let view_column_tags_query = snapshot_query_tags!(ducklake_view_column_tag, snapshot_id);
-        let partition_infos_query = snapshot_query!(ducklake_partition_info, snapshot_id);
-        let partition_columns_query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_partition_column::Table)
-            .to_owned();
-        let sort_infos_query = snapshot_query!(ducklake_sort_info, snapshot_id);
-        let active_sort_ids = Query::select()
-            .column(ducklake_sort_info::Column::SortId)
-            .from(ducklake_sort_info::Table)
-            .filter_for_snapshot(
-                ducklake_sort_info::Column::BeginSnapshot.col(),
-                ducklake_sort_info::Column::EndSnapshot.col(),
-                snapshot_id,
-            )
-            .to_owned();
-        let sort_expressions_query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_sort_expression::Table)
-            .and_where(
-                ducklake_sort_expression::Column::SortId
-                    .col()
-                    .in_subquery(active_sort_ids),
-            )
-            .to_owned();
-
-        #[allow(clippy::type_complexity)]
-        let (
-            fetched_schemas,
-            fetched_tables,
-            fetched_views,
-            fetched_macros,
-            fetched_macro_impls,
-            fetched_macro_parameters,
-            fetched_columns,
-            fetched_tags,
-            fetched_column_tags,
-            fetched_view_column_tags,
-            fetched_partition_infos,
-            fetched_partition_columns,
-            fetched_sort_infos,
-            fetched_sort_expressions,
-        ): (
-            Vec<DucklakeSchema>,
-            Vec<DucklakeTable>,
-            Vec<DucklakeView>,
-            Vec<DucklakeMacro>,
-            Vec<DucklakeMacroImpl>,
-            Vec<DucklakeMacroParameters>,
-            Vec<DucklakeColumn>,
-            Vec<DucklakeTag>,
-            Vec<DucklakeColumnTag>,
-            Vec<DucklakeViewColumnTag>,
-            Vec<DucklakePartitionInfo>,
-            Vec<DucklakePartitionColumn>,
-            Vec<DucklakeSortInfo>,
-            Vec<DucklakeSortExpression>,
-        ) = tokio::try_join!(
-            pool.fetch_all(&schemas_query),
-            pool.fetch_all(&tables_query),
-            pool.fetch_all(&views_query),
-            pool.fetch_all(&macros_query),
-            pool.fetch_all(&macro_impls_query),
-            pool.fetch_all(&macro_parameters_query),
-            pool.fetch_all(&columns_query),
-            pool.fetch_all(&tags_query),
-            pool.fetch_all(&column_tags_query),
-            fetch_all_since::<DucklakeViewColumnTag>(pool, spec_version, &view_column_tags_query),
-            pool.fetch_all(&partition_infos_query),
-            pool.fetch_all(&partition_columns_query),
-            pool.fetch_all(&sort_infos_query),
-            pool.fetch_all(&sort_expressions_query),
-        )?;
+    /// Load the catalog at the given snapshot from the provided catalog store.
+    pub(crate) async fn load(store: &dyn CatalogStore, snapshot_id: i64) -> DucklakeResult<Self> {
+        let CatalogEntities {
+            schemas: fetched_schemas,
+            tables: fetched_tables,
+            views: fetched_views,
+            macros: fetched_macros,
+            macro_impls: fetched_macro_impls,
+            macro_parameters: fetched_macro_parameters,
+            columns: fetched_columns,
+            tags: fetched_tags,
+            column_tags: fetched_column_tags,
+            view_column_tags: fetched_view_column_tags,
+            partition_infos: fetched_partition_infos,
+            partition_columns: fetched_partition_columns,
+            sort_infos: fetched_sort_infos,
+            sort_expressions: fetched_sort_expressions,
+        } = store.catalog_entities(snapshot_id).await?;
 
         // Group all relevant data by the keys we need to filter by below. This avoids a bunch
         // of linear searches and memcopies later on.
@@ -454,39 +335,5 @@ fn default_empty_string(s: &str, on_empty: impl FnOnce() -> String) -> Cow<'_, s
         Cow::Owned(on_empty())
     } else {
         Cow::Borrowed(s)
-    }
-}
-
-/* ----------------------------------------- ON-DEMAND ----------------------------------------- */
-
-impl Catalog {
-    pub(super) async fn load_next_column_id(
-        &self,
-        pool: &db::Pool,
-        table_id: i64,
-    ) -> DucklakeResult<i64> {
-        let query = Query::select()
-            .expr(ducklake_column::Column::ColumnId.col().max())
-            .from(ducklake_column::Table)
-            .and_where(ducklake_column::Column::TableId.col().eq(table_id))
-            .to_owned();
-        let (max_col,): (i64,) = pool.fetch_one(&query).await?;
-        Ok(max_col + 1)
-    }
-}
-
-/* ------------------------------------------- UTILS ------------------------------------------- */
-
-/// Fetch all rows of the entity selected by the provided query, or none if the entity's backing
-/// table does not exist in the provided version of the specification.
-async fn fetch_all_since<E: CreatableEntity + db::RowType>(
-    pool: &db::Pool,
-    spec_version: SpecVersion,
-    query: &sea_query::SelectStatement,
-) -> DucklakeResult<Vec<E>> {
-    if E::SINCE <= spec_version {
-        pool.fetch_all(query).await
-    } else {
-        Ok(Vec::new())
     }
 }
