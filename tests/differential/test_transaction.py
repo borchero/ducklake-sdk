@@ -66,7 +66,6 @@ def test_match_reference_create_and_delete(
 
 @pytest.mark.differential
 @pytest.mark.requires_spec(">=1.1")
-@pytest.mark.usefixtures("nested_schemas")
 def test_match_reference_create_nested_schemas(
     ducklake: dl.Ducklake,
     reference_duckdb_connection: duckdb.DuckDBPyConnection,
