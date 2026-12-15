@@ -101,8 +101,7 @@ class Transaction:
         """Get the table with the provided name within this transaction.
 
         Args:
-            name: The name of the table. If a string is provided, the schema is optional and
-                defaults to "main".
+            name: The name of the table. The schema defaults to "main".
 
         Raises:
             NotFoundError: If the table does not exist.
@@ -131,8 +130,7 @@ class Transaction:
         """Get the view with the provided name within this transaction.
 
         Args:
-            name: The name of the view. If a string is provided, the schema is optional and
-                defaults to "main".
+            name: The name of the view. The schema defaults to "main".
 
         Raises:
             NotFoundError: If the view does not exist.
@@ -212,8 +210,7 @@ class Transaction:
         The deletion only becomes visible once the transaction is committed.
 
         Args:
-            name: The name of the table to delete. If a string is provided, the schema is
-                optional and defaults to "main".
+            name: The name of the table to delete. The schema defaults to "main".
             if_not_exists: The strategy to apply if the table (or its schema) does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.
@@ -234,8 +231,7 @@ class Transaction:
         The deletion only becomes visible once the transaction is committed.
 
         Args:
-            name: The name of the view to delete. If a string is provided, the schema is
-                optional and defaults to "main".
+            name: The name of the view to delete. The schema defaults to "main".
             if_not_exists: The strategy to apply if the view (or its schema) does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.

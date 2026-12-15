@@ -10,6 +10,7 @@ from polars.testing import assert_frame_equal
 
 import ducklake as dl
 import ducklake.exceptions as dlexc
+from ducklake._native import format_qualified_name
 
 
 @pytest.mark.parametrize(("macro_type", "sql"), [("scalar", "a + b"), ("table", "SELECT a + b")])
@@ -250,7 +251,7 @@ def test_polars_view_expands_scalar_macro(
     view = shared_ducklake.create_view(
         random_view_name,
         f"SELECT {random_macro_name}(x) AS doubled, "
-        f"{random_macro_name}(x, factor := 3) AS tripled FROM {dl.format_qualified_name(macro_table.name)}",
+        f"{random_macro_name}(x, factor := 3) AS tripled FROM {format_qualified_name(macro_table.name)}",
     )
 
     # Act
@@ -269,7 +270,7 @@ def test_polars_view_expands_table_macro(
     # Arrange
     shared_ducklake.create_macro(
         random_macro_name,
-        f"SELECT x FROM {dl.format_qualified_name(macro_table.name)} WHERE x > threshold",
+        f"SELECT x FROM {format_qualified_name(macro_table.name)} WHERE x > threshold",
         ["threshold"],
         macro_type="table",
     )

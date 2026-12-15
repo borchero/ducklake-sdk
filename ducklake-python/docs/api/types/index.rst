@@ -13,17 +13,8 @@ Schemas
 
     Schema
     Column
-    TableMetadata
-
-Names
------
-
-.. autosummary::
-    :toctree: _gen/
-    :nosignatures:
-
     QualifiedName
-    format_qualified_name
+    TableMetadata
 
 Primitive Data Types
 --------------------

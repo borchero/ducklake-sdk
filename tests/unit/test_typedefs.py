@@ -7,28 +7,6 @@ import pytest
 import ducklake as dl
 from ducklake.typedefs import _serialize_metadata_value
 
-# ----------------------------------------- TABLE NAME ------------------------------------------ #
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        (("main", "users"), '"main"."users"'),
-        (("with space", "name"), '"with space"."name"'),
-        (('with"quote', 'and"quote'), '"with""quote"."and""quote"'),
-        (("parent", "child", "name"), '"parent"."child"."name"'),
-        (("with.dot", "name"), '"with.dot"."name"'),
-        ('parent."with.dot".name', '"parent"."with.dot"."name"'),
-    ],
-)
-def test_format_qualified_name(name: str | dl.QualifiedName, expected: str) -> None:
-    # Act
-    actual = dl.format_qualified_name(name)
-
-    # Assert
-    assert actual == expected
-
-
 # ------------------------------------------- SCHEMA -------------------------------------------- #
 
 

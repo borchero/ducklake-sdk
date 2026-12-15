@@ -8,6 +8,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 pytestmark = pytest.mark.skip_config(
     catalog="mysql", reason="The DuckDB MySQL connector is unreliable."
@@ -21,7 +22,7 @@ def table_name(random_schema_name: str, random_table_name: str) -> dl.QualifiedN
 
 @pytest.fixture()
 def table_sql(table_name: dl.QualifiedName) -> str:
-    return dl.format_qualified_name(table_name)
+    return format_qualified_name(table_name)
 
 
 @pytest.fixture()
@@ -34,7 +35,7 @@ def conn(shared_ducklake: dl.Ducklake, table_name: dl.QualifiedName) -> duckdb.D
     """
     conn = shared_ducklake._duckdb_connection
     schema = table_name[0]
-    conn.execute(f"CREATE SCHEMA {dl.format_qualified_name((schema,))}")
+    conn.execute(f"CREATE SCHEMA {format_qualified_name((schema,))}")
     conn.execute(
         "CALL my_ducklake.set_option('data_inlining_row_limit', 0, schema => ?)", [schema]
     )

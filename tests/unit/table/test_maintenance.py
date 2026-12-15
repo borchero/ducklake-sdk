@@ -2,6 +2,7 @@ import polars as pl
 import pytest
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 pytestmark = pytest.mark.skip_config(
     catalog="mysql", reason="The DuckDB MySQL connector is unreliable."
@@ -68,7 +69,7 @@ def test_rewrite_data_files(ducklake: dl.Ducklake, random_table_name: str) -> No
     table.set_metadata(data_inlining_row_limit=0)
     table.write_polars(pl.DataFrame({"x": list(range(10))}))
     ducklake._duckdb_connection.execute(
-        f"DELETE FROM {dl.format_qualified_name(table.name)} WHERE x < 9"
+        f"DELETE FROM {format_qualified_name(table.name)} WHERE x < 9"
     )
     files_before = table.scan().data_files
     assert len(files_before) == 1

@@ -325,8 +325,7 @@ class Ducklake:
         """Delete an existing table from the catalog.
 
         Args:
-            name: The name of the table to delete. If a string is provided, the schema is
-                optional and defaults to "main".
+            name: The name of the table to delete. The schema defaults to "main".
             if_not_exists: The strategy to apply if the table (or its schema) does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.
@@ -340,11 +339,7 @@ class Ducklake:
         """Read a table from the catalog.
 
         Args:
-            name: The name of the table. This can either be a string or a QualifiedName tuple. If
-                a string is provided, it is parsed just like DuckDB parses table names: it must
-                be of the format `<schema>.<table>` where the schema is optional and defaults to
-                "main". If either the schema or table name contains special characters, both must
-                be quoted using double quotes.
+            name: The name of the table. The schema defaults to "main".
 
         Returns:
             The Table object.
@@ -363,11 +358,7 @@ class Ducklake:
         """Check whether a table exists in the catalog.
 
         Args:
-            name: The name of the table. This can either be a string or a QualifiedName tuple. If
-                a string is provided, it is parsed just like DuckDB parses table names: it must
-                be of the format `<schema>.<table>` where the schema is optional and defaults to
-                "main". If either the schema or table name contains special characters, both must
-                be quoted using double quotes.
+            name: The name of the table. The schema defaults to "main".
 
         Returns:
             Whether a table with the given name exists.
@@ -474,8 +465,7 @@ class Ducklake:
         """Delete an existing view from the catalog.
 
         Args:
-            name: The name of the view to delete. If a string is provided, the schema is
-                optional and defaults to "main".
+            name: The name of the view to delete. The schema defaults to "main".
             if_not_exists: The strategy to apply if the view (or its schema) does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.
@@ -489,10 +479,7 @@ class Ducklake:
         """Read a view from the catalog.
 
         Args:
-            name: The name of the view. This can either be a string or a QualifiedName tuple. If
-                a string is provided, it is parsed just like DuckDB parses table names: it must
-                be of the format `<schema>.<view>` where the schema is optional and defaults to
-                "main".
+            name: The name of the view. The schema defaults to "main".
 
         Returns:
             The View object.

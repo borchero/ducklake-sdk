@@ -9,6 +9,7 @@ from _testutils import make_catalog_url, make_storage_path
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 
 @pytest.fixture()
@@ -280,7 +281,7 @@ def test_transfer_encrypted_files(
     )[0]
     scan = transferred.scan()
     rows = encrypted_target._duckdb_connection.execute(
-        f"SELECT x FROM {dl.format_qualified_name(transferred.name)} ORDER BY x"
+        f"SELECT x FROM {format_qualified_name(transferred.name)} ORDER BY x"
     ).fetchall()
 
     # Assert

@@ -7,7 +7,6 @@ except importlib.metadata.PackageNotFoundError as e:  # pragma: no cover
     warnings.warn(f"Could not determine version of ducklake-sdk\n{e!s}", stacklevel=2)
     __version__ = "unknown"
 
-from ._native import format_qualified_name
 from .connect import connect, create
 from .ducklake import Ducklake
 from .macro import Macro, MacroImplementation, MacroParameter, MacroType
@@ -84,7 +83,6 @@ __all__ = [
     "Ducklake",
     "Float32",
     "Float64",
-    "format_qualified_name",
     "Geometry",
     "GlobalMetadata",
     "Int128",

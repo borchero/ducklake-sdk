@@ -2,6 +2,7 @@ import polars as pl
 import pytest
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 
 @pytest.mark.parametrize("second_file_size", [200, None])
@@ -76,7 +77,7 @@ def test_statistics_deleted_rows(shared_ducklake: dl.Ducklake, random_schema_nam
     table.write_polars(pl.DataFrame({"x": [1, 2, 3]}))
     snapshot = shared_ducklake.get_latest_snapshot().id
     shared_ducklake._duckdb_connection.execute(
-        f"DELETE FROM {dl.format_qualified_name(table.name)} WHERE x = 1"
+        f"DELETE FROM {format_qualified_name(table.name)} WHERE x = 1"
     )
 
     # Act

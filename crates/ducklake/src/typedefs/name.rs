@@ -23,7 +23,7 @@ pub struct QualifiedName(Vec<String>);
 
 impl QualifiedName {
     /// Create a new qualified name from its (non-empty) components.
-    pub fn new(components: Vec<String>) -> Self {
+    pub(crate) fn new(components: Vec<String>) -> Self {
         assert!(!components.is_empty(), "qualified names must not be empty");
         Self(components)
     }
