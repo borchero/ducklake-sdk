@@ -160,11 +160,10 @@ impl View {
             .into_iter()
             .filter_map(|name| match catalog.table(&name) {
                 Ok(table) => {
-                    let schema_id = table.parent_schema().id()?;
                     let table_id = table.id()?;
                     Some(Either::Left((
                         name,
-                        Table::new(self.conn.clone(), schema_id, table_id),
+                        Table::new(self.conn.clone(), table_id),
                     )))
                 }
                 Err(_) => catalog.view(&name).ok().and_then(|view| {

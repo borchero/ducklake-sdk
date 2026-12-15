@@ -354,13 +354,10 @@ impl Ducklake {
         catalog: &Catalog,
         name: &QualifiedName,
     ) -> DucklakeResult<Option<Table>> {
-        let Some(schema_id) = catalog.schema(&name.schema)?.id() else {
-            return Ok(None);
-        };
         let Some(table_id) = catalog.table(name)?.id() else {
             return Ok(None);
         };
-        Ok(Some(Table::new(self.conn.clone(), schema_id, table_id)))
+        Ok(Some(Table::new(self.conn.clone(), table_id)))
     }
 
     /// List all tables in the catalog, optionally restricted to a specific schema.
@@ -391,7 +388,7 @@ impl Ducklake {
         schema
             .list_tables()
             .into_iter()
-            .map(|t| Table::new(self.conn.clone(), schema.id().unwrap(), t.id().unwrap()))
+            .map(|t| Table::new(self.conn.clone(), t.id().unwrap()))
             .collect()
     }
 

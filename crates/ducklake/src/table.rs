@@ -17,7 +17,6 @@ use crate::{
 #[derive(Clone)]
 pub struct Table {
     pub(crate) conn: DucklakeConnection,
-    schema_id: i64,
     pub(crate) id: i64,
 }
 
@@ -39,12 +38,8 @@ pub(crate) struct TableInfo {
 }
 
 impl Table {
-    pub(crate) fn new(conn: DucklakeConnection, schema_id: i64, id: i64) -> Self {
-        Self {
-            conn,
-            schema_id,
-            id,
-        }
+    pub(crate) fn new(conn: DucklakeConnection, id: i64) -> Self {
+        Self { conn, id }
     }
 
     /// Get the name of the table.
@@ -101,25 +96,11 @@ impl Table {
     }
 
     /// Get the metadata set on this table.
-    pub fn metadata(&self) -> TableMetadata {
-        let meta = self.conn.metadata();
-        meta.table_metadata(Some(self.schema_id), Some(self.id))
-    }
-
-    /// Get the names of the top-level columns for which no value statistics (i.e. bounds and NaN
-    /// presence) are collected.
-    pub async fn skip_stats_columns(&self) -> DucklakeResult<Vec<String>> {
-        let field_ids = self.conn.metadata().skip_stats_field_ids(Some(self.id));
-        if field_ids.is_empty() {
-            return Ok(Vec::new());
-        }
+    pub async fn metadata(&self) -> DucklakeResult<TableMetadata> {
         let snapshot = self.conn.current_snapshot();
         let catalog = snapshot.catalog().await?;
         let table = catalog.table(self.id)?;
-        Ok(field_ids
-            .into_iter()
-            .filter_map(|field_id| Some(table.column(field_id).ok()?.name().to_string()))
-            .collect())
+        Ok(self.conn.metadata().table_metadata(&table))
     }
 
     /// Get the Arrow schema of the table.
@@ -179,7 +160,7 @@ impl Table {
         let table = catalog.table(self.id)?;
 
         let meta = self.conn.metadata();
-        let metadata = meta.table_metadata(Some(self.schema_id), Some(self.id));
+        let metadata = meta.table_metadata(&table);
         let data_path = table.data_path(&meta.data_path());
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
         let supports_inlining = self
@@ -302,9 +283,6 @@ impl Table {
 
     /// Set the top-level columns for which no value statistics are collected, replacing any
     /// previous ones. Providing no columns unsets the option.
-    ///
-    /// Like in DuckDB, the columns are stored by their field IDs such that the option is retained
-    /// when columns are renamed.
     pub async fn set_skip_stats_columns(&self, columns: &[impl AsRef<str>]) -> DucklakeResult<()> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Write).await?;
         let schema = snapshot.catalog().await?.table(self.id)?.schema();

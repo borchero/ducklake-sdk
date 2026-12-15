@@ -210,8 +210,7 @@ impl<'a> CommitState<'a> {
 
     pub(crate) fn table_metadata(&self, table_ref: TableRef) -> TableMetadata {
         let table = self.catalog.table(table_ref).into_ok();
-        self.metadata
-            .table_metadata(table.parent_schema().id(), table.id())
+        self.metadata.table_metadata(&table)
     }
 
     pub(crate) fn skip_stats_field_ids(&self, table_ref: TableRef) -> Vec<i64> {
