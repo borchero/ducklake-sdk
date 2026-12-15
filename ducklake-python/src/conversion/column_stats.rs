@@ -14,12 +14,14 @@ impl FromPyObject<'_, '_> for Wrap<FileColumnStats> {
         let max_value = ob.getattr("max_value")?.extract::<Option<Wrap<Value>>>()?;
         let min_is_exact: Option<bool> = ob.getattr("min_is_exact")?.extract()?;
         let max_is_exact: Option<bool> = ob.getattr("max_is_exact")?.extract()?;
+        let value_count: Option<usize> = ob.getattr("value_count")?.extract()?;
         let null_count: Option<usize> = ob.getattr("null_count")?.extract()?;
         let contains_nan: Option<bool> = ob.getattr("contains_nan")?.extract()?;
         Ok(Wrap(FileColumnStats {
             size_bytes,
             min: min_value.map(|v| ducklake::Bound::new(v.0, min_is_exact)),
             max: max_value.map(|v| ducklake::Bound::new(v.0, max_is_exact)),
+            value_count,
             null_count,
             contains_nan,
         }))
@@ -42,6 +44,7 @@ impl<'py> IntoPyObject<'py> for Wrap<FileColumnStats> {
         kwargs.set_item("max_value", max_value.map(Wrap).into_pyobject(py)?)?;
         kwargs.set_item("min_is_exact", min_is_exact)?;
         kwargs.set_item("max_is_exact", max_is_exact)?;
+        kwargs.set_item("value_count", self.0.value_count)?;
         kwargs.set_item("null_count", self.0.null_count)?;
         kwargs.set_item("contains_nan", self.0.contains_nan)?;
         cls.call((), Some(&kwargs))

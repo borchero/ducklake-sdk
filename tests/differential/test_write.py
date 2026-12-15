@@ -29,12 +29,7 @@ def test_match_reference_write_parquet(
     )
 
     # Assert
-    assert_ducklake_catalogs_equal(
-        reference_catalog_url,
-        catalog_url,
-        # TODO: Properly compute `value_count`
-        extra_ignored_columns={"ducklake_file_column_stats": ["value_count"]},
-    )
+    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
 
 
 # A single bulk insert into a bucket-partitioned table produces one data file per populated
@@ -45,8 +40,7 @@ def test_match_reference_write_parquet(
 _BUCKET_PARTITION_IGNORED_COLUMNS = {
     "ducklake_data_file": ["data_file_id", "row_id_start"],
     "ducklake_file_partition_value": ["data_file_id"],
-    # TODO: Properly compute `value_count`
-    "ducklake_file_column_stats": ["value_count", "data_file_id"],
+    "ducklake_file_column_stats": ["data_file_id"],
 }
 
 
@@ -232,12 +226,7 @@ def test_match_reference_write_null_type(
     reference_duckdb_connection.execute("INSERT INTO test VALUES (NULL), (NULL), (NULL)")
 
     # Assert
-    assert_ducklake_catalogs_equal(
-        reference_catalog_url,
-        catalog_url,
-        # TODO: Properly compute `value_count`
-        extra_ignored_columns={"ducklake_file_column_stats": ["value_count"]},
-    )
+    assert_ducklake_catalogs_equal(reference_catalog_url, catalog_url)
     with dl.connect(reference_catalog_url) as reference_ducklake:
         assert_frame_equal(reference_ducklake.table("test").read_polars(), data)
 
@@ -283,10 +272,8 @@ def test_match_reference_write_skip_stats_columns(
     assert_ducklake_catalogs_equal(
         reference_catalog_url,
         catalog_url,
-        extra_ignored_columns={
-            # TODO: Properly compute `value_count` and `contains_nan` for data files
-            "ducklake_file_column_stats": ["value_count", "contains_nan"],
-        },
+        # TODO: Properly compute `contains_nan` for data files
+        extra_ignored_columns={"ducklake_file_column_stats": ["contains_nan"]},
     )
 
 

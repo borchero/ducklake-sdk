@@ -55,6 +55,7 @@ fn parse_column_stats(
     if let Some(dtype) = column_dtypes.get(&stats.column_id) {
         let output = crate::FileColumnStats {
             size_bytes: stats.column_size_bytes.map(|s| s as usize),
+            value_count: stats.value_count.map(|c| c as usize),
             null_count: stats.null_count.map(|c| c as usize),
             min: Bound::parse(dtype, stats.min_value.as_deref(), stats.min_is_exact)?,
             max: Bound::parse(dtype, stats.max_value.as_deref(), stats.max_is_exact)?,

@@ -721,6 +721,7 @@ class ColumnStats:
         max_value: Value | None = None,
         min_is_exact: bool | None = None,
         max_is_exact: bool | None = None,
+        value_count: int | None = None,
         null_count: int | None = None,
         contains_nan: bool | None = None,
     ) -> None:
@@ -729,6 +730,7 @@ class ColumnStats:
         self.max_value = max_value
         self.min_is_exact = min_is_exact
         self.max_is_exact = max_is_exact
+        self.value_count = value_count
         self.null_count = null_count
         self.contains_nan = contains_nan
 
@@ -739,6 +741,7 @@ class ColumnStats:
             f"max_value={self.max_value!r}, "
             f"min_is_exact={self.min_is_exact}, "
             f"max_is_exact={self.max_is_exact}, "
+            f"value_count={self.value_count}, "
             f"null_count={self.null_count}, "
             f"contains_nan={self.contains_nan})"
         )
