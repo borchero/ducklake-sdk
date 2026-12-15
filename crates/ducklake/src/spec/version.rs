@@ -1,6 +1,3 @@
-use sea_query::{ExprTrait, Query, SelectStatement};
-
-use super::{ducklake_metadata, metadata};
 use crate::{DucklakeError, DucklakeResult};
 
 /// A version of the DuckLake specification.
@@ -81,15 +78,6 @@ pub(crate) trait VersionedFeature {
 
     /// A human-readable description of the feature for error messages.
     fn describe(&self) -> String;
-}
-
-/// Query the specification version stored in the catalog as a single (nullable) value.
-pub(crate) fn catalog_version_query() -> SelectStatement {
-    Query::select()
-        .expr(ducklake_metadata::Column::Value.col().max())
-        .from(ducklake_metadata::Table)
-        .and_where(ducklake_metadata::Column::Key.col().eq(metadata::VERSION))
-        .to_owned()
 }
 
 fn unsupported_version(version: &str) -> DucklakeError {

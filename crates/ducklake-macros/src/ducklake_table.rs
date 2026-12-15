@@ -93,22 +93,34 @@ fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2:
                 #visibility fn col(self) -> sea_query::Expr {
                     sea_query::Expr::col(self)
                 }
-            }
-        }
 
-        impl sea_query_ext::EntityColumn for #snake_name::Column {
-            fn since(self) -> crate::spec::SpecVersion {
-                match self {
-                    #(#snake_name::Column::#column_camel_names => #column_since,)*
+                /// The version of the specification which introduced the column.
+                pub(crate) fn since(self) -> crate::spec::SpecVersion {
+                    match self {
+                        #(Self::#column_camel_names => #column_since,)*
+                    }
                 }
             }
         }
 
-        impl sea_query_ext::CreatableEntity for #camel_name {
-            const SINCE: crate::spec::SpecVersion = #table_since;
+        impl #camel_name {
+            /// The version of the specification which introduced the entity.
+            pub(crate) const SINCE: crate::spec::SpecVersion = #table_since;
+        }
+
+        // NOTE: The inherent items take precedence over the items of the traits, i.e. the trait
+        //  implementations below delegate to them.
+        impl crate::store::entity::EntityColumn for #snake_name::Column {
+            fn since(self) -> crate::spec::SpecVersion {
+                Self::since(self)
+            }
+        }
+
+        impl crate::store::entity::CreatableEntity for #camel_name {
+            const SINCE: crate::spec::SpecVersion = Self::SINCE;
 
             fn create_table(
-                dialect: crate::db::Dialect,
+                dialect: crate::store::entity::Dialect,
                 version: crate::spec::SpecVersion,
             ) -> sea_query::TableCreateStatement {
                 let mut statement = sea_query::Table::create();
@@ -122,7 +134,7 @@ fn ducklake_table_blocks(ast: &mut syn::DeriveInput, args: Args) -> proc_macro2:
             }
         }
 
-        impl sea_query_ext::InsertableEntity for #camel_name {
+        impl crate::store::entity::InsertableEntity for #camel_name {
             const TABLE: &'static str = #table_name;
             const COLUMNS: &'static [(&'static str, crate::spec::SpecVersion)] =
                 &[#((#column_names, #column_since),)*];

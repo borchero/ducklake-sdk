@@ -1,12 +1,7 @@
 use futures::stream;
-use sea_query::{Condition, ExprTrait, Query};
 
 use super::DryRun;
-use super::utils::LookupTableHandle;
-use crate::spec::*;
 use crate::{Ducklake, DucklakeResult, io};
-
-const DATA_FILE_ID_LOOKUP_TABLE: &str = "__ducklake_cleaned_up_data_file_ids";
 
 /* ----------------------------------------- PUBLIC API ---------------------------------------- */
 
@@ -60,24 +55,17 @@ impl Ducklake {
         let storage_options = self.conn.storage_options().to_vec();
 
         // 1) Find all files scheduled for deletion that match the filter.
-        let mut select_query = Query::select()
-            .columns([
-                ducklake_files_scheduled_for_deletion::Column::DataFileId,
-                ducklake_files_scheduled_for_deletion::Column::Path,
-                ducklake_files_scheduled_for_deletion::Column::PathIsRelative,
-            ])
-            .from(ducklake_files_scheduled_for_deletion::Table)
-            .take();
-        if let Some(condition) = filter.condition() {
-            select_query.cond_where(condition);
-        }
-        let files: Vec<(i64, String, bool)> = self.conn.pool().fetch_all(&select_query).await?;
+        let files = self
+            .conn
+            .store()
+            .files_scheduled_for_deletion(filter.scheduled_before())
+            .await?;
 
         // Resolve the full path of each file relative to the catalog's data path.
         let paths = files
             .iter()
-            .map(|(_, path, path_is_relative)| {
-                let stored = io::DucklakePath::new(path, *path_is_relative);
+            .map(|file| {
+                let stored = io::DucklakePath::new(&file.path, file.path_is_relative);
                 data_path.join(&stored)
             })
             .collect::<Vec<_>>();
@@ -91,23 +79,15 @@ impl Ducklake {
         // 3) Delete the files from the object store, batching deletes per store.
         delete_files(&paths, &storage_options).await?;
 
-        // 4) Now that the files are gone, delete the corresponding rows from the database.
-        let mut tx = self.conn.pool().begin().await?;
-
-        let file_ids = files.into_iter().map(|(id, _, _)| id).collect::<Vec<_>>();
-        let lookup_table =
-            LookupTableHandle::new(&mut tx, DATA_FILE_ID_LOOKUP_TABLE, &file_ids).await?;
-        let delete_query =
-            Query::delete()
-                .from_table(ducklake_files_scheduled_for_deletion::Table)
-                .cond_where(lookup_table.condition_is_in(
-                    ducklake_files_scheduled_for_deletion::Column::DataFileId.col(),
-                ))
-                .take();
-        tx.execute(&delete_query).await?;
-        lookup_table.drop(&mut tx).await?;
-
-        tx.commit().await?;
+        // 4) Now that the files are gone, remove the corresponding entries from the catalog.
+        let file_ids = files
+            .into_iter()
+            .map(|file| file.data_file_id)
+            .collect::<Vec<_>>();
+        self.conn
+            .store()
+            .remove_files_scheduled_for_deletion(&file_ids)
+            .await?;
         Ok(paths.into_iter().map(|path| path.to_string()).collect())
     }
 }
@@ -147,15 +127,11 @@ enum CleanupFilter {
 }
 
 impl CleanupFilter {
-    fn condition(&self) -> Option<Condition> {
+    /// The time before which the deletion of matching files was scheduled, if restricted.
+    fn scheduled_before(&self) -> Option<chrono::DateTime<chrono::Utc>> {
         match self {
             Self::All => None,
-            Self::OlderThan(timestamp) => Some(
-                ducklake_files_scheduled_for_deletion::Column::ScheduleStart
-                    .col()
-                    .lt(*timestamp)
-                    .into(),
-            ),
+            Self::OlderThan(timestamp) => Some(*timestamp),
         }
     }
 }

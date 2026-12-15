@@ -1,15 +1,16 @@
 use crate::catalog::SchemaRef;
 use crate::spec::*;
-use crate::transaction::{CommitState, TransactionChanges};
-use crate::{DucklakeResult, db, io};
+use crate::store::CatalogChanges;
+use crate::transaction::CommitState;
+use crate::{DucklakeResult, io};
 
 pub(crate) fn create_schema<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     schema_ref: &SchemaRef,
     parent_ref: Option<&SchemaRef>,
     name: &str,
-    uuid: db::UuidText,
+    uuid: UuidText,
     path: &io::DucklakePath,
 ) -> DucklakeResult<()> {
     let schema_id = state.schema_id(*schema_ref);
@@ -32,7 +33,7 @@ pub(crate) fn create_schema<'a>(
 }
 
 pub(crate) fn delete_schema<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     schema_ref: &SchemaRef,
 ) -> DucklakeResult<()> {

@@ -163,11 +163,7 @@ impl Table {
         let metadata = meta.table_metadata(&table);
         let data_path = table.data_path(&meta.data_path());
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
-        let supports_inlining = self
-            .conn
-            .pool()
-            .dialect()
-            .supports_data_inlining(&table.schema(), self.conn.spec_version());
+        let supports_inlining = self.conn.store().supports_data_inlining(&table.schema());
         Ok((metadata, generator, supports_inlining, meta.encrypted()))
     }
 
@@ -329,8 +325,7 @@ impl Table {
             .table(self.id)?
             .data_path(&self.conn.metadata().data_path());
         scan::scan_table(
-            self.conn.pool(),
-            self.conn.spec_version(),
+            self.conn.store(),
             self.id,
             snapshot,
             self.conn.snapshot_cache(),

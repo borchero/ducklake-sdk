@@ -2,12 +2,10 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sea_query::{Asterisk, Expr, ExprTrait, JoinType, Query, SelectStatement, all};
-
 use crate::catalog::Catalog;
 use crate::primitives::{AsyncLazy, WeakCache};
-use crate::spec::*;
-use crate::{Bound, DucklakeResult, db};
+use crate::store::{CatalogStore, TableStatsEntities};
+use crate::{Bound, DucklakeResult};
 
 type TableStatsMap = HashMap<i64, TableStats>;
 pub(super) type LazyTableStats = AsyncLazy<Arc<TableStatsMap>, Arc<Catalog>>;
@@ -18,14 +16,14 @@ pub(super) type LazyTableStats = AsyncLazy<Arc<TableStatsMap>, Arc<Catalog>>;
 
 #[derive(Clone)]
 pub(super) struct TableStatsCache {
-    pool: db::Pool,
+    store: Arc<dyn CatalogStore>,
     table_stats: Arc<WeakCache<(i64, i64), LazyTableStats>>,
 }
 
 impl TableStatsCache {
-    pub(super) fn new(pool: db::Pool) -> Self {
+    pub(super) fn new(store: Arc<dyn CatalogStore>) -> Self {
         Self {
-            pool,
+            store,
             table_stats: Arc::new(WeakCache::new()),
         }
     }
@@ -39,11 +37,11 @@ impl TableStatsCache {
         // Loading statistics filters tables and columns through the snapshot's schema.
         let key = (schema_version, next_file_id);
         self.table_stats.get_or_insert_with(key, || {
-            let pool = self.pool.clone();
+            let store = self.store.clone();
             AsyncLazy::new(move |catalog: Arc<Catalog>| {
-                let pool = pool.clone();
+                let store = store.clone();
                 async move {
-                    SnapshotTableStats::load(&pool, &catalog, snapshot_id)
+                    SnapshotTableStats::load(store.as_ref(), &catalog, snapshot_id)
                         .await
                         .map(|stats| stats.0)
                 }
@@ -116,17 +114,16 @@ impl Default for ColumnStats {
 /* -------------------------------------------- LOAD ------------------------------------------- */
 
 impl SnapshotTableStats {
-    async fn load(pool: &db::Pool, catalog: &Catalog, snapshot_id: i64) -> DucklakeResult<Self> {
-        // Build queries for all active tables and active columns
-        let table_stats_query = Self::build_table_stats_query(snapshot_id);
-        let column_stats_query = Self::build_column_stats_query(snapshot_id);
-
-        // Execute queries in parallel
-        let (table_stats, column_stats): (Vec<DucklakeTableStats>, Vec<DucklakeTableColumnStats>) =
-            tokio::try_join!(
-                pool.fetch_all(&table_stats_query),
-                pool.fetch_all(&column_stats_query)
-            )?;
+    async fn load(
+        store: &dyn CatalogStore,
+        catalog: &Catalog,
+        snapshot_id: i64,
+    ) -> DucklakeResult<Self> {
+        // Fetch the stats of all active tables and active columns
+        let TableStatsEntities {
+            tables: table_stats,
+            columns: column_stats,
+        } = store.table_stats(snapshot_id).await?;
 
         // Build stats hashmap for tables
         let mut table_stats_map: HashMap<i64, TableStats> = table_stats
@@ -174,58 +171,6 @@ impl SnapshotTableStats {
         }
 
         Ok(Self(Arc::new(table_stats_map)))
-    }
-
-    fn build_table_stats_query(snapshot_id: i64) -> SelectStatement {
-        Query::select()
-            .column((ducklake_table_stats::Table, Asterisk))
-            .from(ducklake_table_stats::Table)
-            .join(
-                JoinType::InnerJoin,
-                ducklake_table::Table,
-                Expr::col((
-                    ducklake_table_stats::Table,
-                    ducklake_table_stats::Column::TableId,
-                ))
-                .equals((ducklake_table::Table, ducklake_table::Column::TableId)),
-            )
-            .filter_for_snapshot(
-                Expr::col((ducklake_table::Table, ducklake_table::Column::BeginSnapshot)),
-                Expr::col((ducklake_table::Table, ducklake_table::Column::EndSnapshot)),
-                snapshot_id,
-            )
-            .to_owned()
-    }
-
-    fn build_column_stats_query(snapshot_id: i64) -> SelectStatement {
-        Query::select()
-            .column((ducklake_table_column_stats::Table, Asterisk))
-            .from(ducklake_table_column_stats::Table)
-            .join(
-                JoinType::InnerJoin,
-                ducklake_column::Table,
-                all![
-                    Expr::col((
-                        ducklake_table_column_stats::Table,
-                        ducklake_table_column_stats::Column::TableId,
-                    ))
-                    .equals((ducklake_column::Table, ducklake_column::Column::TableId)),
-                    Expr::col((
-                        ducklake_table_column_stats::Table,
-                        ducklake_table_column_stats::Column::ColumnId,
-                    ))
-                    .equals((ducklake_column::Table, ducklake_column::Column::ColumnId))
-                ],
-            )
-            .filter_for_snapshot(
-                Expr::col((
-                    ducklake_column::Table,
-                    ducklake_column::Column::BeginSnapshot,
-                )),
-                Expr::col((ducklake_column::Table, ducklake_column::Column::EndSnapshot)),
-                snapshot_id,
-            )
-            .to_owned()
     }
 }
 

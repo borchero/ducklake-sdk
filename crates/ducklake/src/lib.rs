@@ -6,7 +6,6 @@ mod io;
 
 mod caches;
 mod catalog;
-mod db;
 mod delete;
 mod ducklake;
 mod error;
@@ -17,6 +16,7 @@ mod options;
 mod primitives;
 mod scan;
 mod spec;
+mod store;
 mod table;
 mod table_statistics;
 mod transaction;
@@ -33,6 +33,7 @@ pub use maintenance::*;
 pub use migrations::AppliedMigration;
 pub use options::*;
 pub use primitives::{Interval, TimeWithTimezone};
+pub use store::CatalogStoreError;
 pub use table::*;
 pub use table_statistics::TableStatistics;
 pub use transaction::{

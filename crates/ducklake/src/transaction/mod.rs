@@ -4,7 +4,6 @@ mod executors;
 mod macro_;
 mod schema;
 mod table;
-mod transaction_changes;
 mod typedefs;
 mod view;
 
@@ -13,28 +12,24 @@ use std::sync::Arc;
 
 use changes::{AppliedChangeSet, Change, ChangeSet};
 use commit_state::CommitState;
-use sea_query::{Asterisk, ExprTrait, Query};
 pub use table::TransactionTable;
-use transaction_changes::TransactionChanges;
 pub(crate) use typedefs::TransferDataFile;
 use typedefs::*;
 pub use view::TransactionView;
 
 use super::catalog::Catalog;
-use crate::caches::{Metadata, Snapshot, SnapshotCache, SnapshotInfo};
+use crate::caches::{Metadata, Snapshot, SnapshotCache};
 use crate::migrations::MigrationRecord;
 use crate::primitives::Borrowed;
-use crate::spec::*;
-use crate::{DucklakeError, DucklakeResult, QualifiedName, db};
+use crate::store::{CatalogChanges, CatalogCommit, CatalogStore, CommitOutcome};
+use crate::{DucklakeError, DucklakeResult, QualifiedName};
 
 /// Transaction to make changes to the DuckLake.
 pub struct Transaction<'a> {
     /// The snapshot cache
     snapshot_cache: Borrowed<'a, SnapshotCache>,
-    /// The pool to connect to the database.
-    pool: Borrowed<'a, db::Pool>,
-    /// The version of the DuckLake specification that the catalog database implements.
-    spec_version: SpecVersion,
+    /// The store which holds the catalog.
+    store: Borrowed<'a, Arc<dyn CatalogStore>>,
     /// The storage options to use for connecting to cloud storage.
     storage_options: Borrowed<'a, Vec<(String, String)>>,
 
@@ -51,7 +46,7 @@ pub struct Transaction<'a> {
     changes: Vec<Change>,
     /// Information about the author of the transaction.
     author_info: AuthorInfo,
-    /// The migration to record as applied in the same database transaction as the commit.
+    /// The migration to record as applied atomically with the commit.
     migration: Option<MigrationRecord>,
 }
 
@@ -81,8 +76,7 @@ impl<'a> Transaction<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn new(
         snapshot_cache: &'a SnapshotCache,
-        pool: &'a db::Pool,
-        spec_version: SpecVersion,
+        store: &'a Arc<dyn CatalogStore>,
         storage_options: &'a Vec<(String, String)>,
         metadata: Arc<Metadata>,
         author_info: AuthorInfo,
@@ -92,8 +86,7 @@ impl<'a> Transaction<'a> {
         let catalog = snapshot.catalog().await?.clone();
         let tx = Transaction {
             snapshot_cache: Borrowed::new(snapshot_cache),
-            pool: Borrowed::new(pool),
-            spec_version,
+            store: Borrowed::new(store),
             storage_options: Borrowed::new(storage_options),
             metadata,
             changes: Vec::new(),
@@ -211,8 +204,7 @@ impl<'a> Transaction<'a> {
     pub fn into_owned(self) -> Transaction<'static> {
         Transaction {
             snapshot_cache: self.snapshot_cache.into_owned(),
-            pool: self.pool.into_owned(),
-            spec_version: self.spec_version,
+            store: self.store.into_owned(),
             storage_options: self.storage_options.into_owned(),
             metadata: self.metadata,
             changes: self.changes,
@@ -239,11 +231,7 @@ impl<'a> Transaction<'a> {
         // do is to record the migration, if any.
         if change_set.is_empty() {
             if let Some(migration) = &self.migration {
-                let mut tx = self.pool.begin().await?;
-                migration
-                    .insert(&mut tx, chrono::Utc::now(), self.spec_version)
-                    .await?;
-                tx.commit().await?;
+                self.store.record_migration(migration).await?;
             }
             return Ok(());
         }
@@ -254,7 +242,7 @@ impl<'a> Transaction<'a> {
         // otherwise, the validation that happened against the catalog would be worthless.
         let max_retry_count = 10;
         let mut latest_snapshot = self.snapshot.clone();
-        for i in 0..(max_retry_count + 1) {
+        for _ in 0..(max_retry_count + 1) {
             let table_stats = if change_set.requires_table_stats() {
                 Some(latest_snapshot.table_stats().await?.clone())
             } else {
@@ -267,54 +255,46 @@ impl<'a> Transaction<'a> {
                 &self.metadata,
                 change_set.changes_schema(),
                 table_stats,
-                self.spec_version,
             );
 
             // Apply the changes from the transaction
-            let apply_result = Self::apply_changes(
-                &self.pool,
+            let outcome = Self::apply_changes(
+                self.store.as_ref(),
                 &mut state,
                 &change_set,
                 &self.author_info,
                 self.migration.as_ref(),
             )
-            .await;
+            .await?;
 
-            // Handle any errors
-            match apply_result {
+            match outcome {
                 // If the commit succeeded, the transaction could be executed successfully. Last
                 // thing we want to do is update our local cache with the snapshot that we created.
                 // Otherwise, we will return erroneous information in metadata queries (e.g.
                 // table name, table schema, ...).
-                Ok(snapshot) => {
-                    self.snapshot_cache.insert_snapshot(snapshot);
+                CommitOutcome::Committed(snapshot) => {
+                    self.snapshot_cache.insert_snapshot(snapshot.into());
                     return Ok(());
                 }
-                // If the commit failed, we retry if the error indicates a primary key violation.
-                // In this case, another snapshot has been committed in the meantime. We need to
-                // perform conflict resolution and, if there's no conflict, try committing again.
-                // The same can happen if we tried to create a new inline table that already
-                // existed ("table already exists error").
-                Err(ref err @ DucklakeError::Database(sqlx::Error::Database(ref db_err)))
-                    if db_err.kind() == sqlx::error::ErrorKind::UniqueViolation
-                        || self.pool.dialect().is_table_already_exists_error(err)
-                            && i < max_retry_count =>
-                {
+                // If the commit conflicted, another snapshot has been committed in the meantime.
+                // We need to perform conflict resolution and, if there's no conflict, try
+                // committing again.
+                CommitOutcome::Conflict => {
                     // We already assign the latest snapshot for the next iteration as, otherwise,
                     // we'd possibly query a newer snapshot in the new iteration and miss changes.
                     latest_snapshot = self.snapshot_cache.get_latest().await?;
 
                     // Fetch all changes between the transaction snapshot and the new latest
-                    // snapshot.);
+                    // snapshot.
                     let changes_made = Self::get_snapshot_changes(
-                        &self.pool,
+                        self.store.as_ref(),
                         self.snapshot.info().id,
                         latest_snapshot.info().id,
                     )
                     .await?;
 
-                    // In case the changes could be applied and we only failed because of a primary
-                    // key violation, we can check whether we need to retry.
+                    // In case the changes could be applied and we only failed because of a
+                    // conflicting commit, we can check whether we need to retry.
                     let tx_changes = change_set.applied_change_set(&mut state);
                     for snapshot_change in changes_made {
                         tx_changes.check_conflict(&snapshot_change, &self.catalog)?;
@@ -323,9 +303,6 @@ impl<'a> Transaction<'a> {
                     // If the check does not yield an error, we can retry
                     continue;
                 }
-                // If any other error occurred, there's no point in retrying. We simply return the
-                // error.
-                Err(err) => return Err(err),
             }
         }
 
@@ -334,76 +311,39 @@ impl<'a> Transaction<'a> {
     }
 
     async fn apply_changes(
-        pool: &db::Pool,
+        store: &dyn CatalogStore,
         state: &mut CommitState<'_>,
         change_set: &ChangeSet,
         author_info: &AuthorInfo,
         migration: Option<&MigrationRecord>,
-    ) -> DucklakeResult<SnapshotInfo> {
-        let mut changes = TransactionChanges::default();
+    ) -> DucklakeResult<CommitOutcome> {
+        let mut changes = CatalogChanges::default();
 
         // First, we apply all the changes from the changeset
-        change_set
-            .apply(&mut changes, state, pool.dialect())
-            .await?;
+        change_set.apply(&mut changes, state, store).await?;
+        changes.statistics = state.take_statistics_changes().await?;
         let applied_changes = change_set.applied_change_set(state);
 
-        // Only at this point, we start the database transaction and persist changes
-        let mut tx = pool.begin().await?;
-        changes.persist(&mut tx, state).await?;
-        let snapshot_info =
-            Self::finalize_commit(&mut tx, state, &applied_changes, author_info).await?;
-        if let Some(migration) = migration {
-            migration
-                .insert(&mut tx, snapshot_info.snapshot_time, state.spec_version())
-                .await?;
-        }
-        tx.commit().await?;
-
-        Ok(snapshot_info)
-    }
-
-    async fn finalize_commit(
-        tx: &mut db::Transaction<'_>,
-        state: &CommitState<'_>,
-        applied_changes: &AppliedChangeSet,
-        author_info: &AuthorInfo,
-    ) -> DucklakeResult<SnapshotInfo> {
-        let snapshot_id = state.snapshot_id();
-
-        // Write a new snapshot
-        let snapshot = DucklakeSnapshot::from(state);
-        let snapshot_info = SnapshotInfo::from(snapshot.clone());
-        tx.insert_entity(snapshot, state.spec_version()).await?;
-
-        // Write the schema changes
-        let snapshot_changes = DucklakeSnapshotChanges {
-            snapshot_id,
+        // Only at this point, we persist the changes along with the new snapshot in the store
+        let commit = CatalogCommit {
+            snapshot_id: state.snapshot_id(),
+            schema_version: state.schema_version(),
+            next_catalog_id: state.next_catalog_id(),
+            next_file_id: state.next_file_id(),
             changes_made: applied_changes.to_string(),
-            author: author_info.author.clone(),
-            commit_message: author_info.message.clone(),
-            commit_extra_info: author_info.extra_info.clone(),
+            author_info: author_info.clone(),
+            migration: migration.cloned(),
+            changes,
         };
-        tx.insert_entity(snapshot_changes, state.spec_version())
-            .await?;
-        Ok(snapshot_info)
+        store.commit(commit).await
     }
 
     async fn get_snapshot_changes(
-        pool: &db::Pool,
+        store: &dyn CatalogStore,
         from_snapshot: i64,
         to_snapshot: i64,
     ) -> DucklakeResult<Vec<AppliedChangeSet>> {
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_snapshot_changes::Table)
-            .and_where(
-                ducklake_snapshot_changes::Column::SnapshotId
-                    .col()
-                    .between(from_snapshot + 1, to_snapshot),
-            )
-            .to_owned();
-        let changes: Vec<DucklakeSnapshotChanges> = pool.fetch_all(&query).await?;
+        let changes = store.snapshot_changes(from_snapshot, to_snapshot).await?;
         changes
             .into_iter()
             .map(|c| c.changes_made.parse::<AppliedChangeSet>())

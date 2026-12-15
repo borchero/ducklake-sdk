@@ -1,10 +1,11 @@
 use crate::catalog::{MacroRef, SchemaRef};
 use crate::spec::*;
-use crate::transaction::{CommitState, TransactionChanges};
+use crate::store::CatalogChanges;
+use crate::transaction::CommitState;
 use crate::{DucklakeResult, MacroImplementation, MacroType, QualifiedName};
 
 pub(crate) fn create_macro<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     schema_ref: &SchemaRef,
     macro_ref: &MacroRef,
@@ -50,7 +51,7 @@ pub(crate) fn create_macro<'a>(
 }
 
 pub(crate) fn delete_macro<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     macro_ref: &MacroRef,
 ) -> DucklakeResult<()> {

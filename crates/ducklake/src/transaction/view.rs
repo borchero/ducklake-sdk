@@ -5,7 +5,6 @@ use itertools::Itertools;
 
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
-use crate::db::sea_query_ext::CreatableEntity;
 use crate::spec::{DUCKDB_DIALECT, DucklakeViewColumnTag, SpecVersion, VersionedFeature};
 use crate::{
     DucklakeError,
@@ -137,7 +136,7 @@ impl<'a> Transaction<'a> {
         if column_tags.is_empty() {
             return Ok(column_tags);
         }
-        self.spec_version.check_supports(&ViewColumnTags)?;
+        self.store.spec_version().check_supports(&ViewColumnTags)?;
 
         // Like in DuckDB, column names are case-insensitive.
         let mut seen = HashSet::new();
@@ -220,7 +219,7 @@ impl<'a> Transaction<'a> {
         key: &str,
         value: &str,
     ) -> DucklakeResult<()> {
-        self.spec_version.check_supports(&ViewColumnTags)?;
+        self.store.spec_version().check_supports(&ViewColumnTags)?;
         let tag = Tag {
             key: key.to_string(),
             value: value.to_string(),
@@ -243,7 +242,7 @@ impl<'a> Transaction<'a> {
         column: &str,
         key: &str,
     ) -> DucklakeResult<()> {
-        self.spec_version.check_supports(&ViewColumnTags)?;
+        self.store.spec_version().check_supports(&ViewColumnTags)?;
         let mut view = self.catalog_mut().view_mut(name)?;
         let column = view.remove_column_tag(column, key)?;
         let change = Change::RemoveViewColumnTag {

@@ -11,7 +11,8 @@ use crate::catalog::{
     ColumnRef,
     TableRef,
 };
-use crate::{DucklakeError, DucklakeResult, db, io};
+use crate::store::CatalogStore;
+use crate::{DucklakeError, DucklakeResult, io};
 
 pub(crate) struct TableView<'a, C = &'a Catalog> {
     pub(super) catalog: C,
@@ -214,12 +215,12 @@ impl<'a> TableViewMut<'a> {
         }
     }
 
-    pub(crate) async fn ensure_next_column_id(&mut self, pool: &db::Pool) -> DucklakeResult<()> {
+    pub(crate) async fn ensure_next_column_id(
+        &mut self,
+        store: &dyn CatalogStore,
+    ) -> DucklakeResult<()> {
         if self.inner().columns.next_column_id.is_none() {
-            let next_column_id = self
-                .catalog
-                .load_next_column_id(pool, self.id().unwrap())
-                .await?;
+            let next_column_id = store.next_column_id(self.id().unwrap()).await?;
             self.inner_mut().columns.next_column_id = Some(next_column_id);
         }
         Ok(())

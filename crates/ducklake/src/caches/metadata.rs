@@ -1,30 +1,23 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use sea_query::{Asterisk, ExprTrait, Query};
-
 use crate::catalog::TableView;
 use crate::spec::*;
-use crate::{DucklakeError, DucklakeResult, Interval, db, io, spec};
+use crate::store::{CatalogStore, MetadataScope};
+use crate::{DucklakeError, DucklakeResult, Interval, io, spec};
 
 pub(crate) struct MetadataCache {
-    pool: db::Pool,
-    spec_version: SpecVersion,
+    store: Arc<dyn CatalogStore>,
     metadata: RwLock<Arc<Metadata>>,
 }
 
 impl MetadataCache {
-    pub(crate) async fn new(
-        pool: db::Pool,
-        spec_version: SpecVersion,
-        conn: &mut db::Connection,
-    ) -> DucklakeResult<Self> {
-        let metadata = Metadata::load(conn).await?;
-        Ok(Self {
-            pool,
-            spec_version,
-            metadata: RwLock::new(Arc::new(metadata)),
-        })
+    /// Create a new cache from all metadata entries of the catalog.
+    pub(crate) fn new(store: Arc<dyn CatalogStore>, entries: Vec<DucklakeMetadata>) -> Self {
+        Self {
+            store,
+            metadata: RwLock::new(Arc::new(Metadata::new(entries))),
+        }
     }
 
     pub(crate) fn get_metadata(&self) -> Arc<Metadata> {
@@ -103,15 +96,6 @@ const DEFAULT_DELETE_OLDER_THAN: Interval = Interval {
 /* -------------------------------------------- LOAD ------------------------------------------- */
 
 impl Metadata {
-    async fn load(conn: &mut db::Connection) -> DucklakeResult<Self> {
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_metadata::Table)
-            .to_owned();
-        let entries = conn.fetch_all(&query).await?;
-        Ok(Self::new(entries))
-    }
-
     fn new(entries: Vec<DucklakeMetadata>) -> Self {
         // Partition into outputs
         let (global_entries, other_entries): (Vec<_>, Vec<_>) =
@@ -323,7 +307,7 @@ fn parse_field_ids(value: &str) -> Result<Vec<i64>, std::num::ParseIntError> {
 
 impl MetadataCache {
     pub(crate) async fn set_global(&self, key: String, value: String) -> DucklakeResult<()> {
-        self.update(&self.pool, &key, Some(&value), None, None)
+        self.update(MetadataScope::Global, &key, Some(&value))
             .await?;
         Arc::make_mut(&mut self.metadata.write().unwrap())
             .global
@@ -337,14 +321,8 @@ impl MetadataCache {
         key: String,
         value: String,
     ) -> DucklakeResult<()> {
-        self.update(
-            &self.pool,
-            &key,
-            Some(&value),
-            Some("schema"),
-            Some(schema_id),
-        )
-        .await?;
+        self.update(MetadataScope::Schema(schema_id), &key, Some(&value))
+            .await?;
         Arc::make_mut(&mut self.metadata.write().unwrap())
             .schema
             .entry(schema_id)
@@ -359,14 +337,8 @@ impl MetadataCache {
         key: String,
         value: String,
     ) -> DucklakeResult<()> {
-        self.update(
-            &self.pool,
-            &key,
-            Some(&value),
-            Some("table"),
-            Some(table_id),
-        )
-        .await?;
+        self.update(MetadataScope::Table(table_id), &key, Some(&value))
+            .await?;
         Arc::make_mut(&mut self.metadata.write().unwrap())
             .table
             .entry(table_id)
@@ -376,7 +348,7 @@ impl MetadataCache {
     }
 
     pub(crate) async fn unset_global(&self, key: &str) -> DucklakeResult<()> {
-        self.update(&self.pool, key, None, None, None).await?;
+        self.update(MetadataScope::Global, key, None).await?;
         Arc::make_mut(&mut self.metadata.write().unwrap())
             .global
             .remove(key);
@@ -384,7 +356,7 @@ impl MetadataCache {
     }
 
     pub(crate) async fn unset_schema(&self, schema_id: i64, key: &str) -> DucklakeResult<()> {
-        self.update(&self.pool, key, None, Some("schema"), Some(schema_id))
+        self.update(MetadataScope::Schema(schema_id), key, None)
             .await?;
         if let Some(schema_meta) = Arc::make_mut(&mut self.metadata.write().unwrap())
             .schema
@@ -396,7 +368,7 @@ impl MetadataCache {
     }
 
     pub(crate) async fn unset_table(&self, table_id: i64, key: &str) -> DucklakeResult<()> {
-        self.update(&self.pool, key, None, Some("table"), Some(table_id))
+        self.update(MetadataScope::Table(table_id), key, None)
             .await?;
         if let Some(table_meta) = Arc::make_mut(&mut self.metadata.write().unwrap())
             .table
@@ -408,54 +380,18 @@ impl MetadataCache {
     }
 }
 
-/* ------------------------------------------ DATABASE ----------------------------------------- */
+/* ------------------------------------------- STORE ------------------------------------------- */
 
 impl MetadataCache {
     async fn update(
         &self,
-        pool: &db::Pool,
+        scope: MetadataScope,
         key: &str,
         value: Option<&str>,
-        scope: Option<&str>,
-        scope_id: Option<i64>,
     ) -> crate::DucklakeResult<()> {
         if READ_ONLY_KEYS.contains(&key) {
             return Err(DucklakeError::ReadOnlyMetadata(key.to_string()));
         }
-        let mut tx = pool.begin().await?;
-
-        // Delete existing entry
-        let mut delete = Query::delete();
-        delete
-            .from_table(ducklake_metadata::Table)
-            .and_where(ducklake_metadata::Column::Key.col().eq(key));
-        if let Some(s) = scope {
-            delete.and_where(ducklake_metadata::Column::Scope.col().eq(s));
-        } else {
-            delete.and_where(ducklake_metadata::Column::Scope.col().is_null());
-        }
-        if let Some(id) = scope_id {
-            delete.and_where(ducklake_metadata::Column::ScopeId.col().eq(id));
-        } else {
-            delete.and_where(ducklake_metadata::Column::ScopeId.col().is_null());
-        }
-        tx.execute(&delete).await?;
-
-        // Insert new entry if the update actually inserts a value
-        if let Some(value) = value {
-            tx.insert_entity(
-                DucklakeMetadata {
-                    key: key.to_string(),
-                    value: value.to_string(),
-                    scope: scope.map(|s| s.to_string()),
-                    scope_id,
-                },
-                self.spec_version,
-            )
-            .await?;
-        }
-
-        tx.commit().await?;
-        Ok(())
+        self.store.update_metadata(scope, key, value).await
     }
 }

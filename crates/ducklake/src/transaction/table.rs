@@ -184,7 +184,7 @@ impl<'a> Transaction<'a> {
             .and_then(|schema| schema.id());
         for column in &columns {
             self.check_column_name_not_reserved(&column.name, schema_id, None)?;
-            self.spec_version.check_supports(&column.dtype)?;
+            self.store.spec_version().check_supports(&column.dtype)?;
         }
         self.check_partitioning_supported(partition_columns.as_deref())?;
 
@@ -355,10 +355,7 @@ impl<'a> Transaction<'a> {
 
         // Construct result
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
-        let supports_inlining = self
-            .pool
-            .dialect()
-            .supports_data_inlining(&table.schema(), self.spec_version);
+        let supports_inlining = self.store.supports_data_inlining(&table.schema());
         Ok((
             metadata,
             generator,
@@ -553,11 +550,7 @@ impl<'a> Transaction<'a> {
         let table = self.catalog_mut().table(table_name)?;
         let table_ref = table.ref_();
         let schema = table.schema();
-        if !self
-            .pool
-            .dialect()
-            .supports_data_inlining(&schema, self.spec_version)
-        {
+        if !self.store.supports_data_inlining(&schema) {
             return Err(DucklakeError::InvalidChanges(
                 "cannot inline data for this table; write Parquet files instead".into(),
             ));
@@ -726,9 +719,9 @@ impl<'a> Transaction<'a> {
         if parent_path.as_ref().is_empty() {
             self.check_table_column_name_not_reserved(table_name, &column.name)?;
         }
-        self.spec_version.check_supports(&column.dtype)?;
+        self.store.spec_version().check_supports(&column.dtype)?;
         let mut table = Arc::make_mut(&mut self.catalog).table_mut(table_name)?;
-        table.ensure_next_column_id(&self.pool).await?;
+        table.ensure_next_column_id(self.store.as_ref()).await?;
         let (parent_column_ref, column_refs) =
             table.add_column(parent_path.as_ref(), column.clone())?;
         self.changes.push(Change::AddTableColumn {
@@ -1074,7 +1067,9 @@ impl Transaction<'_> {
         partition_columns: Option<&[PartitionColumn]>,
     ) -> DucklakeResult<()> {
         for column in partition_columns.unwrap_or_default() {
-            self.spec_version.check_supports(&column.transform)?;
+            self.store
+                .spec_version()
+                .check_supports(&column.transform)?;
         }
         Ok(())
     }
@@ -1264,7 +1259,7 @@ impl Transaction<'_> {
         schema_id: Option<i64>,
         table_id: Option<i64>,
     ) -> DucklakeResult<()> {
-        let version = self.spec_version;
+        let version = self.store.spec_version();
         if !DucklakeInlinedData::is_reserved_column_name(name, version) {
             return Ok(());
         }

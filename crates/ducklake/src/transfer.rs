@@ -1,10 +1,9 @@
 use std::collections::HashSet;
 
 use itertools::Itertools;
-use sea_query::{Asterisk, ExprTrait, Order, Query};
 
 use crate::ducklake::SnapshotAccess;
-use crate::spec::{DucklakeColumn, ducklake_column};
+use crate::spec::DucklakeColumn;
 use crate::table::TableInfo;
 use crate::{
     Ducklake,
@@ -64,13 +63,7 @@ impl Table {
             .flat_map(crate::Column::flatten)
             .filter_map(|column| column.column.field_id)
             .collect();
-        let query = Query::select()
-            .column(Asterisk)
-            .from(ducklake_column::Table)
-            .and_where(ducklake_column::Column::TableId.col().eq(self.id))
-            .order_by(ducklake_column::Column::BeginSnapshot, Order::Desc)
-            .to_owned();
-        let columns: Vec<DucklakeColumn> = self.conn.pool().fetch_all(&query).await?;
+        let columns = self.conn.store().column_history(self.id).await?;
         let retired_columns = columns
             .into_iter()
             .filter(|column| !active_column_ids.contains(&column.column_id))
@@ -79,8 +72,7 @@ impl Table {
 
         // Scan the table
         let scan = scan::scan_table_for_transfer(
-            self.conn.pool(),
-            self.conn.spec_version(),
+            self.conn.store(),
             self.id,
             snapshot,
             self.conn.snapshot_cache(),

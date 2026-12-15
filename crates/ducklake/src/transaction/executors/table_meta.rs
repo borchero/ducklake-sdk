@@ -2,9 +2,9 @@ use itertools::Itertools;
 
 use crate::catalog::{ColumnRef, SchemaRef, TableRef};
 use crate::spec::*;
-use crate::transaction::transaction_changes::TagChange;
-use crate::transaction::{CommitState, TransactionChanges};
-use crate::{Bound, DucklakeResult, Value, db, io};
+use crate::store::{CatalogChanges, TagChange};
+use crate::transaction::CommitState;
+use crate::{Bound, DucklakeResult, Value, io};
 
 /* --------------------------------------------------------------------------------------------- */
 /*                                             TABLE                                             */
@@ -12,7 +12,7 @@ use crate::{Bound, DucklakeResult, Value, db, io};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn create_table<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     schema_ref: &SchemaRef,
     table_ref: &TableRef,
@@ -34,7 +34,7 @@ pub(crate) fn create_table<'a>(
         schema_id: state.schema_id(*schema_ref),
         begin_snapshot: state.snapshot_id(),
         end_snapshot: None,
-        table_uuid: Some(db::UuidText::now_v7()),
+        table_uuid: Some(UuidText::now_v7()),
         table_name: name.name().to_string(),
         path: path.to_string(),
         path_is_relative: true,
@@ -102,7 +102,7 @@ pub(crate) fn create_table<'a>(
 }
 
 pub(crate) fn rename_table<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     table_ref: &TableRef,
     name: &crate::QualifiedName,
@@ -125,7 +125,7 @@ pub(crate) fn rename_table<'a>(
 }
 
 pub(crate) fn update_table_partitioning<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     table_ref: &TableRef,
     partition_column_refs: &Option<Vec<ColumnRef>>,
@@ -159,7 +159,7 @@ pub(crate) fn update_table_partitioning<'a>(
 }
 
 pub(crate) fn update_table_sort_info(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
     expressions: &Option<Vec<crate::SortExpression>>,
@@ -178,7 +178,7 @@ pub(crate) fn update_table_sort_info(
 }
 
 pub(crate) fn delete_table<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     table_ref: &TableRef,
     detach_files: bool,
@@ -194,7 +194,7 @@ pub(crate) fn delete_table<'a>(
 }
 
 pub(crate) fn add_table_tag<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     table_ref: &TableRef,
     tag: &crate::Tag,
@@ -210,7 +210,7 @@ pub(crate) fn add_table_tag<'a>(
 }
 
 pub(crate) fn remove_table_tag<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     table_ref: &TableRef,
     key: &str,
@@ -228,7 +228,7 @@ pub(crate) fn remove_table_tag<'a>(
 /* ------------------------------------------- UTILS ------------------------------------------- */
 
 fn create_partitioning<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     table_ref: &TableRef,
     table_id: i64,
@@ -262,7 +262,7 @@ fn create_partitioning<'a>(
 }
 
 fn create_sort_info(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_id: i64,
     expressions: &[crate::SortExpression],
@@ -297,7 +297,7 @@ fn create_sort_info(
 /* --------------------------------------------------------------------------------------------- */
 
 pub(crate) async fn add_table_column(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     parent_column_ref: &Option<ColumnRef>,
     column_refs: &[ColumnRef],
@@ -332,11 +332,7 @@ pub(crate) async fn add_table_column(
                 value.cloned().map(Bound::exact),
                 value.is_some(),
             );
-            changes
-                .written_columns
-                .entry(table_id)
-                .or_default()
-                .insert(id);
+            state.mark_columns_written(table_id, [id]);
         }
     }
 
@@ -365,7 +361,7 @@ pub(crate) async fn add_table_column(
 }
 
 pub(crate) fn update_table_column<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     parent_column_ref: &Option<ColumnRef>,
     column_ref: &ColumnRef,
@@ -401,7 +397,7 @@ pub(crate) fn update_table_column<'a>(
 }
 
 pub(crate) fn remove_table_column<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     column_ref: &ColumnRef,
 ) -> DucklakeResult<()> {
@@ -420,7 +416,7 @@ pub(crate) fn remove_table_column<'a>(
 }
 
 pub(crate) fn add_table_column_tag<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     column_ref: &ColumnRef,
     tag: &crate::Tag,
@@ -437,7 +433,7 @@ pub(crate) fn add_table_column_tag<'a>(
 }
 
 pub(crate) fn remove_table_column_tag<'a>(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'a>,
     column_ref: &ColumnRef,
     key: &str,

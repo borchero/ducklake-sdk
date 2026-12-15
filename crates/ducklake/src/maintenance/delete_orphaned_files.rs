@@ -3,11 +3,9 @@ use std::collections::HashSet;
 use futures::{StreamExt, stream};
 use object_store::ObjectStore;
 use object_store::path::Path as ObjectStorePath;
-use sea_query::{Query, UnionType};
 
 use super::DryRun;
 use crate::ducklake::SnapshotAccess;
-use crate::spec::*;
 use crate::{Ducklake, DucklakeResult, io};
 
 /* ----------------------------------------- PUBLIC API ---------------------------------------- */
@@ -101,57 +99,22 @@ impl Ducklake {
         &self,
         data_path: &io::DucklakePath,
     ) -> DucklakeResult<HashSet<ObjectStorePath>> {
-        let pool = self.conn.pool();
         let snapshot = self.conn.snapshot(SnapshotAccess::Head).await?;
         let catalog = snapshot.catalog().await?;
-
-        // Fetch the file paths from all relevant catalog tables.
-        let data_file_query = Query::select()
-            .columns([
-                ducklake_data_file::Column::TableId,
-                ducklake_data_file::Column::Path,
-                ducklake_data_file::Column::PathIsRelative,
-            ])
-            .from(ducklake_data_file::Table)
-            .union(
-                UnionType::All,
-                Query::select()
-                    .columns([
-                        ducklake_delete_file::Column::TableId,
-                        ducklake_delete_file::Column::Path,
-                        ducklake_delete_file::Column::PathIsRelative,
-                    ])
-                    .from(ducklake_delete_file::Table)
-                    .take(),
-            )
-            .take();
-        let table_files: Vec<(i64, String, bool)> = pool.fetch_all(&data_file_query).await?;
-
-        let scheduled_query = Query::select()
-            .columns([
-                ducklake_files_scheduled_for_deletion::Column::Path,
-                ducklake_files_scheduled_for_deletion::Column::PathIsRelative,
-            ])
-            .from(ducklake_files_scheduled_for_deletion::Table)
-            .take();
-        let scheduled_files: Vec<(String, bool)> = pool.fetch_all(&scheduled_query).await?;
+        let files = self.conn.store().referenced_files().await?;
 
         // Resolve all referenced file paths to object store locations.
         let mut result = HashSet::new();
-        for (table_id, path, path_is_relative) in table_files {
-            let file_path = io::DucklakePath::new(&path, path_is_relative);
-            let path = catalog
-                .table(table_id)
-                .unwrap()
-                .data_path(data_path)
-                .join(&file_path);
-            result.insert(path.resolve()?.path());
-        }
-
-        // Files scheduled for deletion store paths relative to the catalog's data path.
-        for (path, path_is_relative) in scheduled_files {
-            let file_path = io::DucklakePath::new(&path, path_is_relative);
-            let path = data_path.join(&file_path);
+        for file in files {
+            let path = match file.table_id {
+                Some(table_id) => catalog
+                    .table(table_id)
+                    .unwrap()
+                    .data_path(data_path)
+                    .join(&file.path),
+                // Files scheduled for deletion store paths relative to the catalog's data path.
+                None => data_path.join(&file.path),
+            };
             result.insert(path.resolve()?.path());
         }
 

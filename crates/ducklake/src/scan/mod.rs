@@ -1,5 +1,4 @@
 mod parsing;
-mod queries;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -7,8 +6,8 @@ use std::sync::Arc;
 use arrow_array::Int64Array;
 
 use crate::caches::{Snapshot, SnapshotCache};
-use crate::spec::*;
-use crate::{DucklakeError, DucklakeResult, db, io};
+use crate::store::{CatalogStore, TableFiles};
+use crate::{DucklakeError, DucklakeResult, io};
 
 pub(crate) struct TableTransferScan {
     pub result: crate::ScanResult,
@@ -16,45 +15,27 @@ pub(crate) struct TableTransferScan {
 }
 
 pub(crate) async fn scan_table(
-    pool: &db::Pool,
-    spec_version: SpecVersion,
+    store: &dyn CatalogStore,
     table_id: i64,
     snapshot: Arc<Snapshot>,
     snapshot_cache: &SnapshotCache,
     data_path: &io::DucklakePath,
 ) -> DucklakeResult<crate::ScanResult> {
-    let scan = scan_table_inner(
-        pool,
-        spec_version,
-        table_id,
-        snapshot,
-        snapshot_cache,
-        data_path,
-    )
-    .await?;
+    let scan = scan_table_inner(store, table_id, snapshot, snapshot_cache, data_path).await?;
     Ok(scan.result)
 }
 
 pub(crate) async fn scan_table_for_transfer(
-    pool: &db::Pool,
-    spec_version: SpecVersion,
+    store: &dyn CatalogStore,
     table_id: i64,
     snapshot: Arc<Snapshot>,
     snapshot_cache: &SnapshotCache,
     data_path: &io::DucklakePath,
 ) -> DucklakeResult<TableTransferScan> {
     let current_partition_id = snapshot.catalog().await?.table(table_id)?.partition_id();
-    let partition_values_query = queries::build_partition_values_query(table_id);
-    let (scan, fetched_partition_values): (_, Vec<DucklakeFilePartitionValue>) = tokio::try_join!(
-        scan_table_inner(
-            pool,
-            spec_version,
-            table_id,
-            snapshot,
-            snapshot_cache,
-            data_path
-        ),
-        pool.fetch_all(&partition_values_query),
+    let (scan, fetched_partition_values) = tokio::try_join!(
+        scan_table_inner(store, table_id, snapshot, snapshot_cache, data_path),
+        store.partition_values(table_id),
     )?;
 
     let mut partition_values_by_file_id: HashMap<_, _> = fetched_partition_values
@@ -101,8 +82,7 @@ struct TableScan {
 }
 
 async fn scan_table_inner(
-    pool: &db::Pool,
-    spec_version: SpecVersion,
+    store: &dyn CatalogStore,
     table_id: i64,
     snapshot: Arc<Snapshot>,
     snapshot_cache: &SnapshotCache,
@@ -114,42 +94,14 @@ async fn scan_table_inner(
     let column_dtypes = table.column_data_types();
     let target_schema = &table.schema();
 
-    // Build all queries
-    let data_files_query = queries::build_data_files_query(table_id, snapshot_id);
-    let column_stats_query = queries::build_column_stats_query(table_id, snapshot_id);
-    let delete_files_query = queries::build_delete_files_query(table_id, snapshot_id);
-    let inlined_data_query = queries::build_inlined_data_tables_query(table_id);
-    let inlined_deletes_query = queries::build_inlined_deletes_query(table_id, snapshot_id);
-
-    // Execute all queries in parallel for the latest snapshot
-    #[allow(clippy::type_complexity)]
-    let (
-        fetched_data_files,
-        fetched_column_stats,
-        fetched_delete_files,
-        fetched_inlined_data_tables,
-        fetched_inlined_deletes,
-    ): (
-        Vec<DucklakeDataFile>,
-        Vec<DucklakeFileColumnStats>,
-        Vec<DucklakeDeleteFile>,
-        Vec<DucklakeInlinedDataTables>,
-        Vec<DucklakeInlinedDelete>,
-    ) = tokio::try_join!(
-        pool.fetch_all(&data_files_query),
-        pool.fetch_all(&column_stats_query),
-        pool.fetch_all(&delete_files_query),
-        pool.fetch_all(&inlined_data_query),
-        async {
-            pool.fetch_all(&inlined_deletes_query).await.or_else(|err| {
-                if pool.dialect().is_table_not_found_error(&err) {
-                    Ok(Vec::new())
-                } else {
-                    Err(err)
-                }
-            })
-        }
-    )?;
+    // Fetch the files of the table in the snapshot
+    let TableFiles {
+        data_files: fetched_data_files,
+        column_stats: fetched_column_stats,
+        delete_files: fetched_delete_files,
+        inlined_data_tables: fetched_inlined_data_tables,
+        inlined_deletes: fetched_inlined_deletes,
+    } = store.table_files(table_id, snapshot_id).await?;
 
     // Fetch all the inlined data tables. For this, we first need to get all relevant schemas
     // from the catalog. Then, we can read the inlined data for each existing table with the
@@ -167,13 +119,7 @@ async fn scan_table_inner(
                 |(table, snapshot_with_schema)| async move {
                     let catalog = snapshot_with_schema.catalog().await?;
                     let schema = catalog.table(table_id)?.schema();
-                    let query = queries::build_inlined_data_query(
-                        &table.table_name,
-                        schema.columns.keys(),
-                        snapshot_id,
-                        spec_version,
-                    );
-                    let batch = pool.fetch_all_arrow(&query, &schema.to_arrow()).await?;
+                    let batch = store.inlined_data(&table, &schema, snapshot_id).await?;
                     io::arrow::schema::match_to_schema(
                         &batch,
                         target_schema,

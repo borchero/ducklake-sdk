@@ -1,20 +1,17 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-
-use arrow_array::RecordBatch;
-use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as ArrowSchema};
 
 use crate::caches::TableStats;
 use crate::catalog::TableRef;
 use crate::spec::*;
-use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
-use crate::{ArrayColumnStats, Bound, DucklakeResult, db, io};
+use crate::store::{CatalogChanges, CatalogStore, InlineRows};
+use crate::transaction::{CommitDataFile, CommitInlineData, CommitState};
+use crate::{ArrayColumnStats, Bound, DucklakeResult, io};
 
 /* ------------------------------------------- FILES ------------------------------------------- */
 
 pub(crate) async fn write_table_data(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
     data_files: &Vec<CommitDataFile>,
@@ -141,11 +138,7 @@ pub(crate) async fn write_table_data(
         }
     }
     // Record which table and column statistics need to be persisted.
-    changes
-        .written_columns
-        .entry(table_id)
-        .or_default()
-        .extend(all_column_ids.into_iter().chain(skipped_columns));
+    state.mark_columns_written(table_id, all_column_ids.into_iter().chain(skipped_columns));
 
     Ok(())
 }
@@ -183,10 +176,10 @@ fn flatten_name_mapping(
 /* ---------------------------------------- INLINE DATA ---------------------------------------- */
 
 pub(crate) fn create_inlined_data_table(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
-    dialect: db::Dialect,
+    store: &dyn CatalogStore,
 ) {
     // Without inlining, storage is created lazily on the first explicit inline write.
     if state.table_metadata(*table_ref).data_inlining_row_limit == 0 {
@@ -195,13 +188,13 @@ pub(crate) fn create_inlined_data_table(
 
     let table_id = state.table_id(*table_ref);
     let schema = state.table_schema(*table_ref);
-    if dialect.supports_data_inlining(&schema, state.spec_version()) {
+    if store.supports_data_inlining(&schema) {
         changes.inline_tables.insert(table_id, schema);
     }
 }
 
 pub(crate) async fn write_table_inline_data(
-    changes: &mut TransactionChanges,
+    changes: &mut CatalogChanges,
     state: &mut CommitState<'_>,
     table_ref: &TableRef,
     inline_data: &Vec<CommitInlineData>,
@@ -211,7 +204,6 @@ pub(crate) async fn write_table_inline_data(
     let arrow_schema = schema.to_arrow();
     let skipped_columns = skipped_stats_columns(state, *table_ref);
     // Assign row IDs while collecting; persistence can then group writes by table.
-    let snapshot_id = state.snapshot_id();
     let mut all_column_ids = HashSet::new();
     for data in inline_data {
         // Queued batches may predate schema changes made later in this transaction.
@@ -232,47 +224,23 @@ pub(crate) async fn write_table_inline_data(
             (Cow::Owned(record_batch), statistics.column_stats)
         };
         let table_stats = state.table_stats(table_id).await?;
-        let num_rows = batch.num_rows();
-        let row_ids = {
-            let row_ids = table_stats.next_row_id()..(table_stats.next_row_id() + num_rows as i64);
-            update_table_stats_from_inline_data(
-                state,
-                table_id,
-                num_rows,
-                &column_stats,
-                &skipped_columns,
-            )
-            .await?;
-            row_ids
-        };
-        let begin_snapshot = std::iter::repeat_n(snapshot_id, num_rows);
-        let end_snapshot = std::iter::repeat_n(Option::<i64>::None, num_rows);
-
-        let mut fields = batch.schema().fields().to_vec();
-        for column in [
-            ducklake_inlined_data::Column::RowId,
-            ducklake_inlined_data::Column::BeginSnapshot,
-            ducklake_inlined_data::Column::EndSnapshot,
-        ] {
-            fields.push(Arc::new(ArrowField::new(
-                DucklakeInlinedData::column_name(column, state.spec_version()),
-                ArrowDataType::Int64,
-                true,
-            )));
-        }
-        let new_schema = Arc::new(ArrowSchema::new(fields));
-
-        let mut columns = batch.columns().to_vec();
-        columns.push(Arc::new(arrow_array::Int64Array::from_iter(row_ids)));
-        columns.push(Arc::new(arrow_array::Int64Array::from_iter(begin_snapshot)));
-        columns.push(Arc::new(arrow_array::Int64Array::from_iter(end_snapshot)));
-
-        let record_batch = RecordBatch::try_new(new_schema, columns)?;
+        let first_row_id = table_stats.next_row_id();
+        update_table_stats_from_inline_data(
+            state,
+            table_id,
+            batch.num_rows(),
+            &column_stats,
+            &skipped_columns,
+        )
+        .await?;
         changes
             .inline_data
             .entry(table_id)
             .or_default()
-            .push(record_batch);
+            .push(InlineRows {
+                rows: batch.into_owned(),
+                first_row_id,
+            });
 
         // Make sure we collect column IDs with stats for update later
         all_column_ids.extend(column_stats.keys().copied());
@@ -281,11 +249,7 @@ pub(crate) async fn write_table_inline_data(
     changes.inline_tables.insert(table_id, schema);
 
     // Record which table and column statistics need to be persisted.
-    changes
-        .written_columns
-        .entry(table_id)
-        .or_default()
-        .extend(all_column_ids.into_iter().chain(skipped_columns));
+    state.mark_columns_written(table_id, all_column_ids.into_iter().chain(skipped_columns));
 
     Ok(())
 }

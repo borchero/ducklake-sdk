@@ -84,8 +84,8 @@ pub enum DucklakeError {
         "failed to commit transaction because of high write concurrency: the number of retries was exceeded"
     )]
     RetriesExceeded,
-    #[error("database error: {0}")]
-    Database(#[from] sqlx::Error),
+    #[error("catalog store error: {0}")]
+    CatalogStore(#[from] crate::CatalogStoreError),
     #[error("arrow error: {0}")]
     Arrow(#[from] arrow_schema::ArrowError),
     #[error("parsing error: {0}")]

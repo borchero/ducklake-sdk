@@ -742,6 +742,7 @@ dependencies = [
  "arrow-schema",
  "arrow-select",
  "async-recursion",
+ "async-trait",
  "base64 0.23.1",
  "bytes",
  "chrono",

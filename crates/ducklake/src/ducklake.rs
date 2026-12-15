@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sea_query::{Asterisk, Iden, Query};
-
 use super::caches::{Metadata, MetadataCache, Snapshot, SnapshotCache};
-use crate::caches::SnapshotInfo;
 use crate::catalog::Catalog;
 use crate::migrations::MigrationRecord;
 use crate::spec::*;
+use crate::store::{CatalogStore, OpenedCatalog, SnapshotSelector};
 use crate::*;
 
 /// Client for interacting with a DuckLake.
@@ -28,16 +26,14 @@ impl PartialEq for DucklakeConnection {
 impl Eq for DucklakeConnection {}
 
 struct DucklakeConnectionInner {
-    /// Database connection pool which is used to execute queries against the catalog database.
-    /// This pool is constant for the lifetime of the Ducklake connection.
-    pool: db::Pool,
-    /// The version of the DuckLake specification that the catalog database implements.
-    spec_version: SpecVersion,
-    /// Metadata queried from the catalog database upon initialization. The metadata is never
-    /// re-read from the database after initialization but is updated in-memory if changes are
+    /// The store which holds the catalog. The store is constant for the lifetime of the Ducklake
+    /// connection.
+    store: Arc<dyn CatalogStore>,
+    /// Metadata queried from the catalog store upon initialization. The metadata is never
+    /// re-read from the store after initialization but is updated in-memory if changes are
     /// made via this connection.
     metadata_cache: Arc<MetadataCache>,
-    /// Cache (or "manager") for retrieving snapshot information from the catalog database. The
+    /// Cache (or "manager") for retrieving snapshot information from the catalog store. The
     /// cache returns Snapshot instances that allow retrieving catalogs and table stats for the
     /// snapshot. These are properly cached.
     snapshot_cache: Arc<SnapshotCache>,
@@ -87,34 +83,24 @@ impl Ducklake {
     /// Returns an error if the catalog database is already initialized. In this case, use
     /// [`Ducklake::connect`] instead.
     pub async fn create(options: CreateOptions) -> DucklakeResult<Self> {
-        // Initialize the database pool and create the catalog schema if it doesn't exist
-        let pool = db::Pool::new(&options.url, &options.database_options).await?;
-        if pool
-            .table_exists(&spec::ducklake_metadata::Table.to_string())
-            .await?
-        {
-            return Err(DucklakeError::CatalogAlreadyInitialized);
-        }
-
-        let config = spec::InitConfig {
+        let config = store::InitConfig {
             data_path: options.data_path,
             encrypted: options.encrypted,
         };
-        let spec_version = options.spec_version;
-        spec::init_catalog(&pool, spec_version, config).await?;
-
-        // Create the ducklake instance
-        let mut conn = pool.acquire().await?;
-        Self::new(
-            pool,
-            spec_version,
-            &mut conn,
-            None,
+        let catalog = store::create(
+            &options.url,
+            &options.database_options,
+            options.spec_version,
+            config,
+        )
+        .await?;
+        Ok(Self::new(
+            catalog,
+            false,
             false,
             options.storage_options,
             options.time_zone,
-        )
-        .await
+        ))
     }
 
     /// Connect to an existing DuckLake by attaching to an existing catalog database.
@@ -128,84 +114,55 @@ impl Ducklake {
     /// Returns an error if the catalog database is not initialized yet. In this case, use
     /// [`Ducklake::create`] instead.
     pub async fn connect(options: ConnectOptions) -> DucklakeResult<Self> {
-        let (pool, spec_version, mut conn) =
-            Self::init_catalog(&options.url, options.upgrade, &options.database_options).await?;
-        let snapshot = match options.connection_type {
-            ConnectionType::Latest => None,
-            ConnectionType::SnapshotId(id) => {
-                Some(SnapshotInfo::load_for_id(&mut conn, id).await?)
-            }
-            ConnectionType::SnapshotTimestamp(timestamp) => {
-                Some(SnapshotInfo::load_for_timestamp(&mut conn, timestamp).await?)
-            }
-        };
-        Self::new(
-            pool,
-            spec_version,
-            &mut conn,
-            snapshot,
+        let catalog = store::open(
+            &options.url,
+            &options.database_options,
+            options.upgrade,
+            options.snapshot,
+        )
+        .await?;
+        Ok(Self::new(
+            catalog,
+            options.snapshot.is_some(),
             options.readonly,
             options.storage_options,
             options.time_zone,
-        )
-        .await
+        ))
     }
 
     /// Disconnect from the catalog database, gracefully closing the underlying connection pool.
     #[cfg(feature = "python")]
     pub async fn disconnect(&mut self) {
-        self.conn.0.pool.close().await;
+        self.conn.0.store.close().await;
     }
 
     /// Disconnect from the catalog database, gracefully closing the underlying connection pool.
     #[cfg(not(feature = "python"))]
     pub async fn disconnect(self) {
-        self.conn.0.pool.close().await;
+        self.conn.0.store.close().await;
     }
 
     /* ----------------------------------------- SETUP ----------------------------------------- */
 
-    async fn init_catalog(
-        url: &str,
-        upgrade: bool,
-        database_options: &DatabaseOptions,
-    ) -> DucklakeResult<(db::Pool, spec::SpecVersion, db::Connection)> {
-        // Initialize the database pool and query the current catalog version to run upgrades
-        let pool = db::Pool::new(url, database_options).await?;
-        let mut conn = pool.acquire().await?;
-
-        // NOTE: We do not load the full metadata here but only the version field to not rely on
-        //  the current schema of the ducklake_metadata table. This allows to correctly read this
-        //  field for older versions of the catalog (e.g. DuckLake v0.1).
-        let version = match get_version(&mut conn).await {
-            Err(error) if conn.dialect().is_table_not_found_error(&error) => {
-                return Err(DucklakeError::CatalogNotInitialized);
-            }
-            result => result?.parse::<spec::SpecVersion>()?,
-        };
-        let target_version = resolve_target_version(version, upgrade)?;
-        spec::upgrade_catalog(&mut conn, version, target_version).await?;
-        Ok((pool, target_version, conn))
-    }
-
-    async fn new(
-        pool: db::Pool,
-        spec_version: spec::SpecVersion,
-        conn: &mut db::Connection,
-        travel_snapshot: Option<SnapshotInfo>,
+    fn new(
+        catalog: OpenedCatalog,
+        is_time_traveling: bool,
         readonly: bool,
         storage_options: Vec<(String, String)>,
         time_zone: chrono_tz::Tz,
-    ) -> DucklakeResult<Self> {
-        let has_travel_snapshot = travel_snapshot.is_some();
+    ) -> Self {
+        let OpenedCatalog {
+            store,
+            snapshot,
+            metadata,
+        } = catalog;
 
         // Initialize the caches
-        let snapshot_cache =
-            SnapshotCache::new(pool.clone(), spec_version, conn, travel_snapshot).await?;
-        let metadata_cache = MetadataCache::new(pool.clone(), spec_version, conn).await?;
+        let snapshot_cache = SnapshotCache::new(store.clone(), snapshot.into());
+        let metadata_cache = MetadataCache::new(store.clone(), metadata);
 
         // Determine the access mode
-        let mode = if has_travel_snapshot {
+        let mode = if is_time_traveling {
             ConnectionMode::TimeTravel(snapshot_cache.get_current())
         } else if readonly {
             ConnectionMode::ReadOnly
@@ -213,18 +170,16 @@ impl Ducklake {
             ConnectionMode::ReadWrite
         };
         let connection = DucklakeConnectionInner {
-            pool,
-            spec_version,
+            store,
             metadata_cache: Arc::new(metadata_cache),
             snapshot_cache: Arc::new(snapshot_cache),
             storage_options,
             time_zone,
             mode,
         };
-        let ducklake = Ducklake {
+        Ducklake {
             conn: DucklakeConnection(Arc::new(connection)),
-        };
-        Ok(ducklake)
+        }
     }
 }
 
@@ -233,9 +188,7 @@ impl Ducklake {
 impl Ducklake {
     /// Connect to the DuckLake at the provided snapshot ID.
     pub async fn at_snapshot_id(&self, snapshot_id: i64) -> DucklakeResult<Self> {
-        let mut conn = self.conn.pool().acquire().await?;
-        let snapshot_info = SnapshotInfo::load_for_id(&mut conn, snapshot_id).await?;
-        self.at_snapshot(snapshot_info)
+        self.at_snapshot(SnapshotSelector::Id(snapshot_id)).await
     }
 
     /// Connect to the DuckLake at the provided snapshot timestamp.
@@ -243,13 +196,13 @@ impl Ducklake {
         &self,
         timestamp: chrono::DateTime<chrono::Utc>,
     ) -> DucklakeResult<Self> {
-        let mut conn = self.conn.pool().acquire().await?;
-        let snapshot_info = SnapshotInfo::load_for_timestamp(&mut conn, timestamp).await?;
-        self.at_snapshot(snapshot_info)
+        self.at_snapshot(SnapshotSelector::Timestamp(timestamp))
+            .await
     }
 
-    fn at_snapshot(&self, snapshot_info: SnapshotInfo) -> DucklakeResult<Self> {
-        let travel_snapshot = self.conn.0.snapshot_cache.get_snapshot(snapshot_info);
+    async fn at_snapshot(&self, selector: SnapshotSelector) -> DucklakeResult<Self> {
+        let snapshot = self.conn.store().snapshot(selector).await?;
+        let travel_snapshot = self.conn.0.snapshot_cache.get_snapshot(snapshot.into());
         Ok(self.with_mode(ConnectionMode::TimeTravel(travel_snapshot)))
     }
 
@@ -270,12 +223,11 @@ impl Ducklake {
         self.with_mode(mode)
     }
 
-    /// Construct a new [`Ducklake`] that shares the underlying connection pool and caches with
+    /// Construct a new [`Ducklake`] that shares the underlying catalog store and caches with
     /// `self` but uses the provided access mode.
     fn with_mode(&self, mode: ConnectionMode) -> Self {
         let connection = DucklakeConnectionInner {
-            pool: self.conn.0.pool.clone(),
-            spec_version: self.conn.0.spec_version,
+            store: self.conn.0.store.clone(),
             metadata_cache: self.conn.0.metadata_cache.clone(),
             snapshot_cache: self.conn.0.snapshot_cache.clone(),
             storage_options: self.conn.0.storage_options.clone(),
@@ -319,7 +271,8 @@ impl Ducklake {
                 timestamp: info.snapshot_time,
             }])
         } else {
-            list_snapshots(self.conn.pool()).await
+            let snapshots = self.conn.store().list_snapshots().await?;
+            Ok(snapshots.into_iter().map(SnapshotMetadata::from).collect())
         }
     }
 }
@@ -507,13 +460,8 @@ impl Ducklake {
 }
 
 impl DucklakeConnection {
-    pub(crate) fn pool(&self) -> &db::Pool {
-        &self.0.pool
-    }
-
-    /// The version of the DuckLake specification that the catalog database implements.
-    pub(crate) fn spec_version(&self) -> SpecVersion {
-        self.0.spec_version
+    pub(crate) fn store(&self) -> &dyn CatalogStore {
+        self.0.store.as_ref()
     }
 
     pub(crate) fn snapshot_cache(&self) -> &SnapshotCache {
@@ -530,7 +478,7 @@ impl DucklakeConnection {
 
     /// Whether two connection handles refer to the same DuckLake catalog.
     pub(crate) fn is_same_catalog(&self, other: &DucklakeConnection) -> bool {
-        self.0.pool.is_same_catalog(&other.0.pool)
+        self.0.store.is_same_catalog(other.0.store.as_ref())
     }
 }
 
@@ -592,8 +540,7 @@ impl DucklakeConnection {
         let metadata = self.0.metadata_cache.get_metadata();
         let tx = Transaction::new(
             &self.0.snapshot_cache,
-            &self.0.pool,
-            self.0.spec_version,
+            &self.0.store,
             &self.0.storage_options,
             metadata,
             author_info.unwrap_or_default(),
@@ -896,47 +843,14 @@ impl DucklakeConnection {
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/*                                            QUERIES                                            */
+/*                                             UTILS                                             */
 /* --------------------------------------------------------------------------------------------- */
 
-/// Determine the version of the specification that a catalog of the provided version must be
-/// upgraded to before it can be used.
-fn resolve_target_version(
-    version: spec::SpecVersion,
-    upgrade: bool,
-) -> DucklakeResult<spec::SpecVersion> {
-    if upgrade {
-        return Ok(spec::SpecVersion::LATEST);
-    }
-    if !version.is_current() {
-        return Err(DucklakeError::OutdatedVersion(
-            version.to_string(),
-            spec::SpecVersion::MIN_CURRENT.to_string(),
-        ));
-    }
-    Ok(version)
-}
-
-async fn get_version(conn: &mut db::Connection) -> DucklakeResult<String> {
-    let (version,): (String,) = conn.fetch_one(&spec::catalog_version_query()).await?;
-    Ok(version)
-}
-
-async fn list_snapshots(pool: &db::Pool) -> DucklakeResult<Vec<SnapshotMetadata>> {
-    let query = Query::select()
-        .column(Asterisk)
-        .from(ducklake_snapshot::Table)
-        .order_by(
-            ducklake_snapshot::Column::SnapshotId,
-            sea_query::Order::Desc,
-        )
-        .to_owned();
-    let snapshots: Vec<DucklakeSnapshot> = pool.fetch_all(&query).await?;
-    Ok(snapshots
-        .into_iter()
-        .map(|snapshot| SnapshotMetadata {
+impl From<DucklakeSnapshot> for SnapshotMetadata {
+    fn from(snapshot: DucklakeSnapshot) -> Self {
+        SnapshotMetadata {
             id: snapshot.snapshot_id,
             timestamp: snapshot.snapshot_time.0,
-        })
-        .collect())
+        }
+    }
 }
