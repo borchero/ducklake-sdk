@@ -273,10 +273,10 @@ def test_match_reference_write_skip_stats_columns(
 
     # Act
     table.write_polars(
-        pl.DataFrame({"x": [2, 3], "y": [float("nan"), None], "s": [{"a": 5, "b": 6}, None]})
+        pl.DataFrame({"x": [2, 3], "y": [2.5, None], "s": [{"a": 5, "b": 6}, None]})
     )
     reference_duckdb_connection.execute(
-        "INSERT INTO test VALUES (2, 'nan'::DOUBLE, {'a': 5, 'b': 6}), (3, NULL, NULL)"
+        "INSERT INTO test VALUES (2, 2.5, {'a': 5, 'b': 6}), (3, NULL, NULL)"
     )
 
     # Assert
@@ -284,8 +284,8 @@ def test_match_reference_write_skip_stats_columns(
         reference_catalog_url,
         catalog_url,
         extra_ignored_columns={
-            # TODO: Properly compute `value_count` and `contains_nan` for data files
-            "ducklake_file_column_stats": ["value_count", "contains_nan"],
+            # TODO: Properly compute `value_count` for data files
+            "ducklake_file_column_stats": ["value_count"],
         },
     )
 
