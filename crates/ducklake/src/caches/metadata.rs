@@ -3,6 +3,7 @@ use std::sync::{Arc, RwLock};
 
 use sea_query::{Asterisk, ExprTrait, Query};
 
+use crate::catalog::TableView;
 use crate::spec::*;
 use crate::{DucklakeError, DucklakeResult, Interval, db, io, spec};
 
@@ -76,6 +77,11 @@ pub struct TableMetadata {
     pub rewrite_delete_threshold: f64,
     /// Whether to automatically compact small data files.
     pub auto_compact: bool,
+    /// Whether to sort data by the table's sort key when inserting it.
+    pub sort_on_insert: bool,
+    /// Names of the top-level columns for which no value statistics (i.e. bounds and NaN
+    /// presence) are collected. This also applies to all descendants of these columns.
+    pub skip_stats_columns: Vec<String>,
 }
 
 // Defaults taken from https://ducklake.select/docs/stable/duckdb/usage/configuration#ducklake-specific-configuration
@@ -88,6 +94,7 @@ const DEFAULT_PARQUET_VERSION: i64 = 1;
 const DEFAULT_HIVE_FILE_PATTERN: bool = true;
 const DEFAULT_REWRITE_DELETE_THRESHOLD: f64 = 0.95;
 const DEFAULT_AUTO_COMPACT: bool = true;
+const DEFAULT_SORT_ON_INSERT: bool = true;
 const DEFAULT_DELETE_OLDER_THAN: Interval = Interval {
     months: chrono::Months::new(0),
     delta: chrono::Duration::seconds(60 * 60 * 24 * 2), // 2 days
@@ -181,16 +188,13 @@ impl Metadata {
             .unwrap_or(DEFAULT_DELETE_OLDER_THAN)
     }
 
-    pub(crate) fn table_metadata(
-        &self,
-        schema_id: Option<i64>,
-        table_id: Option<i64>,
-    ) -> TableMetadata {
+    pub(crate) fn table_metadata(&self, table: &TableView<'_>) -> TableMetadata {
+        // NOTE: The IDs must not be unwrapped as tables created within the current transaction
+        //  are still pending.
+        let schema_id = table.parent_schema().id();
+        let table_id = table.id();
         TableMetadata {
-            data_inlining_row_limit: self
-                .get_key(spec::metadata::DATA_INLINING_ROW_LIMIT, schema_id, table_id)
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(DEFAULT_DATA_INLINING_ROW_LIMIT),
+            data_inlining_row_limit: self.data_inlining_row_limit(schema_id, table_id),
             target_file_size: self
                 .get_key(spec::metadata::TARGET_FILE_SIZE, schema_id, table_id)
                 .and_then(|s| s.parse().ok())
@@ -238,7 +242,35 @@ impl Metadata {
                 .get_key(spec::metadata::AUTO_COMPACT, schema_id, table_id)
                 .map(|s| s == "true")
                 .unwrap_or(DEFAULT_AUTO_COMPACT),
+            sort_on_insert: self
+                .get_key(spec::metadata::SORT_ON_INSERT, schema_id, table_id)
+                .map(|s| s == "true")
+                .unwrap_or(DEFAULT_SORT_ON_INSERT),
+            skip_stats_columns: self
+                .skip_stats_field_ids(table_id)
+                .into_iter()
+                .filter_map(|field_id| Some(table.column(field_id).ok()?.name().to_string()))
+                .collect(),
         }
+    }
+
+    pub(crate) fn data_inlining_row_limit(
+        &self,
+        schema_id: Option<i64>,
+        table_id: Option<i64>,
+    ) -> u64 {
+        self.get_key(spec::metadata::DATA_INLINING_ROW_LIMIT, schema_id, table_id)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_DATA_INLINING_ROW_LIMIT)
+    }
+
+    /// Get the field IDs of the top-level columns of a table for which no value statistics (i.e.
+    /// bounds and NaN presence) are collected. This also applies to all descendants of these
+    /// columns.
+    pub(crate) fn skip_stats_field_ids(&self, table_id: Option<i64>) -> Vec<i64> {
+        self.get_key(spec::metadata::SKIP_STATS_COLUMNS, None, table_id)
+            .and_then(|s| parse_field_ids(s).ok())
+            .unwrap_or_default()
     }
 }
 
@@ -256,6 +288,11 @@ impl Metadata {
             && let Some(value) = table_meta.get(key)
         {
             return Some(value.as_str());
+        }
+        // NOTE: Field IDs are only meaningful for a single table, so they are not inherited from
+        //  the global or schema scope.
+        if key == spec::metadata::SKIP_STATS_COLUMNS {
+            return None;
         }
         if let Some(schema_id) = schema_id
             && let Some(schema_meta) = self.schema.get(&schema_id)
@@ -278,6 +315,11 @@ const READ_ONLY_KEYS: &[&str] = &[
     spec::metadata::DATA_PATH,
     spec::metadata::ENCRYPTED,
 ];
+
+/// Parse a comma-separated list of field IDs.
+fn parse_field_ids(value: &str) -> Result<Vec<i64>, std::num::ParseIntError> {
+    value.split(',').map(|id| id.trim().parse()).collect()
+}
 
 impl MetadataCache {
     pub(crate) async fn set_global(&self, key: String, value: String) -> DucklakeResult<()> {

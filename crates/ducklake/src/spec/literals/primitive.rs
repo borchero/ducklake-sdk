@@ -33,13 +33,33 @@ str_literal!(u16);
 str_literal!(u32);
 str_literal!(u64);
 str_literal!(u128);
-str_literal!(f32);
-str_literal!(f64);
 str_literal!(Decimal);
 str_literal!(NaiveTime);
 str_literal!(NaiveDate);
 str_literal!(String);
 str_literal!(Uuid);
+
+macro_rules! float_literal {
+    ($name:ident) => {
+        impl Literal for $name {
+            fn parse(s: &str) -> DucklakeResult<Self> {
+                Ok(s.parse()?)
+            }
+
+            fn format(&self) -> String {
+                // NOTE: Rust formats NaN as `NaN` while DuckDB uses `nan`.
+                if self.is_nan() {
+                    "nan".to_string()
+                } else {
+                    self.to_string()
+                }
+            }
+        }
+    };
+}
+
+float_literal!(f32);
+float_literal!(f64);
 
 impl Literal for bool {
     fn parse(s: &str) -> DucklakeResult<Self> {
@@ -184,6 +204,15 @@ mod tests {
         let parsed = <f64 as Literal>::parse(input).unwrap();
         assert_eq!(parsed, expected);
         assert_eq!(parsed.format().parse::<f64>().unwrap(), expected);
+    }
+
+    #[rstest]
+    #[case("nan")]
+    #[case("NaN")]
+    fn test_f64_nan_formatted_like_duckdb(#[case] input: &str) {
+        let parsed = <f64 as Literal>::parse(input).unwrap();
+        assert!(parsed.is_nan());
+        assert_eq!(parsed.format(), "nan");
     }
 
     #[rstest]

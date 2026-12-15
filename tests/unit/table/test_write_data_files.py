@@ -6,6 +6,7 @@ from pathlib import Path
 import polars as pl
 import pyarrow as pa
 import pytest
+import sqlalchemy as sa
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
@@ -94,6 +95,26 @@ def test_write_data_files_with_statistics(
     assert stats.column_stats[1].max_value == 3
     assert stats.column_stats[1].min_is_exact == expected_is_exact
     assert stats.column_stats[1].max_is_exact == expected_is_exact
+
+
+def test_write_data_files_forgets_bounds_of_skipped_columns(
+    ducklake: dl.Ducklake, catalog_engine: sa.Engine
+) -> None:
+    # Arrange
+    table = ducklake.create_table("test", {"x": dl.Int64()})
+    statistics = dl.DataFileStatistics(
+        1, column_stats={1: dl.ColumnStats(min_value=1, max_value=1)}
+    )
+    table.write_data_files([dl.WriteDataFile("a.parquet", statistics=statistics)])
+    table.set_metadata(skip_stats_columns=["x"])
+
+    # Act
+    table.write_data_files([dl.WriteDataFile("b.parquet", statistics=dl.DataFileStatistics(1))])
+
+    # Assert
+    query = sa.text("SELECT min_value, max_value FROM ducklake_table_column_stats")
+    with catalog_engine.connect() as connection:
+        assert tuple(connection.execute(query).one()) == (None, None)
 
 
 def test_write_data_files_mixed(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:

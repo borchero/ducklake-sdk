@@ -354,13 +354,10 @@ impl Ducklake {
         catalog: &Catalog,
         name: &QualifiedName,
     ) -> DucklakeResult<Option<Table>> {
-        let Some(schema_id) = catalog.schema(&name.schema)?.id() else {
-            return Ok(None);
-        };
         let Some(table_id) = catalog.table(name)?.id() else {
             return Ok(None);
         };
-        Ok(Some(Table::new(self.conn.clone(), schema_id, table_id)))
+        Ok(Some(Table::new(self.conn.clone(), table_id)))
     }
 
     /// List all tables in the catalog, optionally restricted to a specific schema.
@@ -391,7 +388,7 @@ impl Ducklake {
         schema
             .list_tables()
             .into_iter()
-            .map(|t| Table::new(self.conn.clone(), schema.id().unwrap(), t.id().unwrap()))
+            .map(|t| Table::new(self.conn.clone(), t.id().unwrap()))
             .collect()
     }
 
@@ -825,6 +822,12 @@ impl Ducklake {
         schema: Option<&str>,
     ) -> DucklakeResult<()> {
         self.conn.check_writable()?;
+        if key == spec::metadata::SKIP_STATS_COLUMNS {
+            return Err(DucklakeError::InvalidMetadataKey {
+                key: key.to_string(),
+                reason: "can only be set for individual tables",
+            });
+        }
         if let Some(schema_name) = schema {
             let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
             let catalog = snapshot.catalog().await?;

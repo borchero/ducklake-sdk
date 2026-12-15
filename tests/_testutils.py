@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import uuid
 from contextlib import contextmanager
@@ -122,6 +123,8 @@ def make_storage_path(storage: str, tmp_path: Path) -> Generator[str]:
 # ----------------------------------------------------------------------------------------------- #
 #                                            ASSERTION                                            #
 # ----------------------------------------------------------------------------------------------- #
+
+_NAN = float("nan")
 
 _IGNORED_COLUMNS: dict[str, list[str]] = {
     "ducklake_snapshot": ["snapshot_time"],
@@ -271,7 +274,9 @@ def _assert_table_contents_equal(
     def _project(row: sa.Row) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for name, value in zip(column_names, row, strict=True):
-            result[name] = value
+            # NOTE: NaN does not compare equal to itself but containers compare elements by
+            #  identity first, so all NaNs are replaced by the same object.
+            result[name] = _NAN if isinstance(value, float) and math.isnan(value) else value
         # Apply conditional row-level masking.
         for (match_column, match_value), masked_columns in conditional_ignored_columns.items():
             if result.get(match_column) == match_value:

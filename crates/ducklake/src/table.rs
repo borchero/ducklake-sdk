@@ -1,13 +1,22 @@
 use arrow_array::RecordBatch;
+use itertools::Itertools;
 
 use crate::ducklake::{DucklakeConnection, SnapshotAccess};
-use crate::{DucklakeResult, IntoColumnName, QualifiedName, TableMetadata, scan, utils};
+use crate::{
+    DucklakeError,
+    DucklakeResult,
+    IntoColumnName,
+    QualifiedName,
+    TableMetadata,
+    scan,
+    spec,
+    utils,
+};
 
 /// Handle to a table in the DuckLake catalog.
 #[derive(Clone)]
 pub struct Table {
     pub(crate) conn: DucklakeConnection,
-    schema_id: i64,
     pub(crate) id: i64,
 }
 
@@ -29,12 +38,8 @@ pub(crate) struct TableInfo {
 }
 
 impl Table {
-    pub(crate) fn new(conn: DucklakeConnection, schema_id: i64, id: i64) -> Self {
-        Self {
-            conn,
-            schema_id,
-            id,
-        }
+    pub(crate) fn new(conn: DucklakeConnection, id: i64) -> Self {
+        Self { conn, id }
     }
 
     /// Get the name of the table.
@@ -91,9 +96,11 @@ impl Table {
     }
 
     /// Get the metadata set on this table.
-    pub fn metadata(&self) -> TableMetadata {
-        let meta = self.conn.metadata();
-        meta.table_metadata(Some(self.schema_id), Some(self.id))
+    pub async fn metadata(&self) -> DucklakeResult<TableMetadata> {
+        let snapshot = self.conn.current_snapshot();
+        let catalog = snapshot.catalog().await?;
+        let table = catalog.table(self.id)?;
+        Ok(self.conn.metadata().table_metadata(&table))
     }
 
     /// Get the Arrow schema of the table.
@@ -153,7 +160,7 @@ impl Table {
         let table = catalog.table(self.id)?;
 
         let meta = self.conn.metadata();
-        let metadata = meta.table_metadata(Some(self.schema_id), Some(self.id));
+        let metadata = meta.table_metadata(&table);
         let data_path = table.data_path(&meta.data_path());
         let generator = utils::DataFilePathGenerator::new(data_path, metadata.hive_file_pattern);
         let supports_inlining = self
@@ -262,8 +269,42 @@ within_transaction_async! {
 
 impl Table {
     /// Set a metadata option for this table.
+    ///
+    /// The `skip_stats_columns` option must be set via [`Table::set_skip_stats_columns`].
     pub async fn set_metadata(&self, key: &str, value: &str) -> DucklakeResult<()> {
+        if key == spec::metadata::SKIP_STATS_COLUMNS {
+            return Err(DucklakeError::InvalidMetadataKey {
+                key: key.to_string(),
+                reason: "must be set via `set_skip_stats_columns`",
+            });
+        }
         self.conn.set_table_metadata(key, value, self.id).await
+    }
+
+    /// Set the top-level columns for which no value statistics are collected, replacing any
+    /// previous ones. Providing no columns unsets the option.
+    pub async fn set_skip_stats_columns(&self, columns: &[impl AsRef<str>]) -> DucklakeResult<()> {
+        let snapshot = self.conn.snapshot(SnapshotAccess::Write).await?;
+        let schema = snapshot.catalog().await?.table(self.id)?.schema();
+        let mut field_ids = Vec::new();
+        for column in columns {
+            let column = column.as_ref();
+            let field_id = schema
+                .columns
+                .get(column)
+                .and_then(|c| c.field_id)
+                .ok_or_else(|| DucklakeError::column_path_not_found(&[column.to_string()]))?;
+            if !field_ids.contains(&field_id) {
+                field_ids.push(field_id);
+            }
+        }
+
+        let key = spec::metadata::SKIP_STATS_COLUMNS;
+        if field_ids.is_empty() {
+            return self.conn.unset_table_metadata(key, self.id).await;
+        }
+        let value = field_ids.iter().map(i64::to_string).join(",");
+        self.conn.set_table_metadata(key, &value, self.id).await
     }
 
     /// Unset a metadata option for this table.

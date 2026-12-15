@@ -15,7 +15,7 @@ from .typedefs import (
     SortColumn,
     SortInfo,
     TableMetadata,
-    TableMetadataUpdate,
+    TableScopeMetadataUpdate,
     Value,
     WriteDataFile,
     _serialize_metadata_value,
@@ -439,7 +439,7 @@ class Table:
             key,
         )
 
-    def set_metadata(self, **options: Unpack[TableMetadataUpdate]) -> None:
+    def set_metadata(self, **options: Unpack[TableScopeMetadataUpdate]) -> None:
         """Set one or more metadata options for this table.
 
         Provide options as keyword arguments. Pass `None` as a value to remove the option
@@ -447,16 +447,21 @@ class Table:
 
         Raises:
             ValueError: If a key is read-only and cannot be set.
+            NotFoundError: If `skip_stats_columns` references a column that is not a top-level
+                column of the table.
 
         See Also:
             :meth:`Ducklake.set_metadata` for setting metadata options at the global or schema
             scope.
         """
         for key, value in options.items():
-            self._pytable.set_metadata(
-                key,
-                _serialize_metadata_value(value),  # ty: ignore[invalid-argument-type]
-            )
+            if key == "skip_stats_columns":
+                self._pytable.set_skip_stats_columns(value)  # ty: ignore[invalid-argument-type]
+            else:
+                self._pytable.set_metadata(
+                    key,
+                    _serialize_metadata_value(value),  # ty: ignore[invalid-argument-type]
+                )
 
     # ------------------------------------------------------------------------------------------- #
     #                                         MAINTENANCE                                         #
