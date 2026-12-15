@@ -283,8 +283,7 @@ def test_write_parquet_inline(
     ],
     ids=["inlining-disabled", "inlining-enabled"],
 )
-def data_inlining_row_limit(ducklake: dl.Ducklake, request: pytest.FixtureRequest) -> int:
-    ducklake.set_metadata(data_inlining_row_limit=request.param)
+def data_inlining_row_limit(request: pytest.FixtureRequest) -> int:
     return request.param
 
 
@@ -293,15 +292,18 @@ _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
 )
 
 
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.requires_spec(">=1.1")
 def test_write_polars_null_types(
-    request: pytest.FixtureRequest, ducklake: dl.Ducklake, data_inlining_row_limit: int
+    request: pytest.FixtureRequest,
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
+    data_inlining_row_limit: int,
 ) -> None:
     # Arrange
     if data_inlining_row_limit > 0:
         request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
-    table = ducklake.create_table(
-        "test",
+    table = shared_ducklake.create_table(
+        random_table_name,
         {
             "x": dl.Int64(),
             "n": dl.Null(),
@@ -309,6 +311,7 @@ def test_write_polars_null_types(
             "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
         },
     )
+    table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
     df = pl.DataFrame(
         {
             "x": [1, 2],
@@ -326,16 +329,18 @@ def test_write_polars_null_types(
     assert_frame_equal(table.read_polars().sort("x"), df)
 
 
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.requires_spec(">=1.1")
 def test_read_polars_promoted_null_type(
     request: pytest.FixtureRequest,
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
     data_inlining_row_limit: int,
 ) -> None:
     # Arrange
     if data_inlining_row_limit > 0:
         request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
-    table = ducklake.create_table("test", {"n": dl.Null()})
+    table = shared_ducklake.create_table(random_table_name, {"n": dl.Null()})
+    table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
     table.write_polars(pl.DataFrame({"n": [None, None]}))
     table.update_column_dtype("n", dl.Varchar())
 
@@ -389,7 +394,7 @@ def test_sink_parquet_partition(shared_ducklake: dl.Ducklake, random_table_name:
         pytest.param(
             "epoch_day",
             4,
-            marks=pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1"),
+            marks=pytest.mark.requires_spec(">=1.1"),
         ),
     ],
 )

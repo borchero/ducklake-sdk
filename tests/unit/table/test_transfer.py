@@ -35,9 +35,11 @@ def transfer_target(
 
 
 @pytest.fixture()
-def source_tables(ducklake: dl.Ducklake) -> tuple[dl.Table, dl.Table]:
-    first = ducklake.create_table("first", {"x": dl.Int64()})
-    second = ducklake.create_table("second", {"y": dl.Varchar()})
+def source_tables(
+    shared_ducklake: dl.Ducklake, random_table_name: str
+) -> tuple[dl.Table, dl.Table]:
+    first = shared_ducklake.create_table(random_table_name + "_first", {"x": dl.Int64()})
+    second = shared_ducklake.create_table(random_table_name + "_second", {"y": dl.Varchar()})
     first.write_polars(pl.DataFrame({"x": [1, 2, 3]}))
     second.write_polars(pl.DataFrame({"y": ["a", "b"]}))
     return first, second
@@ -152,7 +154,7 @@ def test_copy_to_local_data_path(
     [("copy_tables", True), ("move_tables", False)],
 )
 def test_transfer_multiple_tables(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
     source_tables: tuple[dl.Table, dl.Table],
     transfer_target: dl.Ducklake,
     operation: str,
@@ -160,9 +162,10 @@ def test_transfer_multiple_tables(
 ) -> None:
     # Arrange
     first, second = source_tables
+    first_name, second_name = first.name, second.name
 
     # Act
-    transferred = getattr(ducklake, operation)(
+    transferred = getattr(shared_ducklake, operation)(
         {("target_schema", "renamed_first"): first, "renamed_second": second}, transfer_target
     )
 
@@ -171,14 +174,14 @@ def test_transfer_multiple_tables(
         ("target_schema", "renamed_first"),
         ("main", "renamed_second"),
     ]
-    assert ducklake.has_table("first") is source_remains
-    assert ducklake.has_table("second") is source_remains
+    assert shared_ducklake.has_table(first_name) is source_remains
+    assert shared_ducklake.has_table(second_name) is source_remains
     assert_frame_equal(transferred[0].read_polars(), pl.DataFrame({"x": [1, 2, 3]}))
     assert_frame_equal(transferred[1].read_polars(), pl.DataFrame({"y": ["a", "b"]}))
 
 
 def test_transfer_is_atomic_when_target_exists(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
     source_tables: tuple[dl.Table, dl.Table],
     transfer_target: dl.Ducklake,
 ) -> None:
@@ -188,7 +191,7 @@ def test_transfer_is_atomic_when_target_exists(
 
     # Act
     with pytest.raises(dlexc.AlreadyExistsError):
-        ducklake.copy_tables({"new": first, "existing": second}, transfer_target)
+        shared_ducklake.copy_tables({"new": first, "existing": second}, transfer_target)
 
     # Assert
     assert not transfer_target.has_table("new")
@@ -196,10 +199,14 @@ def test_transfer_is_atomic_when_target_exists(
 
 
 def test_transfer_rejects_tables_from_different_catalogs(
-    ducklake: dl.Ducklake, transfer_target: dl.Ducklake, spec_version: str, tmp_path: Path
+    shared_ducklake: dl.Ducklake,
+    transfer_target: dl.Ducklake,
+    random_table_name: str,
+    spec_version: str,
+    tmp_path: Path,
 ) -> None:
     # Arrange
-    first = ducklake.create_table("first", {"x": dl.Int64()})
+    first = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     other_path = tmp_path / "other"
     other_path.mkdir()
     with (
@@ -211,10 +218,10 @@ def test_transfer_rejects_tables_from_different_catalogs(
 
         # Act
         with pytest.raises(ValueError, match="source DuckLake"):
-            ducklake.copy_tables([first, second], transfer_target)
+            shared_ducklake.copy_tables([first, second], transfer_target)
 
         # Assert
-        assert not transfer_target.has_table("first")
+        assert not transfer_target.has_table(random_table_name)
         assert not transfer_target.has_table("second")
 
 
@@ -240,12 +247,12 @@ def test_transfer_rejects_same_catalog(
 
 @pytest.fixture(params=[False, True], ids=["flat", "nested"])
 def evolved_source(
-    ducklake: dl.Ducklake, request: pytest.FixtureRequest
+    shared_ducklake: dl.Ducklake, random_table_name: str, request: pytest.FixtureRequest
 ) -> tuple[dl.Table, pl.DataFrame, int]:
     payload_type = dl.Struct({"values": dl.List(dl.Int64())}) if request.param else dl.Int64()
     payload = [{"values": [10, 20]}, {"values": [30]}] if request.param else [10, 20]
-    source = ducklake.create_table(
-        "evolved",
+    source = shared_ducklake.create_table(
+        random_table_name,
         {"discarded": dl.Int64(), "key": dl.Int64(), "payload": payload_type},
     )
     source.set_metadata(data_inlining_row_limit=0)
@@ -281,7 +288,7 @@ def evolved_source(
 
 @pytest.mark.parametrize("operation", ["copy_tables", "move_tables"])
 def test_transfer_preserves_evolved_column_ids(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
     evolved_source: tuple[dl.Table, pl.DataFrame, int],
     transfer_target: dl.Ducklake,
     operation: str,
@@ -295,7 +302,7 @@ def test_transfer_preserves_evolved_column_ids(
     ]
 
     # Act
-    transferred = getattr(ducklake, operation)([source], transfer_target)[0]
+    transferred = getattr(shared_ducklake, operation)([source], transfer_target)[0]
 
     # Assert
     assert transferred.schema.columns == source_columns
@@ -312,20 +319,21 @@ def test_transfer_preserves_evolved_column_ids(
 @pytest.mark.parametrize("operation", ["copy_tables", "move_tables"])
 @pytest.mark.parametrize("reconnect", [False, True])
 def test_transfer_reserves_dropped_column_ids(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
     evolved_source: tuple[dl.Table, pl.DataFrame, int],
     transfer_target: dl.Ducklake,
     transfer_target_url: str,
+    random_table_name: str,
     operation: str,
     reconnect: bool,
 ) -> None:
     # Arrange
     source, expected, retired_id = evolved_source
-    transferred = getattr(ducklake, operation)([source], transfer_target)[0]
+    transferred = getattr(shared_ducklake, operation)([source], transfer_target)[0]
     expected = expected.with_columns(pl.lit(123, dtype=pl.Int64).alias("fresh"))
 
     with dl.connect(transfer_target_url) as reopened:
-        table = reopened.table("evolved") if reconnect else transferred
+        table = reopened.table(random_table_name) if reconnect else transferred
 
         # Act
         table.add_column(dl.Column("fresh", dl.Int64(), initial_default=123))

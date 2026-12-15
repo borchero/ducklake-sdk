@@ -171,7 +171,7 @@ def test_match_reference_write_inline(
 
 
 @pytest.mark.differential
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.requires_spec(">=1.1")
 @pytest.mark.parametrize("transform", ["epoch_year", "epoch_month", "epoch_day", "epoch_hour"])
 def test_match_reference_write_epoch_partition(
     ducklake: dl.Ducklake,
@@ -206,7 +206,7 @@ def test_match_reference_write_epoch_partition(
 
 
 @pytest.mark.differential
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.requires_spec(">=1.1")
 def test_match_reference_write_null_type(
     request: pytest.FixtureRequest,
     ducklake: dl.Ducklake,

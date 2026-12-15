@@ -5,10 +5,13 @@ import ducklake as dl
 
 
 @pytest.mark.parametrize("second_file_size", [200, None])
-def test_statistics_file_totals(ducklake: dl.Ducklake, second_file_size: int | None) -> None:
+def test_statistics_file_totals(
+    shared_ducklake: dl.Ducklake, random_schema_name: str, second_file_size: int | None
+) -> None:
     # Arrange
-    ducklake.create_table("empty", {"x": dl.Int64()})
-    table = ducklake.create_table("files", {"x": dl.Int64()})
+    shared_ducklake.create_schema(random_schema_name)
+    shared_ducklake.create_table((random_schema_name, "empty"), {"x": dl.Int64()})
+    table = shared_ducklake.create_table((random_schema_name, "files"), {"x": dl.Int64()})
     table.write_data_files(
         [
             dl.WriteDataFile(
@@ -23,7 +26,8 @@ def test_statistics_file_totals(ducklake: dl.Ducklake, second_file_size: int | N
 
     # Act
     results = {
-        table.name.name: stats for table, stats in ducklake.list_tables("main", statistics=True)
+        table.name.name: stats
+        for table, stats in shared_ducklake.list_tables(random_schema_name, statistics=True)
     }
 
     # Assert
@@ -40,17 +44,22 @@ def test_statistics_file_totals(ducklake: dl.Ducklake, second_file_size: int | N
 
 
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not supported for MySQL.")
-def test_statistics_inline_rows_at_snapshot(ducklake: dl.Ducklake) -> None:
+def test_statistics_inline_rows_at_snapshot(
+    shared_ducklake: dl.Ducklake, random_schema_name: str
+) -> None:
     # Arrange
-    table = ducklake.create_table("inline", {"x": dl.Int64()})
+    shared_ducklake.create_schema(random_schema_name)
+    table = shared_ducklake.create_table((random_schema_name, "inline"), {"x": dl.Int64()})
     table.write_polars(pl.DataFrame({"x": [1, 2]}))
-    snapshot = ducklake.get_latest_snapshot().id
+    snapshot = shared_ducklake.get_latest_snapshot().id
     table.add_column(dl.Column("y", dl.Varchar()))
     table.write_polars(pl.DataFrame({"x": [3], "y": ["new"]}))
 
     # Act
-    current = ducklake.list_tables(statistics=True)[0][1]
-    historical = ducklake.at(snapshot).list_tables(statistics=True)[0][1]
+    [(_, current)] = shared_ducklake.list_tables(random_schema_name, statistics=True)
+    [(_, historical)] = shared_ducklake.at(snapshot).list_tables(
+        random_schema_name, statistics=True
+    )
 
     # Assert
     assert current.num_rows == current.num_inline_rows == 3
@@ -59,17 +68,20 @@ def test_statistics_inline_rows_at_snapshot(ducklake: dl.Ducklake) -> None:
 
 
 @pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
-def test_statistics_deleted_rows(ducklake: dl.Ducklake) -> None:
+def test_statistics_deleted_rows(shared_ducklake: dl.Ducklake, random_schema_name: str) -> None:
     # Arrange
-    table = ducklake.create_table("files", {"x": dl.Int64()})
+    shared_ducklake.create_schema(random_schema_name)
+    table = shared_ducklake.create_table((random_schema_name, "files"), {"x": dl.Int64()})
     table.set_metadata(data_inlining_row_limit=0)
     table.write_polars(pl.DataFrame({"x": [1, 2, 3]}))
-    snapshot = ducklake.get_latest_snapshot().id
-    ducklake._duckdb_connection.execute(f"DELETE FROM {table.name} WHERE x = 1")
+    snapshot = shared_ducklake.get_latest_snapshot().id
+    shared_ducklake._duckdb_connection.execute(f"DELETE FROM {table.name} WHERE x = 1")
 
     # Act
-    current = ducklake.list_tables(statistics=True)[0][1]
-    historical = ducklake.at(snapshot).list_tables(statistics=True)[0][1]
+    [(_, current)] = shared_ducklake.list_tables(random_schema_name, statistics=True)
+    [(_, historical)] = shared_ducklake.at(snapshot).list_tables(
+        random_schema_name, statistics=True
+    )
 
     # Assert
     assert current.num_rows == 2

@@ -164,10 +164,12 @@ def test_get_missing_view_raises(shared_ducklake: dl.Ducklake, random_view_name:
         shared_ducklake.get_view(random_view_name)
 
 
-def test_view_repr(ducklake: dl.Ducklake, random_table_name: str, random_view_name: str) -> None:
+def test_view_repr(
+    shared_ducklake: dl.Ducklake, random_table_name: str, random_view_name: str
+) -> None:
     # Arrange
-    ducklake.create_table(random_table_name, {"x": dl.Int64()})
-    view = ducklake.create_view(random_view_name, f"SELECT x FROM {random_table_name}")
+    shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    view = shared_ducklake.create_view(random_view_name, f"SELECT x FROM {random_table_name}")
 
     # Act
     actual = repr(view)
@@ -192,11 +194,19 @@ def test_delete_view(
     assert ("main", random_view_name) not in {item.name for item in shared_ducklake.list_views()}
 
 
-@pytest.mark.parametrize("name", ["missing", "missing_schema.test"])
-def test_delete_missing_view_raises(ducklake: dl.Ducklake, name: str) -> None:
+@pytest.mark.parametrize("missing_schema", [False, True])
+def test_delete_missing_view_raises(
+    shared_ducklake: dl.Ducklake,
+    random_schema_name: str,
+    random_view_name: str,
+    missing_schema: bool,
+) -> None:
+    # Arrange
+    name = f"{random_schema_name}.{random_view_name}" if missing_schema else random_view_name
+
     # Act & Assert
     with pytest.raises(dlexc.NotFoundError):
-        ducklake.delete_view(name)
+        shared_ducklake.delete_view(name)
 
 
 @pytest.mark.parametrize("name", ["missing", "missing_schema.test"])

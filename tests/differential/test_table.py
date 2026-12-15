@@ -216,7 +216,7 @@ def test_match_reference_table_alter(
 
 
 @pytest.mark.differential
-@pytest.mark.skip_config(spec_version="1.0", reason="Requires DuckLake v1.1")
+@pytest.mark.requires_spec(">=1.1")
 def test_match_reference_null_type(
     ducklake: dl.Ducklake,
     catalog_url: str,

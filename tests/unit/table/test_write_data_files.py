@@ -27,9 +27,9 @@ def _write_parquet(table: dl.Table, name: str, data: dict) -> str:
     return name
 
 
-def test_write_data_files_from_paths(ducklake: dl.Ducklake, random_table_name: str) -> None:
+def test_write_data_files_from_paths(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
     # Arrange
-    table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     path = _write_parquet(table, "file.parquet", {"x": [1, 2, 3]})
 
     # Act
@@ -51,9 +51,7 @@ def test_write_data_files_from_paths(ducklake: dl.Ducklake, random_table_name: s
         pytest.param(
             False,
             False,
-            marks=pytest.mark.skip_config(
-                spec_version="1.0", reason="Requires DuckLake v1.1 to record exactness"
-            ),
+            marks=pytest.mark.requires_spec(">=1.1"),
             id="inexact",
         ),
     ],
@@ -98,9 +96,9 @@ def test_write_data_files_with_statistics(
     assert stats.column_stats[1].max_is_exact == expected_is_exact
 
 
-def test_write_data_files_mixed(ducklake: dl.Ducklake, random_table_name: str) -> None:
+def test_write_data_files_mixed(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
     # Arrange
-    table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     path_a = _write_parquet(table, "a.parquet", {"x": [1, 2, 3]})
     path_b = _write_parquet(table, "b.parquet", {"x": [4, 5, 6]})
 
@@ -114,18 +112,20 @@ def test_write_data_files_mixed(ducklake: dl.Ducklake, random_table_name: str) -
     )
 
 
-def test_write_data_files_in_transaction(ducklake: dl.Ducklake, random_table_name: str) -> None:
+def test_write_data_files_in_transaction(
+    shared_ducklake: dl.Ducklake, random_table_name: str
+) -> None:
     # Arrange
-    table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
+    table = shared_ducklake.create_table(random_table_name, {"x": dl.Int64()})
     path = _write_parquet(table, "file.parquet", {"x": [1, 2, 3]})
 
     # Act
-    with ducklake.transaction() as tx:
+    with shared_ducklake.transaction() as tx:
         tx.table(random_table_name).write_data_files([path])
 
     # Assert
     assert_frame_equal(
-        ducklake.table(random_table_name).scan_polars().sort("x"),
+        shared_ducklake.table(random_table_name).scan_polars().sort("x"),
         pl.LazyFrame({"x": [1, 2, 3]}, schema={"x": pl.Int64}),
     )
 
@@ -142,14 +142,15 @@ def test_write_data_files_in_transaction(ducklake: dl.Ducklake, random_table_nam
     ids=["no_field_ids", "field_ids", "partial_field_ids"],
 )
 def test_register_name_mapping(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
     tmp_path: Path,
     file_schema: Callable[[pa.Schema], pa.Schema | None],
     mapped_by_name: bool,
 ) -> None:
     # Arrange
-    table = ducklake.create_table(
-        "test", {"id": dl.Int64(), "value": dl.Struct({"x": dl.Int64()})}
+    table = shared_ducklake.create_table(
+        random_table_name, {"id": dl.Int64(), "value": dl.Struct({"x": dl.Int64()})}
     )
     data = pl.DataFrame({"id": [1, 2], "value": [{"x": 3}, None]})
     path = tmp_path / "data.parquet"
@@ -169,11 +170,15 @@ def test_register_name_mapping(
 
 @pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 @pytest.mark.parametrize("committed", [False, True])
-def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bool) -> None:
+def test_reuse_name_mapping(
+    shared_ducklake: dl.Ducklake, random_table_name: str, tmp_path: Path, committed: bool
+) -> None:
     # Arrange
     schema = {"id": dl.Int64(), "payload": dl.Struct({"x": dl.Int64(), "y": dl.Int64()})}
-    table = ducklake.create_table("first", schema)
-    ducklake.create_table("second", schema)
+    first_name = random_table_name + "_first"
+    second_name = random_table_name + "_second"
+    table = shared_ducklake.create_table(first_name, schema)
+    shared_ducklake.create_table(second_name, schema)
     original = pl.DataFrame({"id": [1], "payload": [{"x": 2, "y": 3}]})
     reordered = pl.DataFrame({"payload": [{"y": 3, "x": 2}], "id": [1]})
     paths = [str(tmp_path / f"{i}.parquet") for i in range(5)]
@@ -185,18 +190,18 @@ def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bo
         table.write_data_files(paths[0])
 
     # Act
-    with ducklake.transaction() as tx:
-        first = tx.table("first")
+    with shared_ducklake.transaction() as tx:
+        first = tx.table(first_name)
         if not committed:
             first.write_data_files(paths[0])
         first.write_data_files(paths[1])
         first.write_data_files(paths[2])
-        tx.table("second").write_data_files(paths[3])
+        tx.table(second_name).write_data_files(paths[3])
         first.write_data_files(paths[4])
 
     # Assert
     first_ids = Counter(file.mapping_id for file in table.scan().data_files)
-    second_ids = {file.mapping_id for file in ducklake.table("second").scan().data_files}
+    second_ids = {file.mapping_id for file in shared_ducklake.table(second_name).scan().data_files}
     assert sorted(first_ids.values()) == [1, 3]
     assert len(second_ids) == 1
     assert second_ids.isdisjoint(first_ids)
@@ -209,10 +214,16 @@ def test_reuse_name_mapping(ducklake: dl.Ducklake, tmp_path: Path, committed: bo
     [(True, ["a b", None, "c"]), (False, [None, None, "file"])],
 )
 def test_register_hive_partitions(
-    ducklake: dl.Ducklake, tmp_path: Path, hive_partitioning: bool, expected: list[str | None]
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
+    tmp_path: Path,
+    hive_partitioning: bool,
+    expected: list[str | None],
 ) -> None:
     # Arrange
-    table = ducklake.create_table("test", {"id": dl.Int64(), "part": dl.Varchar()})
+    table = shared_ducklake.create_table(
+        random_table_name, {"id": dl.Int64(), "part": dl.Varchar()}
+    )
     files = []
     for i, directory in enumerate(["part=a%20b", "part=__HIVE_DEFAULT_PARTITION__", "part=c"]):
         path = tmp_path / directory / "data.parquet"
@@ -248,10 +259,14 @@ def test_register_hive_partitions(
     ids=["value", "type"],
 )
 def test_write_data_files_rejects_hive_partition(
-    ducklake: dl.Ducklake, tmp_path: Path, dtype: dl.DataType, match: str
+    shared_ducklake: dl.Ducklake,
+    random_table_name: str,
+    tmp_path: Path,
+    dtype: dl.DataType,
+    match: str,
 ) -> None:
     # Arrange
-    table = ducklake.create_table("test", {"id": dl.Int64(), "part": dtype})
+    table = shared_ducklake.create_table(random_table_name, {"id": dl.Int64(), "part": dtype})
     path = tmp_path / "part=x" / "data.parquet"
     path.parent.mkdir()
     pl.DataFrame({"id": [1]}).write_parquet(path)

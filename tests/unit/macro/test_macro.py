@@ -174,19 +174,19 @@ def test_sdk_loads_duckdb_scalar_and_table_macros_with_same_name(
     assert {macro.macro_type for macro in matching} == {"scalar", "table"}
 
 
-def test_macro_time_travel(ducklake: dl.Ducklake, random_macro_name: str) -> None:
+def test_macro_time_travel(shared_ducklake: dl.Ducklake, random_macro_name: str) -> None:
     # Arrange
-    ducklake.create_macro(random_macro_name, "42")
-    snapshot_id = ducklake.get_latest_snapshot().id
-    ducklake.delete_macro(random_macro_name)
+    shared_ducklake.create_macro(random_macro_name, "42")
+    snapshot_id = shared_ducklake.get_latest_snapshot().id
+    shared_ducklake.delete_macro(random_macro_name)
 
     # Act
-    historical = ducklake.at(snapshot_id).get_macro(random_macro_name)
-    current_macros = ducklake.list_macros()
+    historical = shared_ducklake.at(snapshot_id).get_macro(random_macro_name)
+    current_macros = shared_ducklake.list_macros()
 
     # Assert
     assert historical.implementations == [dl.MacroImplementation("42")]
-    assert current_macros == []
+    assert all(macro.name.name != random_macro_name for macro in current_macros)
 
 
 @pytest.mark.parametrize(
@@ -208,25 +208,24 @@ def test_macro_time_travel(ducklake: dl.Ducklake, random_macro_name: str) -> Non
                     )
                 ],
             ),
-            marks=pytest.mark.skip_config(
-                spec_version="1.0",
-                reason="DuckDB does not support non-scalar defaults for v1.0 catalogs.",
+            marks=pytest.mark.requires_spec(
+                ">=1.1", reason="DuckDB does not support non-scalar defaults for v1.0 catalogs."
             ),
         ),
     ],
 )
 @pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_sdk_can_read_duckdb_macro(
-    ducklake: dl.Ducklake,
+    shared_ducklake: dl.Ducklake,
     random_macro_name: str,
     definition: str,
     expected: dl.MacroImplementation,
 ) -> None:
     # Arrange
-    ducklake.execute_sql(f"CREATE MACRO {random_macro_name}{definition}")
+    shared_ducklake.execute_sql(f"CREATE MACRO {random_macro_name}{definition}")
 
     # Act
-    macro = ducklake.get_macro(random_macro_name)
+    macro = shared_ducklake.get_macro(random_macro_name)
 
     # Assert
     assert macro.macro_type == "scalar"
