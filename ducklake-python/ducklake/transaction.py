@@ -48,7 +48,7 @@ class Transaction:
 
     def create_schema(
         self,
-        name: str,
+        name: str | QualifiedName,
         *,
         data_path: str | None = None,
         if_exists: Literal["fail", "skip"] = "fail",
@@ -57,7 +57,7 @@ class Transaction:
 
     def delete_schema(
         self,
-        name: str,
+        name: str | QualifiedName,
         *,
         cascade: bool = False,
         if_not_exists: Literal["fail", "skip"] = "fail",
@@ -78,11 +78,11 @@ class Transaction:
         """
         self._pytx.delete_schema(name, cascade, if_not_exists)
 
-    def list_schemas(self) -> list[str]:
+    def list_schemas(self) -> list[QualifiedName]:
         """List all schemas in the transaction-local catalog."""
         return self._pytx.list_schemas()
 
-    def list_tables(self, schema: str | None = None) -> list[TransactionTable]:
+    def list_tables(self, schema: str | QualifiedName | None = None) -> list[TransactionTable]:
         """List all tables in the transaction-local catalog.
 
         Args:
@@ -112,7 +112,7 @@ class Transaction:
             pytransaction_table, self._storage_options
         )
 
-    def list_views(self, schema: str | None = None) -> list[TransactionView]:
+    def list_views(self, schema: str | QualifiedName | None = None) -> list[TransactionView]:
         """List all views in the transaction-local catalog.
 
         Args:
@@ -141,7 +141,7 @@ class Transaction:
 
     def create_table(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         schema: Schema | Sequence[Column] | Mapping[str, DataType],
         *,
         partition_by: (
@@ -203,7 +203,7 @@ class Transaction:
 
     def delete_table(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         *,
         if_not_exists: Literal["fail", "skip"] = "fail",
     ) -> None:
@@ -225,7 +225,7 @@ class Transaction:
 
     def delete_view(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         *,
         if_not_exists: Literal["fail", "skip"] = "fail",
     ) -> None:
@@ -330,7 +330,7 @@ class TransactionTable:
     @property
     def name(self) -> QualifiedName:
         """The fully qualified name of the table."""
-        return QualifiedName(*self._pytxtable.name)
+        return self._pytxtable.name
 
     # ------------------------------------------------------------------------------------------- #
     #                                            WRITES                                           #
@@ -623,7 +623,7 @@ class TransactionView:
     @property
     def name(self) -> QualifiedName:
         """The fully qualified name of the view."""
-        return QualifiedName(*self._pytxview.name)
+        return self._pytxview.name
 
     # ------------------------------------------------------------------------------------------- #
     #                                          MUTATIONS                                          #

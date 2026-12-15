@@ -22,7 +22,7 @@ def test_merge_adjacent_files(shared_ducklake: dl.Ducklake, random_table_name: s
     # Assert
     assert result == [
         {
-            "table_name": dl.QualifiedName("main", random_table_name),
+            "table_name": ("main", random_table_name),
             "files_processed": 3,
             "files_created": 1,
         }
@@ -53,7 +53,7 @@ def test_merge_adjacent_files_in_schema(
     # Assert
     assert result == [
         {
-            "table_name": dl.QualifiedName(random_schema_name, random_table_name),
+            "table_name": (random_schema_name, random_table_name),
             "files_processed": 2,
             "files_created": 1,
         }
@@ -67,7 +67,9 @@ def test_rewrite_data_files(ducklake: dl.Ducklake, random_table_name: str) -> No
     table = ducklake.create_table(random_table_name, {"x": dl.Int64()})
     table.set_metadata(data_inlining_row_limit=0)
     table.write_polars(pl.DataFrame({"x": list(range(10))}))
-    ducklake._duckdb_connection.execute(f"DELETE FROM {table.name} WHERE x < 9")
+    ducklake._duckdb_connection.execute(
+        f"DELETE FROM {dl.format_qualified_name(table.name)} WHERE x < 9"
+    )
     files_before = table.scan().data_files
     assert len(files_before) == 1
     assert files_before[0].delete_files is not None
@@ -79,7 +81,7 @@ def test_rewrite_data_files(ducklake: dl.Ducklake, random_table_name: str) -> No
     # Assert
     assert result == [
         {
-            "table_name": dl.QualifiedName("main", random_table_name),
+            "table_name": ("main", random_table_name),
             "files_processed": 1,
             "files_created": 1,
         }

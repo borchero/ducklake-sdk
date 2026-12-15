@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from typing import (
     TYPE_CHECKING,
     Literal,
-    NamedTuple,
     Protocol,
     TypeAlias,
     TypedDict,
@@ -17,7 +16,7 @@ from typing import (
     runtime_checkable,
 )
 
-from ._native import format_qualified_name, schema_from_arrow, schema_to_arrow
+from ._native import schema_from_arrow, schema_to_arrow
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -27,17 +26,12 @@ if TYPE_CHECKING:
 # ------------------------------------------ TABLE NAME ----------------------------------------- #
 
 
-class QualifiedName(NamedTuple):
-    """A tuple representing the schema and name of an object."""
-
-    #: The schema of the object, defaulting to "main". Nested schemas are given as dot-separated
-    #: paths (e.g. "sales.europe").
-    schema: str
-    #: The name of the object within the schema.
-    name: str
-
-    def __str__(self) -> str:
-        return format_qualified_name((self.schema, self.name))
+#: Fully-qualified name of a schema or of an object (table, view or macro), given as its
+#: components starting at a top-level schema, e.g. ``("sales", "europe", "revenue")``. Wherever
+#: a name is accepted, it may also be given as a dot-separated string such as
+#: ``"sales.europe.revenue"``. An object name with a single component refers to an object in the
+#: "main" schema.
+QualifiedName: TypeAlias = tuple[str, ...]
 
 
 # --------------------------------------- GLOBAL METADATA --------------------------------------- #

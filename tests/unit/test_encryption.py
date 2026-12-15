@@ -280,7 +280,7 @@ def test_transfer_encrypted_files(
     )[0]
     scan = transferred.scan()
     rows = encrypted_target._duckdb_connection.execute(
-        f"SELECT x FROM {transferred.name} ORDER BY x"
+        f"SELECT x FROM {dl.format_qualified_name(transferred.name)} ORDER BY x"
     ).fetchall()
 
     # Assert

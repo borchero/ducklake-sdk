@@ -179,7 +179,7 @@ impl<'a> SchemaViewMut<'a> {
         {
             return Err(DucklakeError::InvalidChanges(format!(
                 "cannot delete schema {} which is not empty",
-                schema.name.to_unquoted_string()
+                schema.name
             )));
         }
         let name = schema.name.clone();

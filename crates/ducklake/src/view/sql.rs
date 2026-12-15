@@ -561,7 +561,7 @@ mod tests {
         let tables = find_referenced_tables_in_schema(
             "SELECT * FROM users",
             "duckdb",
-            &QualifiedName::named("analytics"),
+            &"analytics".parse().unwrap(),
         )
         .unwrap();
         assert_eq!(tables, vec!["analytics.users".try_into().unwrap()]);

@@ -457,7 +457,7 @@ mod tests {
     fn test_applied_changes_to_string() {
         let changes = vec![
             AppliedChange::CreatedSchema {
-                name: crate::QualifiedName::named("test_schema"),
+                name: "test_schema".parse().unwrap(),
             },
             AppliedChange::DroppedSchema { id: 42 },
         ];
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(applied_changes.changes.len(), 2);
         match &applied_changes.changes[0] {
             AppliedChange::CreatedSchema { name } => {
-                assert_eq!(name, &crate::QualifiedName::named("test_schema"))
+                assert_eq!(name, &"test_schema".parse().unwrap())
             }
             _ => panic!(),
         }
@@ -522,7 +522,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(AppliedChange::CreatedSchema { name: crate::QualifiedName::named("s") })]
+    #[case(AppliedChange::CreatedSchema { name: "s".parse().unwrap() })]
     #[case(AppliedChange::CreatedTable { name: "main.t".parse().unwrap() })]
     #[case(AppliedChange::CreatedView { name: "main.v".parse().unwrap() })]
     #[case(AppliedChange::CreatedScalarMacro { name: r#""main"."m""#.to_string() })]

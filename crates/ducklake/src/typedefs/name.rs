@@ -5,7 +5,7 @@ use std::str::FromStr;
 use ducklake_macros::visibility_if;
 use sqlparser::ast::ObjectName;
 
-use crate::utils::{format_identifier, format_identifier_minimal, parse_identifier};
+use crate::utils::{format_identifier, parse_identifier};
 use crate::{DucklakeError, DucklakeResult};
 
 /* --------------------------------------- QUALIFIED NAME -------------------------------------- */
@@ -30,12 +30,7 @@ impl QualifiedName {
 
     /// The name of the default schema.
     pub fn main() -> Self {
-        Self::named("main")
-    }
-
-    /// Create a qualified name with a single component.
-    pub fn named(name: &str) -> Self {
-        Self(vec![name.to_string()])
+        Self(vec!["main".to_string()])
     }
 
     /// The components, starting with the top-level schema.
@@ -81,11 +76,6 @@ impl QualifiedName {
     /// Whether this name is (transitively) nested in `other`.
     pub fn is_descendant_of(&self, other: &QualifiedName) -> bool {
         self.0.len() > other.0.len() && self.0.starts_with(&other.0)
-    }
-
-    /// Format the name, quoting only components that require it.
-    pub fn to_unquoted_string(&self) -> String {
-        format_identifier_minimal(&self.0)
     }
 
     /// Convert into an object name, see [`Self::into_object`].
@@ -152,9 +142,17 @@ impl TryFrom<String> for QualifiedName {
     }
 }
 
-impl From<&QualifiedName> for QualifiedName {
-    fn from(name: &QualifiedName) -> Self {
-        name.clone()
+impl TryFrom<Vec<String>> for QualifiedName {
+    type Error = DucklakeError;
+
+    fn try_from(components: Vec<String>) -> DucklakeResult<Self> {
+        if components.is_empty() {
+            return Err(DucklakeError::InvalidQualifiedName {
+                name: String::new(),
+                reason: "expected at least one component",
+            });
+        }
+        Ok(Self(components))
     }
 }
 
@@ -163,7 +161,6 @@ impl FromStr for QualifiedName {
 
     fn from_str(s: &str) -> DucklakeResult<Self> {
         parse_identifier(s)
-            .filter(|components| !components.is_empty())
             .map(Self)
             .ok_or_else(|| DucklakeError::InvalidQualifiedName {
                 name: s.into(),
@@ -317,28 +314,21 @@ mod tests {
     }
 
     #[rstest]
-    #[case(vec!["main"], "main", "\"main\"")]
-    #[case(vec!["sales", "europe"], "sales.europe", "\"sales\".\"europe\"")]
-    #[case(vec!["sales.europe"], "\"sales.europe\"", "\"sales.europe\"")]
-    #[case(vec!["a", "b c"], "a.\"b c\"", "\"a\".\"b c\"")]
-    #[case(vec!["schema\"x", "table\"y"], "\"schema\"\"x\".\"table\"\"y\"", "\"schema\"\"x\".\"table\"\"y\"")]
-    fn test_qualified_name_display(
-        #[case] components: Vec<&str>,
-        #[case] expected_unquoted: &str,
-        #[case] expected: &str,
-    ) {
+    #[case(vec!["main"], "\"main\"")]
+    #[case(vec!["sales", "europe"], "\"sales\".\"europe\"")]
+    #[case(vec!["sales.europe"], "\"sales.europe\"")]
+    #[case(vec!["a", "b c"], "\"a\".\"b c\"")]
+    #[case(vec!["schema\"x", "table\"y"], "\"schema\"\"x\".\"table\"\"y\"")]
+    fn test_qualified_name_display(#[case] components: Vec<&str>, #[case] expected: &str) {
         // Arrange
         let name = QualifiedName::new(components.into_iter().map(String::from).collect());
 
         // Act
-        let unquoted = name.to_unquoted_string();
-        let quoted = name.to_string();
+        let formatted = name.to_string();
 
         // Assert
-        assert_eq!(unquoted, expected_unquoted);
-        assert_eq!(quoted, expected);
-        assert_eq!(unquoted.parse::<QualifiedName>().unwrap(), name);
-        assert_eq!(quoted.parse::<QualifiedName>().unwrap(), name);
+        assert_eq!(formatted, expected);
+        assert_eq!(formatted.parse::<QualifiedName>().unwrap(), name);
     }
 
     #[rstest]

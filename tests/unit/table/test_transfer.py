@@ -68,7 +68,9 @@ def test_transfer_table(
     source.set_metadata(data_inlining_row_limit=0)
     data = pl.DataFrame({"x": range(12), "region": ["east", "west"] * 6})
     source.write_polars(data)
-    ducklake._duckdb_connection.execute(f"DELETE FROM {source.name} WHERE x < 2")
+    ducklake._duckdb_connection.execute(
+        f"DELETE FROM {dl.format_qualified_name(source.name)} WHERE x < 2"
+    )
     source_paths = {file.path for file in source.scan().data_files}
     tables = {"renamed": source} if rename else [source]
 
@@ -136,7 +138,9 @@ def test_copy_to_local_data_path(
     source = ducklake.create_table("source", {"x": dl.Int64()})
     source.set_metadata(data_inlining_row_limit=0)
     source.write_polars(pl.DataFrame({"x": [1, 2, 3]}))
-    ducklake._duckdb_connection.execute(f"DELETE FROM {source.name} WHERE x = 1")
+    ducklake._duckdb_connection.execute(
+        f"DELETE FROM {dl.format_qualified_name(source.name)} WHERE x = 1"
+    )
     monkeypatch.chdir(tmp_path)
     data_path = "target_data" if relative_path else str(tmp_path / "target_data")
     with dl.create(transfer_target_url, data_path=data_path, _spec_version=spec_version) as target:
@@ -193,12 +197,12 @@ def test_transfer_creates_missing_nested_schemas(
 
     # Act
     transferred = getattr(shared_ducklake, operation)(
-        {("parent.child", "first"): first}, transfer_target
+        {("parent", "child", "first"): first}, transfer_target
     )
 
     # Assert
-    assert [table.name for table in transferred] == [("parent.child", "first")]
-    assert {"parent", "parent.child"} <= set(transfer_target.list_schemas())
+    assert [table.name for table in transferred] == [("parent", "child", "first")]
+    assert {("parent",), ("parent", "child")} <= set(transfer_target.list_schemas())
     assert_frame_equal(transferred[0].read_polars(), pl.DataFrame({"x": [1, 2, 3]}))
 
 

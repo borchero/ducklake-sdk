@@ -16,9 +16,6 @@ static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-static ANCHORED_UNQUOTED_IDENTIFIER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!("^{}$", UNQUOTED_IDENTIFIER.as_str())).unwrap());
-
 static DOT_SEPARATED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
     let identifier = IDENTIFIER.as_str();
     Regex::new(&format!(r#"^{identifier}(\.{identifier})*$"#)).unwrap()
@@ -54,18 +51,6 @@ pub(crate) fn format_identifier<S: AsRef<str>>(components: &[S]) -> String {
     components
         .iter()
         .map(|s| format!("\"{}\"", quote(s.as_ref())))
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
-/// Format an identifier from its components, quoting only components that require it.
-pub(crate) fn format_identifier_minimal<S: AsRef<str>>(components: &[S]) -> String {
-    components
-        .iter()
-        .map(|s| match s.as_ref() {
-            s if ANCHORED_UNQUOTED_IDENTIFIER.is_match(s) => s.to_string(),
-            s => format!("\"{}\"", quote(s)),
-        })
         .collect::<Vec<_>>()
         .join(".")
 }
@@ -170,23 +155,6 @@ mod tests {
         let parsed = parse_identifier(&formatted).unwrap();
         let expected: Vec<String> = components.into_iter().map(String::from).collect();
         assert_eq!(parsed, expected);
-    }
-
-    #[rstest]
-    #[case(vec!["a"], "a")]
-    #[case(vec!["_a1", "B"], "_a1.B")]
-    #[case(vec!["a.b", "c"], "\"a.b\".c")]
-    #[case(vec!["hello world"], "\"hello world\"")]
-    #[case(vec!["my-schema"], "\"my-schema\"")]
-    #[case(vec!["1a"], "\"1a\"")]
-    #[case(vec!["a\"b"], "\"a\"\"b\"")]
-    fn test_format_identifier_minimal(#[case] components: Vec<&str>, #[case] expected: &str) {
-        // Act
-        let formatted = format_identifier_minimal(&components);
-
-        // Assert
-        assert_eq!(formatted, expected);
-        assert_eq!(parse_identifier(&formatted).unwrap(), components);
     }
 
     #[rstest]

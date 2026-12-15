@@ -57,7 +57,7 @@ def test_table_repr(
     actual = repr(table)
 
     # Assert
-    assert actual == f"Table(schema='{random_schema_name}', name='{random_table_name}')"
+    assert actual == f"Table(name=('{random_schema_name}', '{random_table_name}'))"
 
 
 def test_create_table_with_tags(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:

@@ -125,7 +125,7 @@ def test_delete_schema_cascade_deletes_macro(
     shared_ducklake.delete_schema(macro_schema, cascade=True)
 
     # Assert
-    assert macro_schema not in shared_ducklake.list_schemas()
+    assert (macro_schema,) not in shared_ducklake.list_schemas()
 
 
 @pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
@@ -143,7 +143,7 @@ def test_scalar_and_table_macros_with_same_name_are_independent(
 
     # Act
     matching = [
-        macro for macro in shared_ducklake.list_macros() if macro.name.name == random_macro_name
+        macro for macro in shared_ducklake.list_macros() if macro.name[-1] == random_macro_name
     ]
     macro_types = {macro.macro_type for macro in matching}
     shared_ducklake.delete_macro(random_macro_name)
@@ -167,7 +167,7 @@ def test_sdk_loads_duckdb_scalar_and_table_macros_with_same_name(
 
     # Act
     matching = [
-        macro for macro in shared_ducklake.list_macros() if macro.name.name == random_macro_name
+        macro for macro in shared_ducklake.list_macros() if macro.name[-1] == random_macro_name
     ]
 
     # Assert
@@ -186,7 +186,7 @@ def test_macro_time_travel(shared_ducklake: dl.Ducklake, random_macro_name: str)
 
     # Assert
     assert historical.implementations == [dl.MacroImplementation("42")]
-    assert all(macro.name.name != random_macro_name for macro in current_macros)
+    assert all(macro.name[-1] != random_macro_name for macro in current_macros)
 
 
 @pytest.mark.parametrize(
@@ -250,7 +250,7 @@ def test_polars_view_expands_scalar_macro(
     view = shared_ducklake.create_view(
         random_view_name,
         f"SELECT {random_macro_name}(x) AS doubled, "
-        f"{random_macro_name}(x, factor := 3) AS tripled FROM {macro_table.name}",
+        f"{random_macro_name}(x, factor := 3) AS tripled FROM {dl.format_qualified_name(macro_table.name)}",
     )
 
     # Act
@@ -269,7 +269,7 @@ def test_polars_view_expands_table_macro(
     # Arrange
     shared_ducklake.create_macro(
         random_macro_name,
-        f"SELECT x FROM {macro_table.name} WHERE x > threshold",
+        f"SELECT x FROM {dl.format_qualified_name(macro_table.name)} WHERE x > threshold",
         ["threshold"],
         macro_type="table",
     )
@@ -333,7 +333,7 @@ def test_macro_defaults_match_duckdb_and_polars(
     view = shared_ducklake.create_view(random_view_name, f"SELECT {random_macro_name}()")
 
     # Act
-    duckdb_result = shared_ducklake._duckdb_connection.sql(f"SELECT * FROM {view.name}").pl()
+    duckdb_result = view.scan_duckdb().pl()
     polars_result = view.read_polars()
 
     # Assert
@@ -358,7 +358,7 @@ def test_polars_macro_preserves_column_name(
 
     # Act
     actual = view.read_polars()
-    expected = shared_ducklake._duckdb_connection.sql(f"SELECT * FROM {view.name}").pl()
+    expected = view.scan_duckdb().pl()
 
     # Assert
     assert_frame_equal(actual, expected)

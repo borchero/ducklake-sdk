@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::num::{ParseFloatError, ParseIntError};
 use std::str::ParseBoolError;
 
-use crate::utils::{format_identifier, format_identifier_minimal};
+use crate::utils::format_identifier;
 
 /// Error type returned by all fallible DuckLake operations.
 #[derive(thiserror::Error, Debug)]
@@ -191,14 +191,14 @@ impl DucklakeError {
     pub(crate) fn schema_already_exists(name: &crate::QualifiedName) -> Self {
         DucklakeError::AlreadyExists {
             entity: "schema",
-            name: name.to_unquoted_string(),
+            name: name.to_string(),
         }
     }
 
     pub(crate) fn schema_not_found(name: &[String]) -> Self {
         DucklakeError::NotFound {
             entity: "schema",
-            name: format_identifier_minimal(name),
+            name: format_identifier(name),
         }
     }
 

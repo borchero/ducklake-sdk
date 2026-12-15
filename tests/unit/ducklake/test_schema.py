@@ -14,13 +14,13 @@ def test_create_delete_schema(shared_ducklake: dl.Ducklake, random_schema_name: 
     shared_ducklake.create_schema(random_schema_name)
 
     # Assert
-    assert random_schema_name in shared_ducklake.list_schemas()
+    assert (random_schema_name,) in shared_ducklake.list_schemas()
 
     # Act
     shared_ducklake.delete_schema(random_schema_name)
 
     # Assert
-    assert random_schema_name not in shared_ducklake.list_schemas()
+    assert (random_schema_name,) not in shared_ducklake.list_schemas()
 
 
 def test_list_schemas_includes_default(shared_ducklake: dl.Ducklake) -> None:
@@ -28,7 +28,7 @@ def test_list_schemas_includes_default(shared_ducklake: dl.Ducklake) -> None:
     schemas = shared_ducklake.list_schemas()
 
     # Assert
-    assert "main" in schemas
+    assert ("main",) in schemas
 
 
 def test_create_existing_schema_raises(
@@ -52,7 +52,7 @@ def test_create_existing_schema_skip(
     shared_ducklake.create_schema(random_schema_name, if_exists="skip")
 
     # Assert
-    assert random_schema_name in shared_ducklake.list_schemas()
+    assert (random_schema_name,) in shared_ducklake.list_schemas()
 
 
 def test_create_schema_skip_when_missing(
@@ -62,7 +62,7 @@ def test_create_schema_skip_when_missing(
     shared_ducklake.create_schema(random_schema_name, if_exists="skip")
 
     # Assert
-    assert random_schema_name in shared_ducklake.list_schemas()
+    assert (random_schema_name,) in shared_ducklake.list_schemas()
 
 
 @pytest.mark.parametrize("use_transaction", [False, True])
@@ -94,7 +94,7 @@ def test_delete_missing_schema_skip(
         shared_ducklake.delete_schema(random_schema_name, if_not_exists="skip")
 
     # Assert
-    assert random_schema_name not in shared_ducklake.list_schemas()
+    assert (random_schema_name,) not in shared_ducklake.list_schemas()
     assert shared_ducklake.get_latest_snapshot().id == snapshot.id
 
 
@@ -113,7 +113,7 @@ def test_delete_existing_schema_skip(
         shared_ducklake.delete_schema(random_schema_name, if_not_exists="skip")
 
     # Assert
-    assert random_schema_name not in shared_ducklake.list_schemas()
+    assert (random_schema_name,) not in shared_ducklake.list_schemas()
 
 
 def test_delete_nonempty_schema_without_cascade_raises(
@@ -128,7 +128,7 @@ def test_delete_nonempty_schema_without_cascade_raises(
         shared_ducklake.delete_schema(random_schema_name)
 
     # Assert
-    assert random_schema_name in shared_ducklake.list_schemas()
+    assert (random_schema_name,) in shared_ducklake.list_schemas()
     assert shared_ducklake.has_table((random_schema_name, random_table_name))
 
 
@@ -144,7 +144,7 @@ def test_delete_schema_with_view_without_cascade_raises(
         shared_ducklake.delete_schema(random_schema_name)
 
     # Assert
-    assert random_schema_name in shared_ducklake.list_schemas()
+    assert (random_schema_name,) in shared_ducklake.list_schemas()
     assert shared_ducklake.get_view((random_schema_name, random_view_name)).name == (
         random_schema_name,
         random_view_name,
@@ -174,7 +174,7 @@ def test_delete_schema_cascade(
 
     # Assert
     assert shared_ducklake.get_latest_snapshot().id == snapshot.id + 1
-    assert random_schema_name not in shared_ducklake.list_schemas()
+    assert (random_schema_name,) not in shared_ducklake.list_schemas()
     assert all(
         not shared_ducklake.has_table((random_schema_name, table_name))
         for table_name in table_names
@@ -192,7 +192,7 @@ def test_delete_schema_cascade_deletes_views(
     shared_ducklake.delete_schema(random_schema_name, cascade=True)
 
     # Assert
-    assert random_schema_name not in shared_ducklake.list_schemas()
+    assert (random_schema_name,) not in shared_ducklake.list_schemas()
     assert all(
         view.name != (random_schema_name, random_view_name)
         for view in shared_ducklake.list_views()
@@ -216,17 +216,17 @@ def test_create_schema_with_data_path(
     )
 
     # Assert
-    assert random_schema_name in ducklake.list_schemas()
+    assert (random_schema_name,) in ducklake.list_schemas()
 
 
 # --------------------------------------- NESTED SCHEMAS ---------------------------------------- #
 
 
 @pytest.fixture()
-def nested_schema_name(shared_ducklake: dl.Ducklake, random_schema_name: str) -> str:
+def nested_schema_name(shared_ducklake: dl.Ducklake, random_schema_name: str) -> dl.QualifiedName:
     shared_ducklake.create_schema(random_schema_name)
-    shared_ducklake.create_schema(f"{random_schema_name}.child")
-    return f"{random_schema_name}.child"
+    shared_ducklake.create_schema((random_schema_name, "child"))
+    return (random_schema_name, "child")
 
 
 @pytest.fixture()
@@ -241,7 +241,9 @@ def duckdb_nested_schema_ducklake(
 
 
 @pytest.mark.requires_spec(">=1.1")
-def test_create_nested_schema(shared_ducklake: dl.Ducklake, nested_schema_name: str) -> None:
+def test_create_nested_schema(
+    shared_ducklake: dl.Ducklake, nested_schema_name: dl.QualifiedName
+) -> None:
     # Act
     schemas = shared_ducklake.list_schemas()
 
@@ -288,12 +290,12 @@ def test_create_nested_schema_default_data_path(
     assert child.path == f"{child.schema_uuid}/"
 
 
-@pytest.mark.parametrize("name_template", ['"{}.child"', '"{}-child"', '"{} child"'])
+@pytest.mark.parametrize("suffix", [".child", "-child", " child"])
 def test_create_schema_with_special_characters(
-    shared_ducklake: dl.Ducklake, random_schema_name: str, name_template: str
+    shared_ducklake: dl.Ducklake, random_schema_name: str, suffix: str
 ) -> None:
     # Arrange
-    name = name_template.format(random_schema_name)
+    name = (random_schema_name + suffix,)
 
     # Act
     shared_ducklake.create_schema(name)
@@ -301,17 +303,17 @@ def test_create_schema_with_special_characters(
     # Assert
     schemas = shared_ducklake.list_schemas()
     assert name in schemas
-    assert random_schema_name not in schemas
+    assert (random_schema_name,) not in schemas
 
 
 @pytest.mark.requires_spec(">=1.1")
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 def test_nested_schema_table_roundtrip(
-    shared_ducklake: dl.Ducklake, nested_schema_name: str, random_table_name: str
+    shared_ducklake: dl.Ducklake, nested_schema_name: dl.QualifiedName, random_table_name: str
 ) -> None:
     # Arrange
     data = pl.DataFrame({"x": [1, 2, 3]})
-    name = dl.QualifiedName(nested_schema_name, random_table_name)
+    name = (*nested_schema_name, random_table_name)
 
     # Act
     shared_ducklake.create_table(name, {"x": dl.Int64()}).write_polars(data)
@@ -323,7 +325,7 @@ def test_nested_schema_table_roundtrip(
 
 @pytest.mark.requires_spec(">=1.1")
 def test_delete_schema_with_nested_schema_without_cascade_raises(
-    shared_ducklake: dl.Ducklake, random_schema_name: str, nested_schema_name: str
+    shared_ducklake: dl.Ducklake, random_schema_name: str, nested_schema_name: dl.QualifiedName
 ) -> None:
     # Act
     with pytest.raises(ValueError, match="not empty"):
@@ -338,15 +340,15 @@ def test_delete_schema_with_nested_schema_without_cascade_raises(
 def test_delete_schema_cascade_deletes_nested_schemas(
     shared_ducklake: dl.Ducklake,
     random_schema_name: str,
-    nested_schema_name: str,
+    nested_schema_name: dl.QualifiedName,
     random_table_name: str,
     use_transaction: bool,
 ) -> None:
     # Arrange
-    shared_ducklake.create_schema(f"{nested_schema_name}.grandchild")
-    shared_ducklake.create_table((nested_schema_name, random_table_name), {"x": dl.Int64()})
+    shared_ducklake.create_schema((*nested_schema_name, "grandchild"))
+    shared_ducklake.create_table((*nested_schema_name, random_table_name), {"x": dl.Int64()})
     shared_ducklake.create_view(
-        (f"{nested_schema_name}.grandchild", random_table_name), "SELECT 1 AS x"
+        (*nested_schema_name, "grandchild", random_table_name), "SELECT 1 AS x"
     )
     snapshot = shared_ducklake.get_latest_snapshot()
 
@@ -359,9 +361,7 @@ def test_delete_schema_cascade_deletes_nested_schemas(
 
     # Assert
     assert shared_ducklake.get_latest_snapshot().id == snapshot.id + 1
-    assert not any(
-        schema.startswith(random_schema_name) for schema in shared_ducklake.list_schemas()
-    )
+    assert all(schema[0] != random_schema_name for schema in shared_ducklake.list_schemas())
 
 
 @pytest.mark.differential
@@ -369,21 +369,21 @@ def test_delete_schema_cascade_deletes_nested_schemas(
 def test_read_duckdb_nested_schemas(duckdb_nested_schema_ducklake: dl.Ducklake) -> None:
     # Act
     schemas = duckdb_nested_schema_ducklake.list_schemas()
-    table = duckdb_nested_schema_ducklake.table(("parent.child", "test"))
+    table = duckdb_nested_schema_ducklake.table(("parent", "child", "test"))
 
     # Assert
-    assert sorted(schemas) == ["main", "parent", "parent.child"]
+    assert sorted(schemas) == [("main",), ("parent",), ("parent", "child")]
     assert_frame_equal(table.read_polars(), pl.DataFrame({"x": [1]}, schema={"x": pl.Int32}))
 
 
 @pytest.mark.differential
 @pytest.mark.requires_spec(">=1.1")
 def test_duckdb_reads_nested_schemas(
-    shared_ducklake: dl.Ducklake, nested_schema_name: str, random_table_name: str
+    shared_ducklake: dl.Ducklake, nested_schema_name: dl.QualifiedName, random_table_name: str
 ) -> None:
     # Arrange
     table = shared_ducklake.create_table(
-        (nested_schema_name, random_table_name), {"x": dl.Int64()}
+        (*nested_schema_name, random_table_name), {"x": dl.Int64()}
     )
     table.write_polars(pl.DataFrame({"x": [1, 2]}))
 
@@ -411,7 +411,7 @@ def test_delete_orphaned_files_keeps_nested_schema_files(
 
     # Assert
     assert deleted == []
-    table = duckdb_nested_schema_ducklake.table(("parent.child", "test"))
+    table = duckdb_nested_schema_ducklake.table(("parent", "child", "test"))
     assert table.read_polars().height == 1001
 
 
@@ -422,4 +422,4 @@ def test_delete_duckdb_nested_schema_cascade(duckdb_nested_schema_ducklake: dl.D
     duckdb_nested_schema_ducklake.delete_schema("parent", cascade=True)
 
     # Assert
-    assert duckdb_nested_schema_ducklake.list_schemas() == ["main"]
+    assert duckdb_nested_schema_ducklake.list_schemas() == [("main",)]

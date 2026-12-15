@@ -26,7 +26,7 @@ def test_statistics_file_totals(
 
     # Act
     results = {
-        table.name.name: stats
+        table.name[-1]: stats
         for table, stats in shared_ducklake.list_tables(random_schema_name, statistics=True)
     }
 
@@ -75,7 +75,9 @@ def test_statistics_deleted_rows(shared_ducklake: dl.Ducklake, random_schema_nam
     table.set_metadata(data_inlining_row_limit=0)
     table.write_polars(pl.DataFrame({"x": [1, 2, 3]}))
     snapshot = shared_ducklake.get_latest_snapshot().id
-    shared_ducklake._duckdb_connection.execute(f"DELETE FROM {table.name} WHERE x = 1")
+    shared_ducklake._duckdb_connection.execute(
+        f"DELETE FROM {dl.format_qualified_name(table.name)} WHERE x = 1"
+    )
 
     # Act
     [(_, current)] = shared_ducklake.list_tables(random_schema_name, statistics=True)

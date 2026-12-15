@@ -108,12 +108,8 @@ impl PyTransaction {
             .map_err(error::into_pyerr)
     }
 
-    fn list_schemas(&mut self) -> Vec<String> {
-        self.tx()
-            .list_schemas()
-            .iter()
-            .map(ducklake::QualifiedName::to_unquoted_string)
-            .collect()
+    fn list_schemas(&mut self) -> Vec<Wrap<ducklake::QualifiedName>> {
+        self.tx().list_schemas().into_iter().map(Wrap).collect()
     }
 
     fn list_tables(

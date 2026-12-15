@@ -417,14 +417,9 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
-    pub fn list_schemas(&self, py: Python) -> PyResult<Vec<String>> {
+    pub fn list_schemas(&self, py: Python) -> PyResult<Vec<Wrap<ducklake::QualifiedName>>> {
         block_on(py, self.0.list_schemas())
-            .map(|schemas| {
-                schemas
-                    .iter()
-                    .map(ducklake::QualifiedName::to_unquoted_string)
-                    .collect()
-            })
+            .map(|schemas| schemas.into_iter().map(Wrap).collect())
             .map_err(error::into_pyerr)
     }
 

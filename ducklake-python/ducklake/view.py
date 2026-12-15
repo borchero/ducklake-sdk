@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .typedefs import QualifiedName
+from ._native import format_qualified_name
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ._native import PyView
     from ._storage import StorageOptionSet
     from .ducklake import Ducklake
+    from .typedefs import QualifiedName
 
 
 class View:
@@ -51,7 +52,7 @@ class View:
     @property
     def name(self) -> QualifiedName:
         """The fully qualified name of the view."""
-        return QualifiedName(*self._pyview.name)
+        return self._pyview.name
 
     @property
     def sql(self) -> str:
@@ -129,7 +130,7 @@ class View:
         Returns:
             The DuckDB relation containing the data.
         """
-        return self._duckdb_connection.sql(f"SELECT * FROM {self.name}")
+        return self._duckdb_connection.sql(f"SELECT * FROM {format_qualified_name(self.name)}")
 
     # ------------------------------------------ POLARS ----------------------------------------- #
 
@@ -172,11 +173,11 @@ class View:
         Note:
             This requires :mod:`pyarrow` and :mod:`duckdb` to be installed.
         """
-        return self._duckdb_connection.sql(f"SELECT * FROM {self.name}").to_arrow_table()
+        return self.scan_duckdb().to_arrow_table()
 
     # ------------------------------------------------------------------------------------------- #
     #                                            DUNDER                                           #
     # ------------------------------------------------------------------------------------------- #
 
     def __repr__(self) -> str:
-        return f"View(schema='{self.name.schema}', name='{self.name.name}')"
+        return f"View(name={self.name!r})"

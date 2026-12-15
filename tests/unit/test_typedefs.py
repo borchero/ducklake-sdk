@@ -11,22 +11,19 @@ from ducklake.typedefs import _serialize_metadata_value
 
 
 @pytest.mark.parametrize(
-    ("schema", "name", "expected"),
+    ("name", "expected"),
     [
-        ("main", "users", '"main"."users"'),
-        ('"with space"', "name", '"with space"."name"'),
-        ("schema", 'with"quote', '"schema"."with""quote"'),
-        ('"with""quote"', 'and"quote', '"with""quote"."and""quote"'),
-        ("parent.child", "name", '"parent"."child"."name"'),
-        ('"with.dot"', "name", '"with.dot"."name"'),
+        (("main", "users"), '"main"."users"'),
+        (("with space", "name"), '"with space"."name"'),
+        (('with"quote', 'and"quote'), '"with""quote"."and""quote"'),
+        (("parent", "child", "name"), '"parent"."child"."name"'),
+        (("with.dot", "name"), '"with.dot"."name"'),
+        ('parent."with.dot".name', '"parent"."with.dot"."name"'),
     ],
 )
-def test_qualified_name_str(schema: str, name: str, expected: str) -> None:
-    # Arrange
-    table_name = dl.QualifiedName(schema, name)
-
+def test_format_qualified_name(name: str | dl.QualifiedName, expected: str) -> None:
     # Act
-    actual = str(table_name)
+    actual = dl.format_qualified_name(name)
 
     # Assert
     assert actual == expected

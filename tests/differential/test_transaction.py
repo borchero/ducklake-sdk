@@ -70,7 +70,7 @@ def nested_schemas(
 ) -> None:
     ducklake.create_schema("sales")
     ducklake.create_schema("sales.europe")
-    ducklake.create_table(("sales.europe", "orders"), {"x": dl.Int64()})
+    ducklake.create_table("sales.europe.orders", {"x": dl.Int64()})
     ducklake.create_schema("sales.europe.berlin")
 
     reference_duckdb_connection.execute("CREATE SCHEMA sales")
