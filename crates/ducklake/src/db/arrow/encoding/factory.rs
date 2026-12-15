@@ -1,15 +1,18 @@
 use arrow_array::ArrayRef;
+use arrow_schema::Field;
+use itertools::Itertools;
 
 use super::nested::*;
 use super::primitive::*;
 use super::{ArrayExtractor, TypeEncoder};
-use crate::{Column, DataType, DucklakeResult, TimestampPrecision};
+use crate::{DataType, DucklakeResult, TimestampPrecision};
 
 pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
-    column: &Column,
+    field: &Field,
     array: ArrayRef,
 ) -> DucklakeResult<Box<dyn ArrayExtractor<E>>> {
-    let encoder: Box<dyn ArrayExtractor<E>> = match &column.dtype {
+    let column = crate::Column::try_from(field)?;
+    let encoder: Box<dyn ArrayExtractor<E>> = match column.dtype {
         DataType::Null => Box::new(NullArrayExtractor),
         DataType::Boolean => Box::new(BooleanArrayExtractor::new(&array)),
         DataType::Int8 => Box::new(Int8ArrayExtractor::new(&array)),
@@ -27,7 +30,7 @@ pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
         DataType::Decimal {
             precision: _,
             scale,
-        } => Box::new(DecimalArrayExtractor::new(&array, *scale)),
+        } => Box::new(DecimalArrayExtractor::new(&array, scale)),
         DataType::Date => Box::new(DateArrayExtractor::new(&array)),
         DataType::Time => Box::new(TimeArrayExtractor::new(&array)),
         DataType::TimeNs => Box::new(TimeNsArrayExtractor::new(&array)),
@@ -55,9 +58,19 @@ pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
             )));
         }
         DataType::Uuid => Box::new(UuidArrayExtractor::new(&array)),
-        DataType::List(inner) => Box::new(LargeListArrayExtractor::<E>::new(&array, inner)?),
-        DataType::Struct(fields) => Box::new(StructArrayExtractor::<E>::new(&array, fields)?),
-        DataType::Map(key, value) => Box::new(MapArrayExtractor::<E>::new(&array, key, value)?),
+        DataType::List(inner) => Box::new(LargeListArrayExtractor::<E>::new(
+            &array,
+            &inner.to_arrow_field(),
+        )?),
+        DataType::Struct(fields) => Box::new(StructArrayExtractor::<E>::new(
+            &array,
+            &fields.iter().map(|f| f.to_arrow_field()).collect_vec(),
+        )?),
+        DataType::Map(key, value) => Box::new(MapArrayExtractor::<E>::new(
+            &array,
+            &key.to_arrow_field(),
+            &value.to_arrow_field(),
+        )?),
     };
     Ok(encoder)
 }

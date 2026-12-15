@@ -309,7 +309,9 @@ impl FromPhysical for DateTime<Utc> {
     type ArrowType = i64;
 
     fn from_physical(value: &Self::ArrowType) -> Self {
-        value.into_logical_with_context(&TimeUnit::Microsecond)
+        let naive_datetime: NaiveDateTime =
+            value.into_logical_with_context(&TimeUnit::Microsecond);
+        naive_datetime.and_utc()
     }
 }
 
@@ -326,16 +328,7 @@ impl IntoPhysical for DateTime<Utc> {
     type ArrowType = i64;
 
     fn into_physical(self) -> Self::ArrowType {
-        self.into_physical_with_context(&TimeUnit::Microsecond)
-    }
-}
-
-impl IntoPhysicalWithContext for DateTime<Utc> {
-    type ArrowType = i64;
-    type Context = TimeUnit;
-
-    fn into_physical_with_context(self, context: &Self::Context) -> Self::ArrowType {
-        self.naive_utc().into_physical_with_context(context)
+        self.timestamp_micros()
     }
 }
 

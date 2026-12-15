@@ -20,16 +20,6 @@ macro_rules! arrow_match_binary {
     };
 }
 
-macro_rules! arrow_match_time {
-    ($dtype:expr, microsecond => $microsecond:expr, nanosecond => $nanosecond:expr) => {
-        match $dtype {
-            arrow_schema::DataType::Time64(arrow_schema::TimeUnit::Microsecond) => $microsecond,
-            arrow_schema::DataType::Time64(arrow_schema::TimeUnit::Nanosecond) => $nanosecond,
-            _ => unreachable!(),
-        }
-    };
-}
-
 macro_rules! arrow_match_timestamp {
     ($dtype:expr, second => $second:expr, millisecond => $millisecond:expr, microsecond => $microsecond:expr, nanosecond => $nanosecond:expr) => {
         match $dtype {

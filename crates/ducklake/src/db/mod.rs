@@ -11,6 +11,7 @@ mod types;
 use std::sync::OnceLock;
 
 use arrow_array::RecordBatch;
+use arrow_schema::Schema;
 pub(crate) use dialects::Dialect;
 use dialects::SqlConvertible;
 use sea_query::Expr;
@@ -269,7 +270,7 @@ impl Pool {
     pub(crate) async fn fetch_all_arrow(
         &self,
         query: &impl SqlConvertible,
-        schema: &crate::Schema,
+        schema: &Schema,
     ) -> DucklakeResult<RecordBatch> {
         let (sql, values) = query.to_sql(self.dialect());
         log_sql(sql.as_str(), Some(&values));
@@ -384,13 +385,10 @@ impl Transaction<'_> {
             .await
     }
 
-    /// Insert a record batch whose columns are the columns of the provided schema, followed by
-    /// any number of system columns.
     pub(crate) async fn insert_all_arrow(
         &mut self,
         table: &str,
         data: RecordBatch,
-        schema: &crate::Schema,
     ) -> DucklakeResult<()> {
         if data.num_rows() == 0 || data.num_columns() == 0 {
             return Ok(());
@@ -416,7 +414,7 @@ impl Transaction<'_> {
         match &mut self.0 {
             #[cfg(feature = "postgres")]
             AnyTransaction::Postgres(tx) => {
-                let args: sqlx::postgres::PgArguments = arrow::encode_record_batch(&data, schema)?;
+                let args: sqlx::postgres::PgArguments = arrow::encode_record_batch(&data)?;
                 sqlx::query_with(sql, args).execute(&mut **tx).await?;
             }
             #[cfg(feature = "mysql")]
@@ -425,8 +423,7 @@ impl Transaction<'_> {
             }
             #[cfg(feature = "sqlite")]
             AnyTransaction::Sqlite(tx) => {
-                let args: sqlx::sqlite::SqliteArguments =
-                    arrow::encode_record_batch(&data, schema)?;
+                let args: sqlx::sqlite::SqliteArguments = arrow::encode_record_batch(&data)?;
                 sqlx::query_with(sql, args).execute(&mut **tx).await?;
             }
         };

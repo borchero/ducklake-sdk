@@ -57,8 +57,13 @@ impl Value {
             }
             Value::TimestampTz(v) => {
                 let unit = match dtype {
+                    DataType::TimestampTz => TimeUnit::Microsecond,
                     DataType::TimestampTzNs => TimeUnit::Nanosecond,
-                    _ => TimeUnit::Microsecond,
+                    _ => {
+                        return Err(DucklakeError::SchemaError(
+                            "timestamptz default requires a timestamptz column".into(),
+                        ));
+                    }
                 };
                 Arc::new(Int64Array::from_value(
                     v.naive_utc().into_physical_with_context(&unit),

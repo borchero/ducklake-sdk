@@ -30,21 +30,28 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
                 let scale: u8 = ob.getattr("scale")?.extract()?;
                 DataType::Decimal { precision, scale }
             }
-            "Time" => match extract_precision(ob)? {
-                TimestampPrecision::Microseconds => DataType::Time,
-                TimestampPrecision::Nanoseconds => DataType::TimeNs,
-                precision => return Err(invalid_precision(&type_name, precision)),
-            },
+            "Time" if is_nanosecond(ob)? => DataType::TimeNs,
+            "Time" => DataType::Time,
             "TimeTz" => DataType::TimeTz,
             "Date" => DataType::Date,
-            "Timestamp" => DataType::Timestamp {
-                precision: extract_precision(ob)?,
-            },
-            "TimestampTz" => match extract_precision(ob)? {
-                TimestampPrecision::Microseconds => DataType::TimestampTz,
-                TimestampPrecision::Nanoseconds => DataType::TimestampTzNs,
-                precision => return Err(invalid_precision(&type_name, precision)),
-            },
+            "Timestamp" => {
+                let precision_str: PyBackedStr = ob.getattr("precision")?.extract()?;
+                let precision = match &*precision_str {
+                    "seconds" => TimestampPrecision::Seconds,
+                    "milliseconds" => TimestampPrecision::Milliseconds,
+                    "microseconds" => TimestampPrecision::Microseconds,
+                    "nanoseconds" => TimestampPrecision::Nanoseconds,
+                    _ => {
+                        return Err(PyTypeError::new_err(format!(
+                            "Invalid timestamp precision: {}",
+                            precision_str
+                        )));
+                    }
+                };
+                DataType::Timestamp { precision }
+            }
+            "TimestampTz" if is_nanosecond(ob)? => DataType::TimestampTzNs,
+            "TimestampTz" => DataType::TimestampTz,
             "Interval" => DataType::Interval,
             "Varchar" => DataType::Varchar,
             "Blob" => DataType::Blob,
@@ -77,22 +84,16 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
     }
 }
 
-/// Extract the precision of a `Time`, `Timestamp`, or `TimestampTz` data type.
-fn extract_precision(ob: Borrowed<'_, '_, PyAny>) -> PyResult<TimestampPrecision> {
+/// Whether a `Time` or `TimestampTz` data type has nanosecond rather than microsecond precision.
+fn is_nanosecond(ob: Borrowed<'_, '_, PyAny>) -> PyResult<bool> {
     let precision: PyBackedStr = ob.getattr("precision")?.extract()?;
     match &*precision {
-        "seconds" => Ok(TimestampPrecision::Seconds),
-        "milliseconds" => Ok(TimestampPrecision::Milliseconds),
-        "microseconds" => Ok(TimestampPrecision::Microseconds),
-        "nanoseconds" => Ok(TimestampPrecision::Nanoseconds),
+        "microseconds" => Ok(false),
+        "nanoseconds" => Ok(true),
         _ => Err(PyTypeError::new_err(format!(
             "Invalid precision: {precision}"
         ))),
     }
-}
-
-fn invalid_precision(type_name: &str, precision: TimestampPrecision) -> PyErr {
-    PyTypeError::new_err(format!("Invalid precision for {type_name}: {precision:?}"))
 }
 
 impl<'py> IntoPyObject<'py> for Wrap<DataType> {

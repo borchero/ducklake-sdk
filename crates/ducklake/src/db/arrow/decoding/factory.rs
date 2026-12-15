@@ -1,11 +1,17 @@
+use std::sync::Arc;
+
+use arrow_schema::Field;
+use itertools::Itertools;
+
 use super::nested::*;
 use super::primitive::*;
 pub(super) use super::{ArrayAppender, TypeDecoder};
-use crate::{Column, DataType, DucklakeResult, TimestampPrecision};
+use crate::{DataType, DucklakeResult, TimestampPrecision};
 
 pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
-    column: &Column,
+    field: &Field,
 ) -> DucklakeResult<Box<dyn ArrayAppender<D>>> {
+    let column = crate::Column::try_from(field)?;
     let appender: Box<dyn ArrayAppender<D>> = match &column.dtype {
         DataType::Null => Box::new(NullArrayAppender::default()),
         DataType::Boolean => Box::new(BooleanArrayAppender::new()),
@@ -40,7 +46,7 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
         DataType::Varchar => Box::new(StringViewArrayAppender::new()),
         DataType::Blob => Box::new(LargeBinaryArrayAppender::new()),
         DataType::Json => Box::new(StringViewArrayAppender::new()),
-        DataType::Variant => Box::new(VariantArrayAppender::new(&column.to_arrow_field())),
+        DataType::Variant => Box::new(VariantArrayAppender::new(field)),
         DataType::Geometry => {
             return Err(crate::DucklakeError::UnsupportedArrowDataType(format!(
                 "{} inline data",
@@ -48,9 +54,22 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
             )));
         }
         DataType::Uuid => Box::new(UuidArrayAppender::new()),
-        DataType::List(inner) => Box::new(LargeListArrayAppender::<D>::new(inner)?),
-        DataType::Struct(fields) => Box::new(StructArrayAppender::<D>::new(fields)?),
-        DataType::Map(key, value) => Box::new(MapArrayAppender::<D>::new(column, key, value)?),
+        DataType::List(inner) => Box::new(LargeListArrayAppender::<D>::new(Arc::new(
+            inner.to_arrow_field(),
+        ))?),
+        DataType::Struct(fields) => Box::new(StructArrayAppender::<D>::new(
+            &fields
+                .iter()
+                .map(|f| f.to_arrow_field())
+                .collect_vec()
+                .into(),
+        )?),
+        DataType::Map(_, _) => {
+            let arrow_schema::DataType::Map(entries, _) = field.data_type() else {
+                unreachable!("maps are represented as Arrow maps")
+            };
+            Box::new(MapArrayAppender::<D>::new(entries.clone())?)
+        }
     };
     Ok(appender)
 }

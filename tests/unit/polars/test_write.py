@@ -294,7 +294,7 @@ _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
 
 @pytest.mark.requires_spec(">=1.1")
 @pytest.mark.parametrize(
-    ("schema", "data"),
+    ("schema", "data", "xfail_inlined"),
     [
         pytest.param(
             {
@@ -309,6 +309,7 @@ _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
                 "l": [[None, None], None],
                 "s": [{"n": None, "i": 1}, None],
             },
+            True,
             id="null",
         ),
         pytest.param(
@@ -326,6 +327,7 @@ _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
                 "l": [[1, None], None],
                 "s": [{"tz": 7}, None],
             },
+            False,
             id="nanosecond",
         ),
     ],
@@ -337,9 +339,10 @@ def test_write_polars_v11_types(
     data_inlining_row_limit: int,
     schema: dict[str, dl.DataType],
     data: dict[str, list[Any]],
+    xfail_inlined: bool,
 ) -> None:
     # Arrange
-    if data_inlining_row_limit > 0 and any(isinstance(t, dl.Null) for t in schema.values()):
+    if xfail_inlined and data_inlining_row_limit > 0:
         request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
     table = shared_ducklake.create_table(random_table_name, schema)
     table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)

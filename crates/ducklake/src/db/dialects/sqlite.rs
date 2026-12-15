@@ -174,7 +174,7 @@ impl TypeDecoder for SqliteDialect {
         Ok(value.map(literals::parse).transpose()?.flatten())
     }
 
-    fn decode_text<'r>(row: &'r Self::Row, name: &str) -> DucklakeResult<Option<&'r str>> {
+    fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>> {
         Ok(row.try_get(name)?)
     }
 }

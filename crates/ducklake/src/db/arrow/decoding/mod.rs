@@ -48,11 +48,14 @@ pub(in crate::db) trait TypeDecoder: Send + Sync + 'static {
     /// Decodes a column whose value is always serialized as text by the underlying
     /// database (used to decode nested types — lists, structs, maps). This might be
     /// different to strings which might be stored as native text of binary.
-    fn decode_text<'r>(row: &'r Self::Row, name: &str) -> DucklakeResult<Option<&'r str>>;
+    fn decode_text(row: &Self::Row, name: &str) -> DucklakeResult<Option<String>>;
 
     /// Decodes a value which is stored as its literal representation in a text column.
     fn decode_literal<T: Literal>(row: &Self::Row, name: &str) -> DucklakeResult<Option<T>> {
-        Self::decode_text(row, name)?.map(T::parse).transpose()
+        Self::decode_text(row, name)?
+            .as_deref()
+            .map(T::parse)
+            .transpose()
     }
 }
 

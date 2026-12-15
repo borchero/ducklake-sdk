@@ -49,9 +49,19 @@ pub(crate) fn find_min(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
         } => {
             aggregate!(array, Decimal128Array, min, Decimal, *scale)
         }
-        DataType::Time | DataType::TimeNs => arrow_match_time!(array.data_type(),
-            microsecond => aggregate!(array, Time64MicrosecondArray, min, Time, ArrowTimeUnit::Microsecond),
-            nanosecond => aggregate!(array, Time64NanosecondArray, min, Time, ArrowTimeUnit::Nanosecond)
+        DataType::Time => aggregate!(
+            array,
+            Time64MicrosecondArray,
+            min,
+            Time,
+            ArrowTimeUnit::Microsecond
+        ),
+        DataType::TimeNs => aggregate!(
+            array,
+            Time64NanosecondArray,
+            min,
+            Time,
+            ArrowTimeUnit::Nanosecond
         ),
         DataType::TimeTz => aggregate!(array, FixedSizeBinaryArray, min_fixed_size_binary, TimeTz),
         DataType::Date => aggregate!(array, Date32Array, min, Date),
@@ -121,9 +131,19 @@ pub(crate) fn find_max(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
         } => {
             aggregate!(array, Decimal128Array, max, Decimal, *scale)
         }
-        DataType::Time | DataType::TimeNs => arrow_match_time!(array.data_type(),
-            microsecond => aggregate!(array, Time64MicrosecondArray, max, Time, ArrowTimeUnit::Microsecond),
-            nanosecond => aggregate!(array, Time64NanosecondArray, max, Time, ArrowTimeUnit::Nanosecond)
+        DataType::Time => aggregate!(
+            array,
+            Time64MicrosecondArray,
+            max,
+            Time,
+            ArrowTimeUnit::Microsecond
+        ),
+        DataType::TimeNs => aggregate!(
+            array,
+            Time64NanosecondArray,
+            max,
+            Time,
+            ArrowTimeUnit::Nanosecond
         ),
         DataType::TimeTz => aggregate!(array, FixedSizeBinaryArray, max_fixed_size_binary, TimeTz),
         DataType::Date => aggregate!(array, Date32Array, max, Date),
