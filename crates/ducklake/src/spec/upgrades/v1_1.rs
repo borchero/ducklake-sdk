@@ -1,9 +1,25 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use itertools::Itertools;
-use sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, JoinType, Query, Table, Value};
+use sea_query::{
+    Alias,
+    ColumnDef,
+    Condition,
+    Expr,
+    ExprTrait,
+    Func,
+    JoinType,
+    Query,
+    Table,
+    Value,
+};
 
-use crate::spec::{SpecVersion, ducklake_column};
+use crate::spec::{
+    SpecVersion,
+    ducklake_column,
+    ducklake_file_column_stats,
+    ducklake_table_column_stats,
+};
 use crate::{DucklakeError, DucklakeResult, db};
 
 const INLINED_COLUMNS: [&str; 3] = ["row_id", "begin_snapshot", "end_snapshot"];
@@ -64,6 +80,7 @@ async fn update_schema(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
 async fn upgrade_data(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
     add_inlined_schema_versions(tx).await?;
     restore_renamed_field_defaults(tx).await?;
+    clear_retyped_bounds(tx).await?;
     Ok(())
 }
 
@@ -334,4 +351,236 @@ async fn restore_renamed_field_defaults(tx: &mut db::Transaction<'_>) -> Ducklak
         SpecVersion::V1_1,
     )
     .await
+}
+
+/* --------------------------------------- RETYPED BOUNDS -------------------------------------- */
+
+const FLOAT_TYPE: &str = "float64";
+const TIMESTAMPTZ_TYPE: &str = "timestamptz";
+/// The timestamp types along with the number of fractional digits of their values.
+const TIMESTAMP_TYPES: [(&str, usize); 3] =
+    [("timestamp_s", 0), ("timestamp_ms", 3), ("timestamp", 6)];
+
+/// The types that a column had over its history.
+struct ColumnTypes {
+    /// Whether the column was a double.
+    float: bool,
+    /// Whether the column had a type other than double, i.e. a double column was retyped.
+    retyped: bool,
+    /// Whether the column was a timestamp with time zone.
+    timestamptz: bool,
+    /// The fewest fractional digits of any timestamp type of the column.
+    timestamp_precision: Option<usize>,
+}
+
+impl ColumnTypes {
+    fn new(types: &[String]) -> Self {
+        Self {
+            float: types.iter().any(|t| t == FLOAT_TYPE),
+            retyped: types.iter().any(|t| t != FLOAT_TYPE),
+            timestamptz: types.iter().any(|t| t == TIMESTAMPTZ_TYPE),
+            timestamp_precision: TIMESTAMP_TYPES
+                .into_iter()
+                .filter(|(name, _)| types.iter().any(|t| t == name))
+                .map(|(_, precision)| precision)
+                .min(),
+        }
+    }
+
+    /// Whether bounds of the column may have been recorded in a different type, given whether
+    /// they stem from added files.
+    fn may_be_retyped(&self, added: bool) -> bool {
+        (self.float && (self.retyped || added))
+            || (added && (self.timestamptz || self.timestamp_precision.is_some()))
+    }
+
+    /// Whether a bound of a file was recorded in a different type.
+    fn is_retyped(&self, bound: &str, added: bool) -> bool {
+        (self.float && (self.retyped || added) && is_float_bound(bound))
+            || (added
+                && (self.timestamptz
+                    || self
+                        .timestamp_precision
+                        .is_some_and(|precision| fractional_digits(bound) > precision)))
+    }
+}
+
+/// Clear the bounds which cannot be trusted after the upgrade. Older versions recorded the bounds
+/// of added files in the type of the file rather than the type of the column, and kept the bounds
+/// of files across type changes. As the type of each file is unknown, these bounds become unknown.
+async fn clear_retyped_bounds(tx: &mut db::Transaction<'_>) -> DucklakeResult<()> {
+    let column_types_query = Query::select()
+        .distinct()
+        .columns(["table_id", "column_id", "column_type"])
+        .from("ducklake_column")
+        .to_owned();
+    let column_types: Vec<(i64, i64, String)> = tx.fetch_all(&column_types_query).await?;
+    let column_types: HashMap<_, _> = column_types
+        .into_iter()
+        .map(|(table_id, column_id, column_type)| ((table_id, column_id), column_type))
+        .into_group_map()
+        .into_iter()
+        .map(|(key, types)| (key, ColumnTypes::new(&types)))
+        .collect();
+
+    // Clear the bounds of files. NOTE: The query pre-filters the bounds by
+    //  `ColumnTypes::may_be_retyped`. Its subqueries are uncorrelated such that databases evaluate
+    //  them once rather than scanning the (unindexed) column table for every row.
+    let has_type = |condition: Expr| {
+        Expr::tuple([
+            Expr::col(("stats", "table_id")),
+            Expr::col(("stats", "column_id")),
+        ])
+        .in_subquery(
+            Query::select()
+                .columns(["table_id", "column_id"])
+                .from("ducklake_column")
+                .and_where(condition)
+                .to_owned(),
+        )
+    };
+    let column_type = || Expr::col("column_type");
+    let types = [FLOAT_TYPE, TIMESTAMPTZ_TYPE]
+        .into_iter()
+        .chain(TIMESTAMP_TYPES.map(|(name, _)| name));
+    let file_stats_query = Query::select()
+        .columns([
+            ("stats", "data_file_id"),
+            ("stats", "table_id"),
+            ("stats", "column_id"),
+            ("stats", "min_value"),
+            ("stats", "max_value"),
+            ("file", "mapping_id"),
+        ])
+        .from_as("ducklake_file_column_stats", "stats")
+        .join_as(
+            JoinType::InnerJoin,
+            "ducklake_data_file",
+            "file",
+            Expr::col(("file", "data_file_id")).equals(("stats", "data_file_id")),
+        )
+        .cond_where(
+            Expr::col(("stats", "min_value"))
+                .is_not_null()
+                .or(Expr::col(("stats", "max_value")).is_not_null()),
+        )
+        .cond_where(
+            has_type(column_type().eq(FLOAT_TYPE))
+                .and(has_type(column_type().ne(FLOAT_TYPE)))
+                .or(Expr::col(("file", "mapping_id"))
+                    .is_not_null()
+                    .and(has_type(column_type().is_in(types)))),
+        )
+        .to_owned();
+    #[allow(clippy::type_complexity)]
+    let file_stats: Vec<(i64, i64, i64, Option<String>, Option<String>, Option<i64>)> =
+        tx.fetch_all(&file_stats_query).await?;
+    let updates = file_stats
+        .into_iter()
+        .filter_map(|(file_id, table_id, column_id, min, max, mapping_id)| {
+            let types = &column_types[&(table_id, column_id)];
+            let is_retyped = |bound: &Option<String>| {
+                bound
+                    .as_deref()
+                    .is_some_and(|bound| types.is_retyped(bound, mapping_id.is_some()))
+            };
+            let (clear_min, clear_max) = (is_retyped(&min), is_retyped(&max));
+            (clear_min || clear_max).then(|| {
+                (
+                    [file_id.into(), column_id.into()],
+                    [
+                        min.filter(|_| !clear_min).into(),
+                        max.filter(|_| !clear_max).into(),
+                    ],
+                )
+            })
+        })
+        .collect();
+    use ducklake_file_column_stats::Column as FileColumn;
+    tx.update_rows(
+        ducklake_file_column_stats::Table,
+        [FileColumn::DataFileId, FileColumn::ColumnId],
+        [FileColumn::MinValue, FileColumn::MaxValue],
+        updates,
+        SpecVersion::V1_1,
+    )
+    .await?;
+
+    // Clear the table bounds which were merged from these bounds, they may hide larger values
+    let added_tables_query = Query::select()
+        .distinct()
+        .column("table_id")
+        .from("ducklake_data_file")
+        .and_where(Expr::col("mapping_id").is_not_null())
+        .to_owned();
+    let added_tables: Vec<(i64,)> = tx.fetch_all(&added_tables_query).await?;
+    let added_tables: HashSet<_> = added_tables.into_iter().map(|(id,)| id).collect();
+    let cleared_columns: Vec<_> = column_types
+        .iter()
+        .filter(|((table_id, _), types)| types.may_be_retyped(added_tables.contains(table_id)))
+        .map(|(&(table_id, column_id), _)| [table_id.into(), column_id.into()])
+        .collect();
+    use ducklake_table_column_stats::Column as TableColumn;
+    let null = || Value::String(None);
+    tx.update_matching_rows(
+        ducklake_table_column_stats::Table,
+        [TableColumn::TableId, TableColumn::ColumnId],
+        &cleared_columns,
+        [
+            (TableColumn::MinValue, null()),
+            (TableColumn::MaxValue, null()),
+        ],
+        Condition::all(),
+    )
+    .await
+}
+
+/// Whether the bound was written for a FLOAT value but reads differently as a DOUBLE.
+fn is_float_bound(bound: &str) -> bool {
+    let (Ok(float), Ok(double)) = (bound.parse::<f32>(), bound.parse::<f64>()) else {
+        return false;
+    };
+    // NOTE: A bound written for a FLOAT value is the shortest representation of the value.
+    let written_as_float = float.to_string().parse::<f64>() == Ok(double);
+    written_as_float && f64::from(float) != double
+}
+
+/// The number of fractional digits of the seconds of a timestamp bound.
+fn fractional_digits(bound: &str) -> usize {
+    bound.split_once('.').map_or(0, |(_, fraction)| {
+        fraction.bytes().take_while(u8::is_ascii_digit).count()
+    })
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/*                                             TESTS                                             */
+/* --------------------------------------------------------------------------------------------- */
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case("1.1", true)]
+    #[case("19.1", true)]
+    #[case("-0.1", true)]
+    #[case("0.5", false)]
+    #[case("1.100000023841858", false)]
+    #[case("1e40", false)]
+    #[case("inf", false)]
+    #[case("nan", false)]
+    #[case("abc", false)]
+    fn test_is_float_bound(#[case] bound: &str, #[case] expected: bool) {
+        assert_eq!(is_float_bound(bound), expected);
+    }
+
+    #[rstest]
+    #[case("2020-01-01 00:00:00", 0)]
+    #[case("2020-01-01 00:00:00.123", 3)]
+    #[case("2020-01-01 00:00:00.123456+00", 6)]
+    fn test_fractional_digits(#[case] bound: &str, #[case] expected: usize) {
+        assert_eq!(fractional_digits(bound), expected);
+    }
 }

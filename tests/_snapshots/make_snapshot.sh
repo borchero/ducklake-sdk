@@ -58,5 +58,5 @@ docker exec snapshot-mysql \
 docker container rm -f snapshot-mysql >/dev/null 2>&1
 
 # Stopping databases
-rm -f data_files*/
+rm -rf data_files*/ added.parquet
 echo "Done!"

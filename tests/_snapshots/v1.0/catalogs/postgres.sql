@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict y6iBGNQqU2udal8iCYPW5ZgwueZbHFVwKhwoTzF9yJwp9kMS3mtiW0pbMjCFbWi
+\restrict Sas6ByHkseU3xDuzG7mPOrvrRjqQSIuWh9TQvgvP9xteUqQfuIRXDffagwM6D5r
 
 -- Dumped from database version 18.4
 -- Dumped by pg_dump version 18.4
@@ -269,6 +269,51 @@ CREATE TABLE public.ducklake_inlined_data_2_5 (
 
 
 ALTER TABLE public.ducklake_inlined_data_2_5 OWNER TO postgres;
+
+--
+-- Name: ducklake_inlined_data_3_6; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.ducklake_inlined_data_3_6 (
+    row_id bigint,
+    begin_snapshot bigint,
+    end_snapshot bigint,
+    f real
+);
+
+
+ALTER TABLE public.ducklake_inlined_data_3_6 OWNER TO postgres;
+
+--
+-- Name: ducklake_inlined_data_3_7; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.ducklake_inlined_data_3_7 (
+    row_id bigint,
+    begin_snapshot bigint,
+    end_snapshot bigint,
+    f double precision
+);
+
+
+ALTER TABLE public.ducklake_inlined_data_3_7 OWNER TO postgres;
+
+--
+-- Name: ducklake_inlined_data_4_8; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.ducklake_inlined_data_4_8 (
+    row_id bigint,
+    begin_snapshot bigint,
+    end_snapshot bigint,
+    ts character varying,
+    tstz character varying,
+    f double precision,
+    ts_exact character varying
+);
+
+
+ALTER TABLE public.ducklake_inlined_data_4_8 OWNER TO postgres;
 
 --
 -- Name: ducklake_inlined_data_tables; Type: TABLE; Schema: public; Owner: postgres
@@ -576,6 +621,12 @@ COPY public.ducklake_column (column_id, begin_snapshot, end_snapshot, table_id, 
 3	6	\N	2	3	a	int32	\N	NULL	t	2	literal	duckdb
 4	7	8	2	4	b	int32	5	5	f	2	literal	duckdb
 4	8	\N	2	4	c	int32	\N	NULL	f	2		duckdb
+1	10	12	3	1	f	float32	\N	NULL	t	\N	literal	duckdb
+1	12	\N	3	1	f	float64	\N	NULL	t	\N	literal	duckdb
+1	13	\N	4	1	ts	timestamp_ms	\N	NULL	t	\N	literal	duckdb
+2	13	\N	4	2	tstz	timestamptz	\N	NULL	t	\N	literal	duckdb
+3	13	\N	4	3	f	float64	\N	NULL	t	\N	literal	duckdb
+4	13	\N	4	4	ts_exact	timestamp_ms	\N	NULL	t	\N	literal	duckdb
 \.
 
 
@@ -584,6 +635,7 @@ COPY public.ducklake_column (column_id, begin_snapshot, end_snapshot, table_id, 
 --
 
 COPY public.ducklake_column_mapping (mapping_id, table_id, type) FROM stdin;
+4	4	map_by_name
 \.
 
 
@@ -600,6 +652,8 @@ COPY public.ducklake_column_tag (table_id, column_id, begin_snapshot, end_snapsh
 --
 
 COPY public.ducklake_data_file (data_file_id, table_id, begin_snapshot, end_snapshot, file_order, path, path_is_relative, file_format, record_count, file_size_bytes, footer_size, row_id_start, partition_id, encryption_key, mapping_id, partial_max) FROM stdin;
+3	3	11	\N	\N	ducklake-01a253ea-685e-7ecc-bda4-1192fed82f56.parquet	t	parquet	20	272	152	0	\N	\N	\N	\N
+5	4	14	\N	\N	added.parquet	f	parquet	20	944	473	0	\N	\N	4	\N
 \.
 
 
@@ -616,6 +670,11 @@ COPY public.ducklake_delete_file (delete_file_id, table_id, begin_snapshot, end_
 --
 
 COPY public.ducklake_file_column_stats (data_file_id, table_id, column_id, column_size_bytes, value_count, null_count, min_value, max_value, contains_nan, extra_stats) FROM stdin;
+3	3	1	108	20	0	0.5	19.1	f	\N
+5	4	1	155	20	0	2020-01-01 00:00:00.123456	2020-01-01 00:00:19.123456	\N	\N
+5	4	2	51	20	0	2020-01-01 00:00:00.5+00	2020-01-01 00:00:00.5+00	\N	\N
+5	4	3	108	20	0	0.1	19.1	\N	\N
+5	4	4	51	20	0	2020-01-01 00:00:00.123	2020-01-01 00:00:00.123	\N	\N
 \.
 
 
@@ -688,6 +747,30 @@ COPY public.ducklake_inlined_data_2_5 (row_id, begin_snapshot, end_snapshot, id,
 
 
 --
+-- Data for Name: ducklake_inlined_data_3_6; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.ducklake_inlined_data_3_6 (row_id, begin_snapshot, end_snapshot, f) FROM stdin;
+\.
+
+
+--
+-- Data for Name: ducklake_inlined_data_3_7; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.ducklake_inlined_data_3_7 (row_id, begin_snapshot, end_snapshot, f) FROM stdin;
+\.
+
+
+--
+-- Data for Name: ducklake_inlined_data_4_8; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.ducklake_inlined_data_4_8 (row_id, begin_snapshot, end_snapshot, ts, tstz, f, ts_exact) FROM stdin;
+\.
+
+
+--
 -- Data for Name: ducklake_inlined_data_tables; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
@@ -697,6 +780,9 @@ COPY public.ducklake_inlined_data_tables (table_id, table_name, schema_version) 
 2	ducklake_inlined_data_2_3	3
 2	ducklake_inlined_data_2_4	4
 2	ducklake_inlined_data_2_5	5
+3	ducklake_inlined_data_3_6	6
+3	ducklake_inlined_data_3_7	7
+4	ducklake_inlined_data_4_8	8
 \.
 
 
@@ -742,6 +828,10 @@ data_inlining_row_limit	10	\N	\N
 --
 
 COPY public.ducklake_name_mapping (mapping_id, column_id, source_name, target_field_id, parent_column, is_partition) FROM stdin;
+4	0	ts	1	\N	f
+4	1	tstz	2	\N	f
+4	2	f	3	\N	f
+4	3	ts_exact	4	\N	f
 \.
 
 
@@ -766,7 +856,7 @@ COPY public.ducklake_partition_info (partition_id, table_id, begin_snapshot, end
 --
 
 COPY public.ducklake_schema (schema_id, schema_uuid, begin_snapshot, end_snapshot, schema_name, path, path_is_relative) FROM stdin;
-0	d7d6ee6d-bdcd-4f6a-a55e-70df484480b0	0	\N	main	main/	t
+0	0af3896c-fb53-4d27-ae83-b9af9d106c29	0	\N	main	main/	t
 \.
 
 
@@ -780,6 +870,9 @@ COPY public.ducklake_schema_versions (begin_snapshot, schema_version, table_id) 
 6	3	2
 7	4	2
 8	5	2
+10	6	3
+12	7	3
+13	8	4
 \.
 
 
@@ -788,16 +881,21 @@ COPY public.ducklake_schema_versions (begin_snapshot, schema_version, table_id) 
 --
 
 COPY public.ducklake_snapshot (snapshot_id, snapshot_time, schema_version, next_catalog_id, next_file_id) FROM stdin;
-0	2026-12-07 18:57:20.145057-08	0	1	0
-1	2026-12-07 18:57:20.510094-08	1	2	0
-2	2026-12-07 18:57:20.511859-08	1	2	1
-3	2026-12-07 18:57:20.523975-08	2	2	1
-4	2026-12-07 18:57:20.525619-08	2	2	2
-5	2026-12-07 18:57:20.536464-08	2	2	2
-6	2026-12-07 18:57:20.54332-08	3	3	2
-7	2026-12-07 18:57:20.544927-08	4	3	2
-8	2026-12-07 18:57:20.555537-08	5	3	2
-9	2026-12-07 18:57:20.568183-08	5	3	3
+0	2026-12-07 20:30:00.652438-08	0	1	0
+1	2026-12-07 20:30:00.719976-08	1	2	0
+2	2026-12-07 20:30:00.721473-08	1	2	1
+3	2026-12-07 20:30:00.739127-08	2	2	1
+4	2026-12-07 20:30:00.740689-08	2	2	2
+5	2026-12-07 20:30:00.750886-08	2	2	2
+6	2026-12-07 20:30:00.757217-08	3	3	2
+7	2026-12-07 20:30:00.758932-08	4	3	2
+8	2026-12-07 20:30:00.768258-08	5	3	2
+9	2026-12-07 20:30:00.777766-08	5	3	3
+10	2026-12-07 20:30:00.78936-08	6	4	3
+11	2026-12-07 20:30:00.790504-08	6	4	4
+12	2026-12-07 20:30:00.800155-08	7	4	4
+13	2026-12-07 20:30:00.810072-08	8	5	4
+14	2026-12-07 20:30:00.811465-08	8	5	6
 \.
 
 
@@ -816,6 +914,11 @@ COPY public.ducklake_snapshot_changes (snapshot_id, changes_made, author, commit
 7	altered_table:2	\N	\N	\N
 8	altered_table:2	\N	\N	\N
 9	inlined_insert:2	\N	\N	\N
+10	created_table:"main"."retyped"	\N	\N	\N
+11	inserted_into_table:3	\N	\N	\N
+12	altered_table:3	\N	\N	\N
+13	created_table:"main"."added"	\N	\N	\N
+14	inserted_into_table:4	\N	\N	\N
 \.
 
 
@@ -840,8 +943,10 @@ COPY public.ducklake_sort_info (sort_id, table_id, begin_snapshot, end_snapshot)
 --
 
 COPY public.ducklake_table (table_id, table_uuid, begin_snapshot, end_snapshot, schema_id, table_name, path, path_is_relative) FROM stdin;
-1	01a25395-907e-7d20-b527-9364a9996a70	1	\N	0	inlined	inlined/	t
-2	01a25395-909f-7ac9-96a4-04eba279b9d8	6	\N	0	nested	nested/	t
+1	01a253ea-6810-79bc-99b5-b1fdae5c78fd	1	\N	0	inlined	inlined/	t
+2	01a253ea-6835-7902-9932-5487a51d76df	6	\N	0	nested	nested/	t
+3	01a253ea-6855-708c-baa2-f623cdd768ca	10	\N	0	retyped	retyped/	t
+4	01a253ea-686a-7d3f-a98c-88fcbab34811	13	\N	0	added	added/	t
 \.
 
 
@@ -855,6 +960,11 @@ COPY public.ducklake_table_column_stats (table_id, column_id, contains_null, con
 2	1	f	\N	1	1	\N
 2	3	f	\N	1	1	\N
 2	4	f	\N	2	2	\N
+3	1	f	f	0.5	19.1	\N
+4	1	f	\N	2020-01-01 00:00:00.123456	2020-01-01 00:00:19.123456	\N
+4	2	f	\N	2020-01-01 00:00:00.5+00	2020-01-01 00:00:00.5+00	\N
+4	3	f	\N	0.1	19.1	\N
+4	4	f	\N	2020-01-01 00:00:00.123	2020-01-01 00:00:00.123	\N
 \.
 
 
@@ -865,6 +975,8 @@ COPY public.ducklake_table_column_stats (table_id, column_id, contains_null, con
 COPY public.ducklake_table_stats (table_id, record_count, next_row_id, file_size_bytes) FROM stdin;
 1	3	3	0
 2	1	1	0
+3	20	20	272
+4	20	20	944
 \.
 
 
@@ -928,5 +1040,5 @@ ALTER TABLE ONLY public.ducklake_snapshot
 -- PostgreSQL database dump complete
 --
 
-\unrestrict y6iBGNQqU2udal8iCYPW5ZgwueZbHFVwKhwoTzF9yJwp9kMS3mtiW0pbMjCFbWi
+\unrestrict Sas6ByHkseU3xDuzG7mPOrvrRjqQSIuWh9TQvgvP9xteUqQfuIRXDffagwM6D5r
 

@@ -48,7 +48,7 @@ Follow these steps to add support for a new version of the DuckLake specificatio
    sure to skip experimental options.
 7. Add a snapshot of a catalog implementing the _previous_ latest version to `tests/_snapshots` (see
    `make_snapshot.sh`, which requires a `ducklake-vX-Y` pixi environment with the matching DuckDB version) and a test
-   in `tests/unit/ducklake/test_connect.py` which verifies that the SDK upgrades the snapshot to the new version.
+   in `tests/unit/ducklake/test_upgrade.py` which verifies that the SDK upgrades the snapshot to the new version.
 
 Afterwards, work on required updates to the rest of the codebase. Behavior that differs between versions must branch
 on the catalog's version, and features that are only available for the new version must raise
