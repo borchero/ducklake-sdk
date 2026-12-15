@@ -198,7 +198,22 @@ impl IntoPhysical for NaiveTime {
     type ArrowType = i64;
 
     fn into_physical(self) -> Self::ArrowType {
-        self.num_seconds_from_midnight() as i64 * 1_000_000 + (self.nanosecond() as i64 / 1000)
+        self.into_physical_with_context(&TimeUnit::Microsecond)
+    }
+}
+
+impl IntoPhysicalWithContext for NaiveTime {
+    type ArrowType = i64;
+    type Context = TimeUnit;
+
+    fn into_physical_with_context(self, context: &Self::Context) -> Self::ArrowType {
+        let secs = self.num_seconds_from_midnight() as i64;
+        let nanos = self.nanosecond() as i64;
+        match context {
+            TimeUnit::Microsecond => secs * 1_000_000 + nanos / 1000,
+            TimeUnit::Nanosecond => secs * 1_000_000_000 + nanos,
+            _ => unreachable!(),
+        }
     }
 }
 
@@ -297,6 +312,15 @@ impl FromPhysical for DateTime<Utc> {
         let naive_datetime: NaiveDateTime =
             value.into_logical_with_context(&TimeUnit::Microsecond);
         naive_datetime.and_utc()
+    }
+}
+
+impl FromPhysicalWithContext for DateTime<Utc> {
+    type ArrowType = i64;
+    type Context = TimeUnit;
+
+    fn from_physical_with_context(value: &Self::ArrowType, context: &Self::Context) -> Self {
+        NaiveDateTime::from_physical_with_context(value, context).and_utc()
     }
 }
 

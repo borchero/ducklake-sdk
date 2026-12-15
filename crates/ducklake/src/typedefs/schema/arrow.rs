@@ -59,6 +59,7 @@ impl Column {
                 ArrowDataType::Decimal128(*precision, *scale as i8)
             }
             DataType::Time => ArrowDataType::Time64(ArrowTimeUnit::Microsecond),
+            DataType::TimeNs => ArrowDataType::Time64(ArrowTimeUnit::Nanosecond),
             DataType::TimeTz => ArrowDataType::FixedSizeBinary(8),
             DataType::Date => ArrowDataType::Date32,
             DataType::Timestamp { precision } => {
@@ -66,6 +67,9 @@ impl Column {
             }
             DataType::TimestampTz => {
                 ArrowDataType::Timestamp(ArrowTimeUnit::Microsecond, Some("UTC".into()))
+            }
+            DataType::TimestampTzNs => {
+                ArrowDataType::Timestamp(ArrowTimeUnit::Nanosecond, Some("UTC".into()))
             }
             DataType::Interval => {
                 ArrowDataType::Interval(arrow_schema::IntervalUnit::MonthDayNano)
@@ -171,9 +175,8 @@ impl Column {
                 Ok(DataType::decimal(*precision, *scale as u8))
             }
             ArrowDataType::Date32 => Ok(DataType::date()),
-            ArrowDataType::Time64(ArrowTimeUnit::Microsecond | ArrowTimeUnit::Nanosecond) => {
-                Ok(DataType::time())
-            }
+            ArrowDataType::Time64(ArrowTimeUnit::Microsecond) => Ok(DataType::time()),
+            ArrowDataType::Time64(ArrowTimeUnit::Nanosecond) => Ok(DataType::time_ns()),
             ArrowDataType::FixedSizeBinary(8)
                 if field.try_extension_type::<extension::Opaque>().is_ok() =>
             {
@@ -190,6 +193,9 @@ impl Column {
             }
             ArrowDataType::Timestamp(ArrowTimeUnit::Microsecond, Some(_)) => {
                 Ok(DataType::timestamp_tz())
+            }
+            ArrowDataType::Timestamp(ArrowTimeUnit::Nanosecond, Some(_)) => {
+                Ok(DataType::timestamp_tz_ns())
             }
             ArrowDataType::Interval(_) => Ok(DataType::interval()),
             ArrowDataType::Utf8 | ArrowDataType::LargeUtf8 | ArrowDataType::Utf8View => {
@@ -285,6 +291,22 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::time(DataType::time())]
+    #[case::time_ns(DataType::time_ns())]
+    #[case::timestamp_tz(DataType::timestamp_tz())]
+    #[case::timestamp_tz_ns(DataType::timestamp_tz_ns())]
+    fn test_temporal_arrow_field_roundtrip(#[case] dtype: DataType) {
+        // Arrange
+        let column = Column::new("t".into(), dtype);
+
+        // Act
+        let parsed = Column::try_from(&column.to_arrow_field()).unwrap();
+
+        // Assert
+        assert_eq!(parsed, column);
+    }
 
     #[test]
     fn test_variant_arrow_field_roundtrip() {

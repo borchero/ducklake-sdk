@@ -293,40 +293,105 @@ _POLARS_NULL_EXPORT_XFAIL = pytest.mark.xfail(
 
 
 @pytest.mark.requires_spec(">=1.1")
-def test_write_polars_null_types(
+@pytest.mark.parametrize(
+    ("schema", "data", "xfail_inlined"),
+    [
+        pytest.param(
+            {
+                "x": dl.Int64(),
+                "n": dl.Null(),
+                "l": dl.List(dl.Null()),
+                "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
+            },
+            {
+                "x": [1, 2],
+                "n": [None, None],
+                "l": [[None, None], None],
+                "s": [{"n": None, "i": 1}, None],
+            },
+            True,
+            id="null",
+        ),
+        pytest.param(
+            {
+                "x": dl.Int64(),
+                "t": dl.Time("nanoseconds"),
+                "tz": dl.TimestampTz("nanoseconds"),
+                "l": dl.List(dl.Time("nanoseconds")),
+                "s": dl.Struct({"tz": dl.TimestampTz("nanoseconds")}),
+            },
+            {
+                "x": [1, 2],
+                "t": [45_296_123_456_789, None],
+                "tz": [1_704_164_645_123_456_789, None],
+                "l": [[1, None], None],
+                "s": [{"tz": 7}, None],
+            },
+            False,
+            id="nanosecond",
+        ),
+    ],
+)
+def test_write_polars_v11_types(
     request: pytest.FixtureRequest,
     shared_ducklake: dl.Ducklake,
     random_table_name: str,
     data_inlining_row_limit: int,
+    schema: dict[str, dl.DataType],
+    data: dict[str, list[Any]],
+    xfail_inlined: bool,
 ) -> None:
     # Arrange
-    if data_inlining_row_limit > 0:
+    if xfail_inlined and data_inlining_row_limit > 0:
         request.applymarker(_POLARS_NULL_EXPORT_XFAIL)
-    table = shared_ducklake.create_table(
-        random_table_name,
-        {
-            "x": dl.Int64(),
-            "n": dl.Null(),
-            "l": dl.List(dl.Null()),
-            "s": dl.Struct({"n": dl.Null(), "i": dl.Int64()}),
-        },
-    )
+    table = shared_ducklake.create_table(random_table_name, schema)
     table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
-    df = pl.DataFrame(
-        {
-            "x": [1, 2],
-            "n": [None, None],
-            "l": [[None, None], None],
-            "s": [{"n": None, "i": 1}, None],
-        },
-        schema=pl.Schema(table.schema),
-    )
+    df = pl.DataFrame(data).cast(pl.Schema(table.schema))
 
     # Act
     table.write_polars(df)
 
     # Assert
     assert_frame_equal(table.read_polars().sort("x"), df)
+
+
+def test_write_polars_truncates_nanosecond_times(
+    shared_ducklake: dl.Ducklake, random_table_name: str, data_inlining_row_limit: int
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(
+        random_table_name,
+        {
+            "x": dl.Int64(),
+            "t": dl.Time(),
+            "l": dl.List(dl.Time()),
+            "s": dl.Struct({"t": dl.Time()}),
+        },
+    )
+    table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
+    schema = pl.Schema(table.schema)
+    df = pl.DataFrame(
+        {
+            "x": [1, 2],
+            "t": [45_296_123_456_789, None],
+            "l": [[1_999], None],
+            "s": [{"t": 2_999}, {"t": None}],
+        }
+    ).cast(schema)
+
+    # Act
+    table.write_polars(df)
+
+    # Assert
+    expected = pl.DataFrame(
+        {
+            "x": [1, 2],
+            "t": [45_296_123_456_000, None],
+            "l": [[1_000], None],
+            "s": [{"t": 2_000}, {"t": None}],
+        }
+    ).cast(schema)
+    assert_frame_equal(table.read_polars().sort("x"), expected)
 
 
 @pytest.mark.requires_spec(">=1.1")

@@ -49,9 +49,19 @@ pub(crate) fn find_min(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
         } => {
             aggregate!(array, Decimal128Array, min, Decimal, *scale)
         }
-        DataType::Time => arrow_match_time!(array.data_type(),
-            microsecond => aggregate!(array, Time64MicrosecondArray, min, Time, ArrowTimeUnit::Microsecond),
-            nanosecond => aggregate!(array, Time64NanosecondArray, min, Time, ArrowTimeUnit::Nanosecond)
+        DataType::Time => aggregate!(
+            array,
+            Time64MicrosecondArray,
+            min,
+            Time,
+            ArrowTimeUnit::Microsecond
+        ),
+        DataType::TimeNs => aggregate!(
+            array,
+            Time64NanosecondArray,
+            min,
+            Time,
+            ArrowTimeUnit::Nanosecond
         ),
         DataType::TimeTz => aggregate!(array, FixedSizeBinaryArray, min_fixed_size_binary, TimeTz),
         DataType::Date => aggregate!(array, Date32Array, min, Date),
@@ -62,6 +72,15 @@ pub(crate) fn find_min(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
             nanosecond => aggregate!(array, TimestampNanosecondArray, min, Timestamp, (*precision).into())
         ),
         DataType::TimestampTz => aggregate!(array, TimestampMicrosecondArray, min, TimestampTz),
+        DataType::TimestampTzNs => {
+            aggregate!(
+                array,
+                TimestampNanosecondArray,
+                min,
+                TimestampTz,
+                ArrowTimeUnit::Nanosecond
+            )
+        }
         DataType::Interval => aggregate!(array, IntervalMonthDayNanoArray, min, Interval),
         DataType::Varchar => arrow_match_varchar!(array.data_type(),
             utf8 => aggregate!(array, StringArray, min_string, Varchar),
@@ -112,9 +131,19 @@ pub(crate) fn find_max(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
         } => {
             aggregate!(array, Decimal128Array, max, Decimal, *scale)
         }
-        DataType::Time => arrow_match_time!(array.data_type(),
-            microsecond => aggregate!(array, Time64MicrosecondArray, max, Time, ArrowTimeUnit::Microsecond),
-            nanosecond => aggregate!(array, Time64NanosecondArray, max, Time, ArrowTimeUnit::Nanosecond)
+        DataType::Time => aggregate!(
+            array,
+            Time64MicrosecondArray,
+            max,
+            Time,
+            ArrowTimeUnit::Microsecond
+        ),
+        DataType::TimeNs => aggregate!(
+            array,
+            Time64NanosecondArray,
+            max,
+            Time,
+            ArrowTimeUnit::Nanosecond
         ),
         DataType::TimeTz => aggregate!(array, FixedSizeBinaryArray, max_fixed_size_binary, TimeTz),
         DataType::Date => aggregate!(array, Date32Array, max, Date),
@@ -125,6 +154,15 @@ pub(crate) fn find_max(data_type: &DataType, array: &arrow_array::ArrayRef) -> O
             nanosecond => aggregate!(array, TimestampNanosecondArray, max, Timestamp, (*precision).into())
         ),
         DataType::TimestampTz => aggregate!(array, TimestampMicrosecondArray, max, TimestampTz),
+        DataType::TimestampTzNs => {
+            aggregate!(
+                array,
+                TimestampNanosecondArray,
+                max,
+                TimestampTz,
+                ArrowTimeUnit::Nanosecond
+            )
+        }
         DataType::Interval => aggregate!(array, IntervalMonthDayNanoArray, max, Interval),
         DataType::Varchar => arrow_match_varchar!(array.data_type(),
             utf8 => aggregate!(array, StringArray, max_string, Varchar),

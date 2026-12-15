@@ -225,6 +225,51 @@ impl_array_appender_into_physical!(
     chrono::DateTime<chrono::Utc>
 );
 
+/* ----------------------------------- NANOSECOND PRECISION ------------------------------------ */
+
+// NOTE: Times with nanosecond precision are stored as text since no catalog database supports
+//  nanosecond precision natively. Timestamps with time zone are always stored as text.
+
+pub(super) struct TimeNsArrayAppender {
+    builder: arrow_builder::Time64NanosecondBuilder,
+}
+
+impl TimeNsArrayAppender {
+    pub(super) fn new() -> Self {
+        Self {
+            builder: arrow_builder::Time64NanosecondBuilder::new(),
+        }
+    }
+
+    fn append_option(&mut self, value: Option<chrono::NaiveTime>) {
+        self.builder
+            .append_option(value.map(|v| v.into_physical_with_context(&TimeUnit::Nanosecond)));
+    }
+}
+
+impl_array_appender!(TimeNsArrayAppender, decode_literal);
+
+pub(super) struct TimestampTzNsArrayAppender {
+    builder: arrow_builder::TimestampNanosecondBuilder,
+}
+
+impl TimestampTzNsArrayAppender {
+    pub(super) fn new() -> Self {
+        Self {
+            builder: arrow_builder::TimestampNanosecondBuilder::new().with_timezone("UTC"),
+        }
+    }
+
+    fn append_option(&mut self, value: Option<chrono::DateTime<chrono::Utc>>) {
+        self.builder.append_option(value.map(|v| {
+            v.naive_utc()
+                .into_physical_with_context(&TimeUnit::Nanosecond)
+        }));
+    }
+}
+
+impl_array_appender!(TimestampTzNsArrayAppender, decode_timestamp_tz);
+
 /* ------------------------------------------ VARIANT ------------------------------------------ */
 
 /// Decodes variants from their Parquet encoding, i.e. the concatenation of their metadata and

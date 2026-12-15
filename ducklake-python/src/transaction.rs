@@ -7,6 +7,7 @@ use pyo3_arrow::PyTable as ArrowPyTable;
 
 use super::error;
 use crate::conversion::Wrap;
+use crate::utils::arrow::truncate_nanosecond_times;
 use crate::utils::filepath_generator::PyDataFilePathGenerator;
 use crate::utils::runtime::block_on;
 
@@ -281,8 +282,10 @@ impl PyTransactionTable {
     }
 
     fn write_inline_data(&mut self, data: ArrowPyTable) -> PyResult<()> {
-        let table = self.table.clone();
         let (batches, _) = data.into_inner();
+        let columns: Vec<_> = self.columns()?.into_iter().map(|c| c.0).collect();
+        let batches = truncate_nanosecond_times(batches, &columns).map_err(error::into_pyerr)?;
+        let table = self.table.clone();
         self.tx()
             .write_table_inline_data(&table, batches)
             .map_err(error::into_pyerr)

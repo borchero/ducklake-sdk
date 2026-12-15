@@ -32,6 +32,7 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
         }
         DataType::Date => Box::new(DateArrayAppender::new()),
         DataType::Time => Box::new(TimeArrayAppender::new()),
+        DataType::TimeNs => Box::new(TimeNsArrayAppender::new()),
         DataType::TimeTz => Box::new(TimeTzArrayAppender::new()),
         DataType::Timestamp { precision } => match precision {
             TimestampPrecision::Seconds => Box::new(TimestampSecondArrayAppender::new()),
@@ -40,6 +41,7 @@ pub(in crate::db) fn make_array_appender<D: TypeDecoder>(
             TimestampPrecision::Nanoseconds => Box::new(TimestampNanosecondArrayAppender::new()),
         },
         DataType::TimestampTz => Box::new(TimestampTzArrayAppender::new()),
+        DataType::TimestampTzNs => Box::new(TimestampTzNsArrayAppender::new()),
         DataType::Interval => Box::new(IntervalArrayAppender::new()),
         DataType::Varchar => Box::new(StringViewArrayAppender::new()),
         DataType::Blob => Box::new(LargeBinaryArrayAppender::new()),

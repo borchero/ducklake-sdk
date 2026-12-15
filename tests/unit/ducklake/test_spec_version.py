@@ -144,10 +144,15 @@ _TYPE_OPERATIONS: dict[str, Callable[[dl.Ducklake, dl.DataType], object]] = {
 @pytest.mark.parametrize("operation", list(_TYPE_OPERATIONS))
 @pytest.mark.parametrize(
     ("dtype", "type_name"),
-    [(dl.Null(), "null"), (dl.List(dl.Null()), "list[null]")],
-    ids=["null", "null_list"],
+    [
+        (dl.Null(), "null"),
+        (dl.List(dl.Null()), "list[null]"),
+        (dl.Time("nanoseconds"), "time_ns"),
+        (dl.Struct({"a": dl.TimestampTz("nanoseconds")}), "struct[a: timestamptz_ns]"),
+    ],
+    ids=["null", "null_list", "time_ns", "timestamptz_ns_struct"],
 )
-def test_null_type_requires_v11(
+def test_type_requires_v11(
     versioned_ducklake: dl.Ducklake, operation: str, dtype: dl.DataType, type_name: str
 ) -> None:
     # Act & Assert

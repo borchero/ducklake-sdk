@@ -42,7 +42,7 @@ impl<E: TypeEncoder> LargeListArrayExtractor<E> {
 impl<E: TypeEncoder> ArrayExtractor<E> for LargeListArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
         let text = ArrayExtractor::<E>::extract_text(self, row_idx);
-        args.add(E::encode_text(text.as_deref()))
+        args.add(E::encode_text(text))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
@@ -97,7 +97,7 @@ impl<E: TypeEncoder> StructArrayExtractor<E> {
 impl<E: TypeEncoder> ArrayExtractor<E> for StructArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
         let text = ArrayExtractor::<E>::extract_text(self, row_idx);
-        args.add(E::encode_text(text.as_deref()))
+        args.add(E::encode_text(text))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }
@@ -157,7 +157,7 @@ impl<E: TypeEncoder> MapArrayExtractor<E> {
 impl<E: TypeEncoder> ArrayExtractor<E> for MapArrayExtractor<E> {
     fn extract(&self, args: &mut E::Arguments, row_idx: usize) -> DucklakeResult<()> {
         let text = ArrayExtractor::<E>::extract_text(self, row_idx);
-        args.add(E::encode_text(text.as_deref()))
+        args.add(E::encode_text(text))
             .map_err(sqlx::Error::Encode)?;
         Ok(())
     }

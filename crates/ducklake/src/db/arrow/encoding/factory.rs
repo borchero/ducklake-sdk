@@ -32,10 +32,8 @@ pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
             scale,
         } => Box::new(DecimalArrayExtractor::new(&array, scale)),
         DataType::Date => Box::new(DateArrayExtractor::new(&array)),
-        DataType::Time => arrow_match_time!(array.data_type(),
-            microsecond => Box::new(TimeMicrosecondArrayExtractor::new(&array)),
-            nanosecond => Box::new(TimeNanosecondArrayExtractor::new(&array))
-        ),
+        DataType::Time => Box::new(TimeArrayExtractor::new(&array)),
+        DataType::TimeNs => Box::new(TimeNsArrayExtractor::new(&array)),
         DataType::TimeTz => Box::new(TimeTzArrayExtractor::new(&array)),
         DataType::Timestamp { precision } => {
             use TimestampPrecision::*;
@@ -47,6 +45,7 @@ pub(in crate::db) fn make_column_encoder<E: TypeEncoder>(
             }
         }
         DataType::TimestampTz => Box::new(TimestampTzArrayExtractor::new(&array)),
+        DataType::TimestampTzNs => Box::new(TimestampTzNsArrayExtractor::new(&array)),
         DataType::Interval => Box::new(IntervalArrayExtractor::new(&array)),
         DataType::Varchar => Box::new(StringArrayExtractor::new(&array)),
         DataType::Blob => Box::new(BinaryArrayExtractor::new(&array)),

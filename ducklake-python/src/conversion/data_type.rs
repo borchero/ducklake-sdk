@@ -30,6 +30,7 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
                 let scale: u8 = ob.getattr("scale")?.extract()?;
                 DataType::Decimal { precision, scale }
             }
+            "Time" if is_nanosecond(ob)? => DataType::TimeNs,
             "Time" => DataType::Time,
             "TimeTz" => DataType::TimeTz,
             "Date" => DataType::Date,
@@ -49,6 +50,7 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
                 };
                 DataType::Timestamp { precision }
             }
+            "TimestampTz" if is_nanosecond(ob)? => DataType::TimestampTzNs,
             "TimestampTz" => DataType::TimestampTz,
             "Interval" => DataType::Interval,
             "Varchar" => DataType::Varchar,
@@ -82,6 +84,15 @@ impl FromPyObject<'_, '_> for Wrap<DataType> {
     }
 }
 
+/// Whether a `Time` or `TimestampTz` data type has nanosecond rather than microsecond precision.
+fn is_nanosecond(ob: Borrowed<'_, '_, PyAny>) -> PyResult<bool> {
+    let precision: PyBackedStr = ob.getattr("precision")?.extract()?;
+    match &*precision {
+        "nanoseconds" => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 impl<'py> IntoPyObject<'py> for Wrap<DataType> {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
@@ -107,7 +118,8 @@ impl<'py> IntoPyObject<'py> for Wrap<DataType> {
             DataType::Decimal { precision, scale } => {
                 dl.getattr("Decimal")?.call1((*precision, *scale))
             }
-            DataType::Time => dl.getattr("Time")?.call0(),
+            DataType::Time => dl.getattr("Time")?.call1(("microseconds",)),
+            DataType::TimeNs => dl.getattr("Time")?.call1(("nanoseconds",)),
             DataType::TimeTz => dl.getattr("TimeTz")?.call0(),
             DataType::Date => dl.getattr("Date")?.call0(),
             DataType::Timestamp { precision } => {
@@ -119,7 +131,8 @@ impl<'py> IntoPyObject<'py> for Wrap<DataType> {
                 };
                 dl.getattr("Timestamp")?.call1((precision_str,))
             }
-            DataType::TimestampTz => dl.getattr("TimestampTz")?.call0(),
+            DataType::TimestampTz => dl.getattr("TimestampTz")?.call1(("microseconds",)),
+            DataType::TimestampTzNs => dl.getattr("TimestampTz")?.call1(("nanoseconds",)),
             DataType::Interval => dl.getattr("Interval")?.call0(),
             DataType::Varchar => dl.getattr("Varchar")?.call0(),
             DataType::Blob => dl.getattr("Blob")?.call0(),

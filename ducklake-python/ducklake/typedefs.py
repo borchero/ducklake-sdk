@@ -243,6 +243,7 @@ class Column:
 
 # ------------------------------------------ DATA TYPES ----------------------------------------- #
 
+TimePrecision = Literal["microseconds", "nanoseconds"]
 TimestampPrecision = Literal["seconds", "milliseconds", "microseconds", "nanoseconds"]
 
 
@@ -338,7 +339,24 @@ class Decimal(DataType):
 
 
 class Time(DataType):
-    """Time of day data type without timezone."""
+    """Time of day data type without timezone.
+
+    Note:
+        Nanosecond precision requires catalogs implementing DuckLake v1.1.
+    """
+
+    precision: TimePrecision
+
+    def __init__(self, precision: TimePrecision = "microseconds") -> None:
+        self.precision = precision
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Time):
+            return False
+        return self.precision == other.precision
+
+    def __repr__(self) -> str:
+        return f"time({self.precision})"
 
 
 class TimeTz(DataType):
@@ -351,6 +369,8 @@ class Date(DataType):
 
 class Timestamp(DataType):
     """Timestamp data type without timezone."""
+
+    precision: TimestampPrecision
 
     def __init__(self, precision: TimestampPrecision = "microseconds") -> None:
         self.precision = precision
@@ -365,7 +385,24 @@ class Timestamp(DataType):
 
 
 class TimestampTz(DataType):
-    """Timestamp data type with timezone."""
+    """Timestamp data type with timezone.
+
+    Note:
+        Nanosecond precision requires catalogs implementing DuckLake v1.1.
+    """
+
+    precision: TimePrecision
+
+    def __init__(self, precision: TimePrecision = "microseconds") -> None:
+        self.precision = precision
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, TimestampTz):
+            return False
+        return self.precision == other.precision
+
+    def __repr__(self) -> str:
+        return f"timestamptz({self.precision})"
 
 
 class Interval(DataType):
