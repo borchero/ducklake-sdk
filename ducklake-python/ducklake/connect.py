@@ -24,6 +24,7 @@ def create(
     storage_options: dict[str, str] | None = None,
     time_zone: str = "UTC",
     database_options: DatabaseOptions | None = None,
+    _spec_version: str | None = None,
 ) -> Ducklake:
     """Create a new DuckLake by initializing a new catalog database.
 
@@ -62,6 +63,7 @@ def create(
         time_zone,
         database_options if database_options is not None else {},
         encrypted,
+        _spec_version,
     )
     return Ducklake._from_pyducklake(pyducklake, connection_args, storage_option_set)
 

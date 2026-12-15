@@ -18,12 +18,15 @@ def reference_catalog_url(catalog: str, tmp_path: Path) -> Iterator[str]:
 
 @pytest.fixture()
 def reference_duckdb_connection(
-    reference_catalog_url: str, storage: str, tmp_path: Path
+    reference_catalog_url: str, storage: str, spec_version: str, tmp_path: Path
 ) -> Iterator[duckdb.DuckDBPyConnection]:
     with make_storage_path(storage, tmp_path) as storage_path:
         args = _sanitize_url(reference_catalog_url)
         conn = _make_duckdb_connection(
-            args, data_path=storage_path, storage_options=StorageOptionSet()
+            args,
+            data_path=storage_path,
+            storage_options=StorageOptionSet(),
+            attach_options=[f"DUCKLAKE_VERSION '{spec_version}'"],
         )
         yield conn
         conn.execute("USE memory")

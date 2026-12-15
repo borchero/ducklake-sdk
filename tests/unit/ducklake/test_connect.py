@@ -5,33 +5,46 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
 
+import polars as pl
 import pytest
 import sqlalchemy as sa
-from _testutils import assert_ducklake_catalogs_equal, make_catalog_url, make_storage_path
+from _testutils import (
+    assert_ducklake_catalogs_equal,
+    make_catalog_url,
+    make_storage_path,
+)
+from polars.testing import assert_frame_equal
 
 import ducklake as dl
 import ducklake.exceptions as dlexc
 from ducklake.connect import _sanitize_url
+from ducklake.ducklake import _make_duckdb_connection
 
 
-def test_create_connect(catalog_url: str, storage_path: str) -> None:
+def test_create_connect(catalog_url: str, storage_path: str, spec_version: str) -> None:
     # Act & Assert
-    dl.create(catalog_url, data_path=storage_path)
+    dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version)
     dl.connect(catalog_url)
 
 
-def test_create_connect_sqlalchemy_url(catalog_url: str, storage_path: str) -> None:
+def test_create_connect_sqlalchemy_url(
+    catalog_url: str, storage_path: str, spec_version: str
+) -> None:
     # Arrange
     sa_url = sa.make_url(catalog_url)
 
     # Act & Assert
-    dl.create(sa_url, data_path=storage_path)
+    dl.create(sa_url, data_path=storage_path, _spec_version=spec_version)
     dl.connect(sa_url)
 
 
-def test_connection_time_zone_is_not_persisted(catalog_url: str, storage_path: str) -> None:
+def test_connection_time_zone_is_not_persisted(
+    catalog_url: str, storage_path: str, spec_version: str
+) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=storage_path, time_zone="Europe/Berlin") as created:
+    with dl.create(
+        catalog_url, data_path=storage_path, time_zone="Europe/Berlin", _spec_version=spec_version
+    ) as created:
         # Act
         readonly = created.readonly()
         with (
@@ -46,20 +59,22 @@ def test_connection_time_zone_is_not_persisted(catalog_url: str, storage_path: s
 
 
 def test_invalid_connection_time_zone_fails_before_creation(
-    catalog_url: str, storage_path: str
+    catalog_url: str, storage_path: str, spec_version: str
 ) -> None:
     # Act & Assert
     with pytest.raises(ValueError, match="invalid time zone 'invalid'"):
-        dl.create(catalog_url, data_path=storage_path, time_zone="invalid")
+        dl.create(
+            catalog_url, data_path=storage_path, time_zone="invalid", _spec_version=spec_version
+        )
 
 
-def test_fail_recreate(catalog_url: str, storage_path: str) -> None:
+def test_fail_recreate(catalog_url: str, storage_path: str, spec_version: str) -> None:
     # Arrange
-    dl.create(catalog_url, data_path=storage_path)
+    dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version)
 
     # Act & Assert
     with pytest.raises(dlexc.AlreadyInitializedError):
-        dl.create(catalog_url, data_path=storage_path)
+        dl.create(catalog_url, data_path=storage_path, _spec_version=spec_version)
 
 
 def test_fail_connect_when_not_created(catalog_url: str) -> None:
@@ -94,7 +109,7 @@ def test_ducklake_repr(url: str, expected: str) -> None:
     assert actual == expected
 
 
-def test_data_path(catalog: str, tmp_path: Path) -> None:
+def test_data_path(catalog: str, spec_version: str, tmp_path: Path) -> None:
     # The data path is normalized on creation into a directory, which is only deterministic for a
     # known local path, so this assertion is restricted to the SQLite catalog.
     if catalog != "sqlite":
@@ -105,7 +120,7 @@ def test_data_path(catalog: str, tmp_path: Path) -> None:
     data_path = tmp_path / "data"
 
     # Act
-    with dl.create(catalog_url, data_path=str(data_path)) as lake:
+    with dl.create(catalog_url, data_path=str(data_path), _spec_version=spec_version) as lake:
         # Assert
         assert lake.metadata["data_path"] == f"{data_path.as_posix()}/"
 
@@ -260,6 +275,44 @@ def test_upgrade_v04(catalog: str, catalog_url: str, catalog_latest: str) -> Non
     with dl.connect(catalog_url, upgrade=True):
         # Assert
         assert_ducklake_catalogs_equal(catalog_latest, catalog_url)
+
+
+@pytest.mark.differential
+def test_upgrade_v10(catalog: str, catalog_url: str, tmp_path: Path) -> None:
+    # Arrange
+    _load_snapshot(catalog, catalog_url, version="v1.0")
+    with make_catalog_url(catalog, tmp_path) as reference_url:
+        _load_snapshot(catalog, reference_url, version="v1.0")
+
+        # Act
+        with dl.connect(catalog_url, upgrade=True) as ducklake:
+            inlined = ducklake.table("inlined").read_polars()
+            nested = ducklake.table("nested").read_polars()
+        reference = _make_duckdb_connection(
+            _sanitize_url(reference_url), attach_options=["AUTOMATIC_MIGRATION"]
+        )
+        reference.close()
+
+        # Assert
+        assert_ducklake_catalogs_equal(
+            reference_url,
+            catalog_url,
+            # NOTE: SQLite has no boolean type: DuckDB uses `BOOLEAN` when adding columns in
+            #  migrations but `BIGINT` when creating new catalogs (which the SDK does for both).
+            ignored_column_types=(
+                dict.fromkeys(
+                    ["ducklake_file_column_stats", "ducklake_table_column_stats"],
+                    ["min_is_exact", "max_is_exact"],
+                )
+                if catalog == "sqlite"
+                else None
+            ),
+        )
+    assert_frame_equal(
+        inlined.sort("id"),
+        pl.DataFrame({"id": [1, 3], "name": ["a", "c"], "value": [None, 1.5]}),
+    )
+    assert nested.to_dicts() == [{"id": 1, "s": {"a": 1, "c": 2}}]
 
 
 # -------------------------------------------- UTILS -------------------------------------------- #

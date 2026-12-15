@@ -12,6 +12,7 @@ pub(super) struct CommitDataFile {
     pub num_rows: usize,
     pub file_size_bytes: Option<usize>,
     pub footer_size_bytes: Option<usize>,
+    pub num_row_groups: Option<usize>,
     pub column_stats: HashMap<ColumnRef, FileColumnStats>,
     pub delete_files: Vec<CommitDeleteFile>,
     pub inline_deletes: Vec<i64>,
@@ -25,6 +26,7 @@ pub(super) struct CommitDeleteFile {
     pub num_deletes: usize,
     pub file_size_bytes: Option<usize>,
     pub footer_size_bytes: Option<usize>,
+    pub num_row_groups: Option<usize>,
 }
 
 pub(crate) struct TransferDataFile {

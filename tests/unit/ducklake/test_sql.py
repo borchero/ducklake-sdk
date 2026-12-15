@@ -116,10 +116,12 @@ def test_execute_sql_delete_readonly(
 
 
 def test_scan_duckdb_uses_connection_time_zone(
-    catalog_url: str, storage_path: str, random_table_name: str
+    catalog_url: str, storage_path: str, spec_version: str, random_table_name: str
 ) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=storage_path, time_zone="Europe/Berlin") as ducklake:
+    with dl.create(
+        catalog_url, data_path=storage_path, time_zone="Europe/Berlin", _spec_version=spec_version
+    ) as ducklake:
         table = ducklake.create_table(random_table_name, {"x": dl.TimestampTz()})
         series = pl.Series(
             [dt.datetime(2024, 7, 1, 12, tzinfo=dt.timezone.utc)],
@@ -128,7 +130,7 @@ def test_scan_duckdb_uses_connection_time_zone(
         table.sink_polars(pl.LazyFrame({"x": series}))
 
         # Act
-        result = table.scan_duckdb().project("x::VARCHAR").fetchone()
+        result = table.scan_duckdb().project("x::VARCHAR").fetchall()
 
         # Assert
-        assert result == ("2024-07-01 14:00:00+02",)
+        assert result == [("2024-07-01 14:00:00+02",)]

@@ -111,6 +111,7 @@ pub(crate) async fn read_file_statistics(
         num_rows: metadata.file_metadata().num_rows() as usize,
         file_size_bytes: Some(file_meta.size as usize),
         footer_size_bytes: reader.footer_size(),
+        num_row_groups: Some(metadata.num_row_groups()),
         column_stats,
     };
     Ok((statistics, (!all_fields_have_ids).then_some(arrow_schema)))

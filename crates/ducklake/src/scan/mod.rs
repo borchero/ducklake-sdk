@@ -17,17 +17,27 @@ pub(crate) struct TableTransferScan {
 
 pub(crate) async fn scan_table(
     pool: &db::Pool,
+    spec_version: SpecVersion,
     table_id: i64,
     snapshot: Arc<Snapshot>,
     snapshot_cache: &SnapshotCache,
     data_path: &io::DucklakePath,
 ) -> DucklakeResult<crate::ScanResult> {
-    let scan = scan_table_inner(pool, table_id, snapshot, snapshot_cache, data_path).await?;
+    let scan = scan_table_inner(
+        pool,
+        spec_version,
+        table_id,
+        snapshot,
+        snapshot_cache,
+        data_path,
+    )
+    .await?;
     Ok(scan.result)
 }
 
 pub(crate) async fn scan_table_for_transfer(
     pool: &db::Pool,
+    spec_version: SpecVersion,
     table_id: i64,
     snapshot: Arc<Snapshot>,
     snapshot_cache: &SnapshotCache,
@@ -36,7 +46,14 @@ pub(crate) async fn scan_table_for_transfer(
     let current_partition_id = snapshot.catalog().await?.table(table_id)?.partition_id();
     let partition_values_query = queries::build_partition_values_query(table_id);
     let (scan, fetched_partition_values): (_, Vec<DucklakeFilePartitionValue>) = tokio::try_join!(
-        scan_table_inner(pool, table_id, snapshot, snapshot_cache, data_path),
+        scan_table_inner(
+            pool,
+            spec_version,
+            table_id,
+            snapshot,
+            snapshot_cache,
+            data_path
+        ),
         pool.fetch_all(&partition_values_query),
     )?;
 
@@ -85,6 +102,7 @@ struct TableScan {
 
 async fn scan_table_inner(
     pool: &db::Pool,
+    spec_version: SpecVersion,
     table_id: i64,
     snapshot: Arc<Snapshot>,
     snapshot_cache: &SnapshotCache,
@@ -153,6 +171,7 @@ async fn scan_table_inner(
                         &table.table_name,
                         schema.columns.keys(),
                         snapshot_id,
+                        spec_version,
                     );
                     let batch = pool.fetch_all_arrow(&query, &schema.to_arrow()).await?;
                     io::arrow::schema::match_to_schema(

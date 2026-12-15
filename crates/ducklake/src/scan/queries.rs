@@ -87,16 +87,16 @@ pub(super) fn build_inlined_data_query<'a>(
     table_name: &str,
     columns: impl Iterator<Item = &'a String>,
     snapshot_id: i64,
+    version: SpecVersion,
 ) -> SelectStatement {
+    use ducklake_inlined_data::Column::*;
+
+    let column = |column| Expr::col(DucklakeInlinedData::column_name(column, version));
     Query::select()
         .columns(columns.map(|c| c.to_string()).collect::<Vec<_>>())
         .from(table_name.to_string())
-        .filter_for_snapshot(
-            Expr::col("begin_snapshot"),
-            Expr::col("end_snapshot"),
-            snapshot_id,
-        )
-        .order_by("row_id", Order::Asc)
+        .filter_for_snapshot(column(BeginSnapshot), column(EndSnapshot), snapshot_id)
+        .order_by_expr(column(RowId), Order::Asc)
         .to_owned()
 }
 

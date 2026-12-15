@@ -21,6 +21,7 @@ pub(crate) fn create_schema<'a>(
         schema_name: name.to_owned(),
         path: path.to_string(),
         path_is_relative: path.is_relative(),
+        parent_schema_id: None,
     };
     changes.new_schemas.push(schema);
 

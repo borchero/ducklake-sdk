@@ -990,6 +990,7 @@ def _make_duckdb_connection(
     storage_options: StorageOptionSet | None = None,
     readonly: bool = False,
     time_zone: str = "UTC",
+    attach_options: Sequence[str] = (),
 ) -> duckdb.DuckDBPyConnection:
     import duckdb
 
@@ -1004,6 +1005,7 @@ def _make_duckdb_connection(
         options.append(f"DATA_PATH '{data_path}'")
     if readonly:
         options.append("READ_ONLY")
+    options.extend(attach_options)
     init_options = f"({', '.join(options)})" if options else ""
 
     # Attach based on the URL

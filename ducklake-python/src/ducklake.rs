@@ -20,6 +20,8 @@ pub struct PyDucklake(Ducklake);
 /* ------------------------------------------ CONNECT ------------------------------------------ */
 
 #[pyfunction]
+#[pyo3(signature = (url, data_path, storage_options, time_zone, database_options, encrypted, spec_version=None))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create(
     py: Python,
     url: &str,
@@ -28,13 +30,19 @@ pub(crate) fn create(
     time_zone: &str,
     database_options: Wrap<DatabaseOptions>,
     encrypted: bool,
+    spec_version: Option<&str>,
 ) -> PyResult<PyDucklake> {
-    let options = CreateOptions::new(url, data_path)
+    let mut options = CreateOptions::new(url, data_path)
         .with_encrypted(encrypted)
         .with_storage_options(storage_options)
         .with_database_options(database_options.0)
         .with_time_zone(time_zone)
         .map_err(error::into_pyerr)?;
+    if let Some(spec_version) = spec_version {
+        options = options
+            .with_spec_version(spec_version)
+            .map_err(error::into_pyerr)?;
+    }
     let ducklake = block_on(py, Ducklake::create(options)).map_err(error::into_pyerr)?;
     Ok(PyDucklake(ducklake))
 }

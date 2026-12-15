@@ -55,20 +55,24 @@ impl Transaction<'_> {
         .await
     }
 
-    /// Update rows identified by non-null keys with different values for each row.
-    pub(crate) async fn update_rows<C: IntoIden + Copy, const K: usize, const V: usize>(
+    /// Update rows identified by non-null keys with different values for each row. Columns that
+    /// do not exist in the provided version of the DuckLake specification are skipped.
+    pub(crate) async fn update_rows<C: IntoIden + EntityColumn, const K: usize, const V: usize>(
         &mut self,
         table: impl IntoTableRef,
         keys: [C; K],
         columns: [C; V],
         rows: Vec<([Value; K], [Value; V])>,
+        spec_version: SpecVersion,
     ) -> DucklakeResult<()> {
         let table = table.into_table_ref();
         self.execute_batches(&rows, self.dialect().max_rows_per_key_batch(K), |rows| {
             let mut query = Query::update();
             query.table(table.clone());
             for (index, column) in columns.iter().enumerate() {
-                query.value(*column, replacement_value(&keys, rows, index, *column));
+                if column.since() <= spec_version {
+                    query.value(*column, replacement_value(&keys, rows, index, *column));
+                }
             }
             query.cond_where(matching_rows(&keys, rows.iter().map(|(keys, _)| keys)));
             query
@@ -382,6 +386,7 @@ mod tests {
                 ([1_i64.into()], ["first".into()]),
                 ([0_i64.into()], ["second".into()]),
             ],
+            SpecVersion::LATEST,
         )
         .await
         .unwrap();
@@ -486,6 +491,7 @@ mod tests {
             [Column::ObjectId],
             [Column::Value],
             Vec::new(),
+            SpecVersion::LATEST,
         )
         .await
         .unwrap();

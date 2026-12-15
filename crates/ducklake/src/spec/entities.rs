@@ -1,5 +1,8 @@
 use ducklake_macros::ducklake_table;
+use sea_query::Iden;
+use strum::IntoEnumIterator;
 
+use super::{INLINED_COLUMN_PREFIX, SpecVersion};
 use crate::db::{UtcDateTime, UuidText, sea_query_ext};
 
 /// This table describes the columns that are part of a table, including their types, default
@@ -61,6 +64,8 @@ pub(crate) struct DucklakeDataFile {
     pub encryption_key: Option<String>,
     pub mapping_id: Option<i64>,
     pub partial_max: Option<i64>,
+    #[since = "1.1"]
+    pub row_group_count: Option<i64>,
 }
 
 /// Delete files contains the row ids of rows that are deleted. Each data file will have its own
@@ -81,6 +86,8 @@ pub(crate) struct DucklakeDeleteFile {
     pub footer_size: Option<i64>,
     pub encryption_key: Option<String>,
     pub partial_max: Option<i64>,
+    #[since = "1.1"]
+    pub row_group_count: Option<i64>,
 }
 
 /// This table contains column-level statistics for a single data file.
@@ -96,6 +103,10 @@ pub(crate) struct DucklakeFileColumnStats {
     pub max_value: Option<String>,
     pub contains_nan: Option<bool>,
     pub extra_stats: Option<String>,
+    #[since = "1.1"]
+    pub min_is_exact: Option<bool>,
+    #[since = "1.1"]
+    pub max_is_exact: Option<bool>,
 }
 
 /// Files that are no longer part of any snapshot are scheduled for deletion.
@@ -179,6 +190,8 @@ pub(crate) struct DucklakeSchema {
     pub schema_name: String,
     pub path: String,
     pub path_is_relative: bool,
+    #[since = "1.1"]
+    pub parent_schema_id: Option<i64>,
 }
 
 /// This table contains the schema versions for a range of snapshots. It is necessary to compact
@@ -235,6 +248,10 @@ pub(crate) struct DucklakeTableColumnStats {
     pub min_value: Option<String>,
     pub max_value: Option<String>,
     pub extra_stats: Option<String>,
+    #[since = "1.1"]
+    pub min_is_exact: Option<bool>,
+    #[since = "1.1"]
+    pub max_is_exact: Option<bool>,
 }
 
 /// This table contains table-level statistics.
@@ -343,6 +360,17 @@ pub(crate) struct DucklakeView {
     pub column_aliases: Option<String>,
 }
 
+/// View columns can also have tags, which are defined in this table.
+#[ducklake_table(since = "1.1")]
+pub(crate) struct DucklakeViewColumnTag {
+    pub view_id: i64,
+    pub column_name: String,
+    pub begin_snapshot: i64,
+    pub end_snapshot: Option<i64>,
+    pub key: String,
+    pub value: String,
+}
+
 /* ------------------------------------------- UTILS ------------------------------------------- */
 
 /// Meta-table that can be created on demand for every table in the DuckLake to store inline
@@ -373,5 +401,26 @@ pub(crate) struct DucklakeInlinedData {
 impl DucklakeInlinedData {
     pub(crate) fn table_name(table_id: i64, schema_version: i64) -> String {
         format!("ducklake_inlined_data_{}_{}", table_id, schema_version)
+    }
+
+    /// The name of the provided column in inlined data tables of catalogs.
+    pub(crate) fn column_name(
+        column: ducklake_inlined_data::Column,
+        version: SpecVersion,
+    ) -> String {
+        if version >= SpecVersion::V1_1 {
+            format!("{INLINED_COLUMN_PREFIX}{}", column.to_string())
+        } else {
+            column.to_string()
+        }
+    }
+
+    pub(crate) fn is_reserved_column_name(name: &str, version: SpecVersion) -> bool {
+        let name = name.to_lowercase();
+        if version >= SpecVersion::V1_1 {
+            name.starts_with(INLINED_COLUMN_PREFIX)
+        } else {
+            ducklake_inlined_data::Column::iter().any(|column| column.to_string() == name)
+        }
     }
 }

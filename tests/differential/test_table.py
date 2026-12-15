@@ -45,7 +45,12 @@ def test_match_reference_table_creation(
     ],
     ids=["variant", "geometry", "geometry_list", "geometry_struct", "geometry_map"],
 )
-def metadata_type(request: pytest.FixtureRequest) -> tuple[dl.DataType, str, str]:
+def metadata_type(
+    request: pytest.FixtureRequest, spec_version: str
+) -> tuple[dl.DataType, str, str]:
+    if isinstance(request.param[0], dl.Variant) and spec_version != "1.0":
+        reason = "Inlining of VARIANT columns is not yet supported."
+        request.applymarker(pytest.mark.xfail(reason=reason, strict=True))
     return request.param
 
 

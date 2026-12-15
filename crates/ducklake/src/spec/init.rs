@@ -64,6 +64,7 @@ pub(crate) async fn init_catalog(
             DucklakeSortInfo,
             DucklakeSortExpression,
             DucklakeFileVariantStats,
+            DucklakeViewColumnTag,
         ]
     );
 
@@ -126,6 +127,7 @@ async fn populate(
             end_snapshot: None,
             path: "main/".to_string(),
             path_is_relative: true,
+            parent_schema_id: None,
         },
         spec_version,
     )

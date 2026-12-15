@@ -9,7 +9,20 @@ import ducklake as dl
 
 
 @pytest.mark.differential
-@pytest.mark.parametrize("directory", ["", "part=a%20b"], ids=["plain", "hive_partition"])
+@pytest.mark.parametrize(
+    "directory",
+    [
+        pytest.param(
+            "",
+            id="plain",
+            marks=pytest.mark.xfail(
+                reason="Statistics of columns missing from a file are not yet recorded.",
+                strict=True,
+            ),
+        ),
+        pytest.param("part=a%20b", id="hive_partition"),
+    ],
+)
 def test_match_reference_add_data_files(
     ducklake: dl.Ducklake,
     catalog_url: str,

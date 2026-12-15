@@ -289,6 +289,7 @@ impl Table {
             .data_path(&self.conn.metadata().data_path());
         scan::scan_table(
             self.conn.pool(),
+            self.conn.spec_version(),
             self.id,
             snapshot,
             self.conn.snapshot_cache(),

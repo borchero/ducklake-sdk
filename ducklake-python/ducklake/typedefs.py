@@ -637,11 +637,13 @@ class DataFileStatistics:
         *,
         file_size_bytes: int | None = None,
         footer_size_bytes: int | None = None,
+        num_row_groups: int | None = None,
         column_stats: Mapping[int, ColumnStats] | None = None,
     ) -> None:
         self.num_rows = num_rows
         self.file_size_bytes = file_size_bytes
         self.footer_size_bytes = footer_size_bytes
+        self.num_row_groups = num_row_groups
         self.column_stats = dict(column_stats) if column_stats else {}
 
     def __repr__(self) -> str:
@@ -650,6 +652,7 @@ class DataFileStatistics:
             f"num_rows={self.num_rows}, "
             f"file_size_bytes={self.file_size_bytes}, "
             f"footer_size_bytes={self.footer_size_bytes}, "
+            f"num_row_groups={self.num_row_groups}, "
             f"column_stats={self.column_stats})"
         )
 
@@ -692,6 +695,7 @@ class DeleteFile:
         *,
         file_size_bytes: int | None = None,
         footer_size_bytes: int | None = None,
+        num_row_groups: int | None = None,
         encryption_key: str | None = None,
     ) -> None:
         self.path = path
@@ -699,13 +703,15 @@ class DeleteFile:
         self.num_deletes = num_deletes
         self.file_size_bytes = file_size_bytes
         self.footer_size_bytes = footer_size_bytes
+        self.num_row_groups = num_row_groups
 
     def __repr__(self) -> str:
         return (
             f"DeleteFile(path={self.path!r}, "
             f"num_deletes={self.num_deletes}, "
             f"file_size_bytes={self.file_size_bytes}, "
-            f"footer_size_bytes={self.footer_size_bytes})"
+            f"footer_size_bytes={self.footer_size_bytes}, "
+            f"num_row_groups={self.num_row_groups})"
         )
 
 

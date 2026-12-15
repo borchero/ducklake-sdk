@@ -41,6 +41,7 @@ def test_macro_lifecycle(
         shared_ducklake.get_macro(random_macro_name, macro_type=macro_type)
 
 
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_create_overloaded_macro(shared_ducklake: dl.Ducklake, random_macro_name: str) -> None:
     # Arrange
     connection = shared_ducklake._duckdb_connection
@@ -127,6 +128,7 @@ def test_delete_schema_cascade_deletes_macro(
     assert macro_schema not in shared_ducklake.list_schemas()
 
 
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_scalar_and_table_macros_with_same_name_are_independent(
     shared_ducklake: dl.Ducklake, random_macro_name: str
 ) -> None:
@@ -155,6 +157,7 @@ def test_scalar_and_table_macros_with_same_name_are_independent(
     assert table_result == [(42,)]
 
 
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_sdk_loads_duckdb_scalar_and_table_macros_with_same_name(
     shared_ducklake: dl.Ducklake, random_macro_name: str
 ) -> None:
@@ -193,14 +196,26 @@ def test_macro_time_travel(ducklake: dl.Ducklake, random_macro_name: str) -> Non
             "(x BIGINT) AS x + 1",
             dl.MacroImplementation("(x + 1)", [dl.MacroParameter("x", data_type="int64")]),
         ),
-        (
+        pytest.param(
             "(x := [1, 2]) AS x",
             dl.MacroImplementation(
-                "x", [dl.MacroParameter("x", default_value="[1, 2]", default_value_type="list")]
+                "x",
+                [
+                    dl.MacroParameter(
+                        "x",
+                        default_value='"system".main.list_value(1, 2)',
+                        default_value_type="expression",
+                    )
+                ],
+            ),
+            marks=pytest.mark.skip_config(
+                spec_version="1.0",
+                reason="DuckDB does not support non-scalar defaults for v1.0 catalogs.",
             ),
         ),
     ],
 )
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_sdk_can_read_duckdb_macro(
     ducklake: dl.Ducklake,
     random_macro_name: str,
@@ -304,6 +319,7 @@ def test_polars_macro_resolution_is_case_insensitive_and_falls_back_to_main(
         ("0", "decimal(2,2)", Decimal("0")),
     ],
 )
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_macro_defaults_match_duckdb_and_polars(
     shared_ducklake: dl.Ducklake,
     create_default_macro: Callable[[str, str], dl.Macro],
@@ -318,7 +334,7 @@ def test_macro_defaults_match_duckdb_and_polars(
     view = shared_ducklake.create_view(random_view_name, f"SELECT {random_macro_name}()")
 
     # Act
-    duckdb_result = shared_ducklake._duckdb_connection.execute(f"SELECT * FROM {view.name}").pl()
+    duckdb_result = shared_ducklake._duckdb_connection.sql(f"SELECT * FROM {view.name}").pl()
     polars_result = view.read_polars()
 
     # Assert
@@ -327,6 +343,7 @@ def test_macro_defaults_match_duckdb_and_polars(
 
 
 @pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_polars_macro_preserves_column_name(
     shared_ducklake: dl.Ducklake,
     random_macro_name: str,
@@ -342,12 +359,13 @@ def test_polars_macro_preserves_column_name(
 
     # Act
     actual = view.read_polars()
-    expected = shared_ducklake._duckdb_connection.execute(f"SELECT * FROM {view.name}").pl()
+    expected = shared_ducklake._duckdb_connection.sql(f"SELECT * FROM {view.name}").pl()
 
     # Assert
     assert_frame_equal(actual, expected)
 
 
+@pytest.mark.skip_config(catalog="mysql", reason="The DuckDB MySQL connector is unreliable.")
 def test_macro_blob_defaults(
     shared_ducklake: dl.Ducklake,
     create_default_macro: Callable[[str, str], dl.Macro],

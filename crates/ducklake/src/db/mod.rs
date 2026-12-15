@@ -430,6 +430,28 @@ impl Transaction<'_> {
         Ok(())
     }
 
+    /// The names of the columns of the provided table in the order of their definition. The
+    /// result is empty if the table does not exist.
+    pub(crate) async fn column_names(&mut self, table_name: &str) -> DucklakeResult<Vec<String>> {
+        let sql = match self.dialect() {
+            #[cfg(feature = "postgres")]
+            Dialect::Postgres => {
+                "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position"
+            }
+            #[cfg(feature = "mysql")]
+            Dialect::MySql => {
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position"
+            }
+            #[cfg(feature = "sqlite")]
+            Dialect::Sqlite => "SELECT name FROM pragma_table_info(?) ORDER BY cid",
+        };
+        log_sql(sql, None);
+        let columns: Vec<(String,)> = dispatch_tx!(self, tx => {
+            sqlx::query_as(sql).bind(table_name).fetch_all(&mut **tx).await?
+        });
+        Ok(columns.into_iter().map(|(name,)| name).collect())
+    }
+
     pub(crate) async fn fetch_one<O>(&mut self, query: &impl SqlConvertible) -> DucklakeResult<O>
     where
         O: RowType,

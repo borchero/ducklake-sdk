@@ -19,6 +19,7 @@ fn statistics_into_pyobject<'py>(
     let stats_kwargs = PyDict::new(py);
     stats_kwargs.set_item("file_size_bytes", statistics.file_size_bytes)?;
     stats_kwargs.set_item("footer_size_bytes", statistics.footer_size_bytes)?;
+    stats_kwargs.set_item("num_row_groups", statistics.num_row_groups)?;
     let column_stats = PyDict::new(py);
     for (field_id, stats) in statistics.column_stats {
         column_stats.set_item(field_id, Wrap(stats).into_pyobject(py)?)?;
@@ -39,6 +40,7 @@ impl<'py> IntoPyObject<'py> for Wrap<ScanDeleteFile> {
         kwargs.set_item("encryption_key", self.0.encryption_key)?;
         kwargs.set_item("file_size_bytes", self.0.file_size_bytes)?;
         kwargs.set_item("footer_size_bytes", self.0.footer_size_bytes)?;
+        kwargs.set_item("num_row_groups", self.0.num_row_groups)?;
         cls.call((self.0.path, self.0.num_deletes), Some(&kwargs))
     }
 }

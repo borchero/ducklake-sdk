@@ -12,8 +12,12 @@ import ducklake as dl
 
 
 @pytest.fixture()
-def encrypted_lake(catalog_url: str, storage_path: str) -> Iterator[dl.Ducklake]:
-    with dl.create(catalog_url, data_path=storage_path, encrypted=True) as lake:
+def encrypted_lake(
+    catalog_url: str, storage_path: str, spec_version: str
+) -> Iterator[dl.Ducklake]:
+    with dl.create(
+        catalog_url, data_path=storage_path, encrypted=True, _spec_version=spec_version
+    ) as lake:
         yield lake
 
 
@@ -23,11 +27,15 @@ def encrypted_table(encrypted_lake: dl.Ducklake) -> dl.Table:
 
 
 @pytest.fixture()
-def encrypted_target(catalog: str, storage: str, tmp_path: Path) -> Iterator[dl.Ducklake]:
+def encrypted_target(
+    catalog: str, storage: str, spec_version: str, tmp_path: Path
+) -> Iterator[dl.Ducklake]:
     with (
         make_catalog_url(catalog, tmp_path) as catalog_url,
         make_storage_path(storage, tmp_path) as storage_path,
-        dl.create(catalog_url, data_path=storage_path, encrypted=True) as lake,
+        dl.create(
+            catalog_url, data_path=storage_path, encrypted=True, _spec_version=spec_version
+        ) as lake,
     ):
         yield lake
 
@@ -58,9 +66,13 @@ def encrypted_parquet(encrypted_table: dl.Table, tmp_path: Path) -> tuple[str, s
 
 
 @pytest.mark.parametrize("encrypted", [False, True])
-def test_encryption_metadata(catalog_url: str, storage_path: str, encrypted: bool) -> None:
+def test_encryption_metadata(
+    catalog_url: str, storage_path: str, spec_version: str, encrypted: bool
+) -> None:
     # Arrange
-    with dl.create(catalog_url, data_path=storage_path, encrypted=encrypted) as lake:
+    with dl.create(
+        catalog_url, data_path=storage_path, encrypted=encrypted, _spec_version=spec_version
+    ) as lake:
         lake.create_table("test", {"x": dl.Int64()})
 
     # Act

@@ -268,7 +268,7 @@ class Table:
         Note:
             This requires :mod:`pyarrow` and :mod:`duckdb` to be installed.
         """
-        return self._duckdb_connection.execute(f"SELECT * FROM {self.name}").to_arrow_table()
+        return self._duckdb_connection.sql(f"SELECT * FROM {self.name}").to_arrow_table()
 
     # ------------------------------------------------------------------------------------------- #
     #                                        SCHEMA UPDATES                                       #
