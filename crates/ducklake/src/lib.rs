@@ -35,7 +35,13 @@ pub use options::*;
 pub use primitives::{Interval, TimeWithTimezone};
 pub use table::*;
 pub use table_statistics::TableStatistics;
-pub use transaction::{AuthorInfo, IfExistsStrategy, Transaction, TransactionTable};
+pub use transaction::{
+    AuthorInfo,
+    IfExistsStrategy,
+    Transaction,
+    TransactionTable,
+    TransactionView,
+};
 pub use transfer::TableTransfer;
 pub use typedefs::*;
 pub use utils::DataFilePathGenerator;

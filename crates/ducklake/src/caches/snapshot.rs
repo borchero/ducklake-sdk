@@ -27,7 +27,7 @@ impl SnapshotCache {
         conn: &mut db::Connection,
         snapshot_info: Option<SnapshotInfo>,
     ) -> DucklakeResult<Self> {
-        let catalog_cache = CatalogCache::new(pool.clone());
+        let catalog_cache = CatalogCache::new(pool.clone(), spec_version);
         let table_stats_cache = TableStatsCache::new(pool.clone());
         let snapshot_info = match snapshot_info {
             Some(snapshot_info) => snapshot_info,

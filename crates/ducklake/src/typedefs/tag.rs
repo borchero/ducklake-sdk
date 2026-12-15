@@ -93,6 +93,15 @@ impl From<DucklakeTag> for Tag {
     }
 }
 
+impl From<DucklakeViewColumnTag> for Tag {
+    fn from(value: DucklakeViewColumnTag) -> Self {
+        Tag {
+            key: value.key,
+            value: value.value,
+        }
+    }
+}
+
 impl From<DucklakeColumnTag> for Tag {
     fn from(value: DucklakeColumnTag) -> Self {
         Tag {

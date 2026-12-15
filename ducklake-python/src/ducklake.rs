@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use ducklake::{
     AuthorInfo,
     ConnectOptions,
@@ -306,6 +308,7 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_view(
         &self,
         py: Python,
@@ -313,8 +316,15 @@ impl PyDucklake {
         sql: String,
         column_aliases: Option<Vec<String>>,
         tags: Option<Wrap<ducklake::Tags>>,
+        column_tags: Option<HashMap<String, Wrap<ducklake::Tags>>>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<PyView> {
+        let column_tags = column_tags.map(|column_tags| {
+            column_tags
+                .into_iter()
+                .map(|(column, tags)| (column, tags.0))
+                .collect()
+        });
         block_on(
             py,
             self.0.create_view(
@@ -322,6 +332,7 @@ impl PyDucklake {
                 sql,
                 column_aliases,
                 tags.map(|tags| tags.0),
+                column_tags,
                 if_exists.0,
             ),
         )

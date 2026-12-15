@@ -202,10 +202,7 @@ pub(crate) fn add_table_tag<'a>(
         .table_tags
         .entry(table_id)
         .or_default()
-        .push(TagChange {
-            key: tag.key.clone(),
-            value: Some(tag.value.clone()),
-        });
+        .push(TagChange::set(tag));
 
     Ok(())
 }
@@ -221,10 +218,7 @@ pub(crate) fn remove_table_tag<'a>(
         .table_tags
         .entry(table_id)
         .or_default()
-        .push(TagChange {
-            key: key.to_owned(),
-            value: None,
-        });
+        .push(TagChange::unset(key));
 
     Ok(())
 }
@@ -435,10 +429,7 @@ pub(crate) fn add_table_column_tag<'a>(
         .column_tags
         .entry((table_id, column_id))
         .or_default()
-        .push(TagChange {
-            key: tag.key.clone(),
-            value: Some(tag.value.clone()),
-        });
+        .push(TagChange::set(tag));
 
     Ok(())
 }
@@ -455,10 +446,7 @@ pub(crate) fn remove_table_column_tag<'a>(
         .column_tags
         .entry((table_id, column_id))
         .or_default()
-        .push(TagChange {
-            key: key.to_owned(),
-            value: None,
-        });
+        .push(TagChange::unset(key));
 
     Ok(())
 }

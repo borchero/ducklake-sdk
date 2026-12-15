@@ -425,6 +425,7 @@ class Ducklake:
         *,
         column_aliases: Sequence[str] | None = None,
         tags: Mapping[str, str] | None = None,
+        column_tags: Mapping[str, Mapping[str, str]] | None = None,
         if_exists: Literal["fail", "skip"] = "fail",
     ) -> View:
         """Create a new view in the catalog.
@@ -435,6 +436,9 @@ class Ducklake:
                 query; do not provide a `CREATE VIEW` statement.
             column_aliases: Optional explicit names for the view's output columns.
             tags: Optional tags to attach to the view.
+            column_tags: Optional tags to attach to the view's columns, indexed by column name.
+                Column names are case-insensitive and are not validated against the view's
+                query.
             if_exists: The strategy to apply if a view with the same name already exists.
                 "fail" raises an :class:`~ducklake.exceptions.AlreadyExistsError`, while "skip"
                 returns the existing view unchanged.
@@ -450,6 +454,11 @@ class Ducklake:
             sql,
             list(column_aliases) if column_aliases is not None else None,
             dict(tags) if tags is not None else None,
+            (
+                {column: dict(tags) for column, tags in column_tags.items()}
+                if column_tags is not None
+                else None
+            ),
             if_exists,
         )
         return self._wrap_view(pyview)

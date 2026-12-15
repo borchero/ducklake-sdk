@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use sea_query::{Asterisk, Iden, Query};
@@ -735,11 +736,19 @@ impl Ducklake {
         sql: String,
         column_aliases: Option<Vec<String>>,
         tags: Option<Tags>,
+        column_tags: Option<HashMap<String, Tags>>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<View> {
         let name = name.try_into().map_err(|e| e.into())?;
         let mut tx = self.transaction().await?;
-        tx.create_view(name.clone(), sql, column_aliases, tags, if_exists)?;
+        tx.create_view(
+            name.clone(),
+            sql,
+            column_aliases,
+            tags,
+            column_tags,
+            if_exists,
+        )?;
         let view = self.maybe_view_from_catalog(tx.catalog(), &name)?;
         tx.commit().await?;
 

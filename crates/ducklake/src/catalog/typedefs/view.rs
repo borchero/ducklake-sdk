@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 /// A view in a catalog.
 #[derive(Debug, Clone)]
 pub(in crate::catalog) struct CatalogView {
@@ -7,4 +9,5 @@ pub(in crate::catalog) struct CatalogView {
     pub dialect: String,
     pub column_aliases: Option<Vec<String>>,
     pub tags: crate::Tags,
+    pub column_tags: HashMap<String, crate::Tags>,
 }
