@@ -4,6 +4,7 @@ use pyo3_arrow::PyTable as ArrowPyTable;
 
 use crate::conversion::Wrap;
 use crate::error;
+use crate::utils::arrow::truncate_nanosecond_times;
 use crate::utils::filepath_generator::PyDataFilePathGenerator;
 use crate::utils::runtime::block_on;
 
@@ -197,6 +198,10 @@ impl PyTable {
 
     pub fn write_inline_data(&mut self, py: Python, data: ArrowPyTable) -> PyResult<()> {
         let (batches, _) = data.into_inner();
+        let columns: Vec<_> = block_on(py, self.0.columns())
+            .map_err(error::into_pyerr)?
+            .collect();
+        let batches = truncate_nanosecond_times(batches, &columns).map_err(error::into_pyerr)?;
         block_on(py, self.0.write_inline_data(batches)).map_err(error::into_pyerr)
     }
 

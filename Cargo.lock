@@ -783,6 +783,7 @@ name = "ducklake-python"
 version = "0.0.0"
 dependencies = [
  "arrow-array",
+ "arrow-cast",
  "arrow-schema",
  "chrono",
  "ducklake",

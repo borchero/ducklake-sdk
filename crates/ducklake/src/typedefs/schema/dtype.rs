@@ -244,11 +244,7 @@ impl DataType {
     pub(crate) fn can_read_as(&self, target: &Self) -> bool {
         self == target
             || self.can_promote_to(target)
-            || matches!(
-                (self, target),
-                // NOTE: Arrow's nanosecond times are read as `time` (e.g. all times from Polars).
-                (DataType::Varchar, DataType::Json) | (DataType::Time, DataType::TimeNs)
-            )
+            || matches!((self, target), (DataType::Varchar, DataType::Json))
     }
 
     /// Whether the data type is a nested type (i.e. list, struct, or map).

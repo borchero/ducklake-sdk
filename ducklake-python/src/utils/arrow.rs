@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arrow_schema::{DataType as ArrowDataType, Field, Schema};
+use arrow_array::RecordBatch;
+use arrow_schema::{DataType as ArrowDataType, Field, FieldRef, Schema, TimeUnit};
 use ducklake::DucklakeResult;
 use parquet::arrow::PARQUET_FIELD_ID_META_KEY;
 use pyo3::prelude::*;
@@ -149,4 +150,69 @@ fn collect_field_ids(field: &Field, result: &mut HashMap<i64, String>) -> PyResu
         _ => {}
     }
     Ok(())
+}
+
+/* -------------------------------------- TIME PRECISION --------------------------------------- */
+
+/// Truncate nanosecond times in columns of type `time` to microseconds.
+///
+/// Polars represents all times with nanosecond precision and truncates them to the precision of
+/// the table's Arrow schema when writing Parquet files. This applies the same truncation to data
+/// that is inlined, which is otherwise rejected as nanosecond times cannot be read as `time`.
+pub(crate) fn truncate_nanosecond_times(
+    batches: Vec<RecordBatch>,
+    columns: &[ducklake::Column],
+) -> DucklakeResult<Vec<RecordBatch>> {
+    let dtypes: HashMap<_, _> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), &c.dtype))
+        .collect();
+    batches
+        .into_iter()
+        .map(|batch| {
+            let schema = batch.schema();
+            let mut fields = Vec::with_capacity(batch.num_columns());
+            let mut arrays = Vec::with_capacity(batch.num_columns());
+            for (field, array) in schema.fields().iter().zip(batch.columns()) {
+                let field = match dtypes.get(field.name().as_str()) {
+                    Some(dtype) => truncated_field(field, dtype),
+                    None => field.clone(),
+                };
+                arrays.push(if field.data_type() == array.data_type() {
+                    array.clone()
+                } else {
+                    arrow_cast::cast(array, field.data_type())?
+                });
+                fields.push(field);
+            }
+            let schema = Schema::new_with_metadata(fields, schema.metadata().clone());
+            Ok(RecordBatch::try_new(Arc::new(schema), arrays)?)
+        })
+        .collect()
+}
+
+fn truncated_field(field: &FieldRef, dtype: &ducklake::DataType) -> FieldRef {
+    use ducklake::DataType;
+    let data_type = match (field.data_type(), dtype) {
+        (ArrowDataType::Time64(TimeUnit::Nanosecond), DataType::Time) => {
+            ArrowDataType::Time64(TimeUnit::Microsecond)
+        }
+        (ArrowDataType::List(inner), DataType::List(column)) => {
+            ArrowDataType::List(truncated_field(inner, &column.dtype))
+        }
+        (ArrowDataType::LargeList(inner), DataType::List(column)) => {
+            ArrowDataType::LargeList(truncated_field(inner, &column.dtype))
+        }
+        (ArrowDataType::Struct(fields), DataType::Struct(columns)) => ArrowDataType::Struct(
+            fields
+                .iter()
+                .map(|f| match columns.iter().find(|c| c.name == *f.name()) {
+                    Some(column) => truncated_field(f, &column.dtype),
+                    None => f.clone(),
+                })
+                .collect(),
+        ),
+        _ => return field.clone(),
+    };
+    Arc::new(field.as_ref().clone().with_data_type(data_type))
 }

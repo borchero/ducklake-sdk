@@ -352,6 +352,45 @@ def test_write_polars_v11_types(
     assert_frame_equal(table.read_polars().sort("x"), df)
 
 
+def test_write_polars_truncates_nanosecond_times(
+    shared_ducklake: dl.Ducklake, random_table_name: str, data_inlining_row_limit: int
+) -> None:
+    # Arrange
+    table = shared_ducklake.create_table(
+        random_table_name,
+        {
+            "x": dl.Int64(),
+            "t": dl.Time(),
+            "l": dl.List(dl.Time()),
+            "s": dl.Struct({"t": dl.Time()}),
+        },
+    )
+    table.set_metadata(data_inlining_row_limit=data_inlining_row_limit)
+    schema = pl.Schema(table.schema)
+    df = pl.DataFrame(
+        {
+            "x": [1, 2],
+            "t": [45_296_123_456_789, None],
+            "l": [[1_999], None],
+            "s": [{"t": 2_999}, {"t": None}],
+        }
+    ).cast(schema)
+
+    # Act
+    table.write_polars(df)
+
+    # Assert
+    expected = pl.DataFrame(
+        {
+            "x": [1, 2],
+            "t": [45_296_123_456_000, None],
+            "l": [[1_000], None],
+            "s": [{"t": 2_000}, {"t": None}],
+        }
+    ).cast(schema)
+    assert_frame_equal(table.read_polars().sort("x"), expected)
+
+
 @pytest.mark.requires_spec(">=1.1")
 def test_read_polars_promoted_null_type(
     request: pytest.FixtureRequest,
