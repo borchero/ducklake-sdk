@@ -7,7 +7,16 @@ use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
 use crate::db::sea_query_ext::CreatableEntity;
 use crate::spec::{DUCKDB_DIALECT, DucklakeViewColumnTag, SpecVersion, VersionedFeature};
-use crate::{DucklakeError, DucklakeResult, QualifiedName, Tag, Tags, ViewInfo, view};
+use crate::{
+    DucklakeError,
+    DucklakeResult,
+    IntoQualifiedName,
+    QualifiedName,
+    Tag,
+    Tags,
+    ViewInfo,
+    view,
+};
 
 // NOTE: Like for tables, view-level functionality is exposed on the view object for users of the
 //  Rust crate and on the transaction itself for language bindings.
@@ -18,11 +27,18 @@ pub struct TransactionView<'tx, 'a> {
     name: QualifiedName,
 }
 
+impl TransactionView<'_, '_> {
+    /// The name of the view.
+    pub fn name(&self) -> &QualifiedName {
+        &self.name
+    }
+}
+
 impl<'a> Transaction<'a> {
     /// Get a handle to the view with the provided name within this transaction.
     pub fn view(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
     ) -> DucklakeResult<TransactionView<'_, 'a>> {
         let name = QualifiedName::object(name)?;
         // NOTE: We want to ensure that the view exists at this point.
@@ -61,7 +77,7 @@ impl<'a> Transaction<'a> {
     /// the view's query.
     pub fn create_view(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         sql: String,
         column_aliases: Option<Vec<String>>,
         tags: Option<Tags>,
@@ -145,7 +161,7 @@ impl<'a> Transaction<'a> {
     /// Delete the view with the given name from the catalog.
     pub fn delete_view(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
         let name = QualifiedName::object(name)?;

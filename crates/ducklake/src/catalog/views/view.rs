@@ -56,7 +56,7 @@ impl TryIntoRef<ViewRef> for &crate::QualifiedName {
             .inner()
             .views
             .get(self.name())
-            .ok_or(DucklakeError::view_not_found(self))?;
+            .ok_or_else(|| DucklakeError::view_not_found(self))?;
         Ok(idx.into())
     }
 }

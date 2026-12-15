@@ -37,20 +37,18 @@ impl<'a> Transaction<'a> {
         if matches!(if_exists, IfExistsStrategy::Skip) && self.catalog().schema(&name).is_ok() {
             return Ok(());
         }
-        let is_nested = !name.parent().is_empty();
-        if is_nested {
-            self.spec_version.check_supports(&NestedSchemas)?;
-        }
-
-        let parent_ref = match is_nested {
-            true => Some(self.catalog().schema(name.parent())?.ref_()),
-            false => None,
+        let parent_ref = match name.parent_name() {
+            Some(parent) => {
+                self.spec_version.check_supports(&NestedSchemas)?;
+                Some(self.catalog().schema(&parent)?.ref_())
+            }
+            None => None,
         };
 
         let uuid = db::UuidText::now_v7();
-        let path = path.unwrap_or_else(|| match is_nested {
-            true => uuid.0.to_string(),
-            false => name.name().to_string(),
+        let path = path.unwrap_or_else(|| match parent_ref {
+            Some(_) => uuid.0.to_string(),
+            None => name.name().to_string(),
         });
         let path = path.parse::<io::DucklakePath>()?.ensure_directory();
         let schema_ref = self.catalog_mut().add_schema(&name, path.clone())?;

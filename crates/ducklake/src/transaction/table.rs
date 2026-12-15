@@ -14,6 +14,7 @@ use crate::{
     DucklakeError,
     DucklakeResult,
     IntoColumnName,
+    IntoQualifiedName,
     PartitionColumn,
     QualifiedName,
     Schema,
@@ -41,13 +42,18 @@ impl<'tx, 'a> TransactionTable<'tx, 'a> {
     fn new(tx: &'tx mut Transaction<'a>, name: QualifiedName) -> Self {
         Self { tx, name }
     }
+
+    /// The name of the table.
+    pub fn name(&self) -> &QualifiedName {
+        &self.name
+    }
 }
 
 impl<'a> Transaction<'a> {
     /// Get a handle to the table with the provided name within this transaction.
     pub fn table(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
     ) -> DucklakeResult<TransactionTable<'_, 'a>> {
         let name = QualifiedName::object(name)?;
         // NOTE: We could create the TransactionTable directly here without querying the catalog
@@ -112,7 +118,7 @@ impl<'a> Transaction<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn create_table(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         columns: Vec<Column>,
         partition_columns: Option<Vec<PartitionColumn>>,
         sort_info: Option<Vec<crate::SortExpression>>,
@@ -234,7 +240,7 @@ impl<'a> Transaction<'a> {
     /// Delete the table with the provided name from the catalog.
     pub fn delete_table(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
         let name = QualifiedName::object(name)?;
@@ -610,7 +616,7 @@ impl<'tx, 'a> TransactionTable<'tx, 'a> {
     /// Also see [`crate::Table::rename`].
     pub fn rename(&mut self, new_name: &str) -> DucklakeResult<()> {
         self.tx.rename_table(&self.name, new_name)?;
-        self.name = self.name.with_name(new_name);
+        self.name.set_name(new_name);
         Ok(())
     }
 }

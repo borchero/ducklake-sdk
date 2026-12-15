@@ -35,8 +35,13 @@ impl<'py> IntoPyObject<'py> for Wrap<QualifiedName> {
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
-        let schema = QualifiedName::new(self.0.parent().to_vec()).to_unquoted_string();
-        Ok((schema, self.0.name()).into_pyobject(py)?.into_any())
+        let schema = self
+            .0
+            .parent_name()
+            .expect("objects are always within a schema");
+        Ok((schema.to_unquoted_string(), self.0.name())
+            .into_pyobject(py)?
+            .into_any())
     }
 }
 

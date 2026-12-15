@@ -16,6 +16,9 @@ static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+static ANCHORED_UNQUOTED_IDENTIFIER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("^{}$", UNQUOTED_IDENTIFIER.as_str())).unwrap());
+
 static DOT_SEPARATED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
     let identifier = IDENTIFIER.as_str();
     Regex::new(&format!(r#"^{identifier}(\.{identifier})*$"#)).unwrap()
@@ -55,13 +58,12 @@ pub(crate) fn format_identifier<S: AsRef<str>>(components: &[S]) -> String {
         .join(".")
 }
 
-/// Format an identifier from its components, quoting only those components which cannot be
-/// parsed as unquoted identifiers.
+/// Format an identifier from its components, quoting only components that require it.
 pub(crate) fn format_identifier_minimal<S: AsRef<str>>(components: &[S]) -> String {
     components
         .iter()
         .map(|s| match s.as_ref() {
-            s if is_unquoted_identifier(s) => s.to_string(),
+            s if ANCHORED_UNQUOTED_IDENTIFIER.is_match(s) => s.to_string(),
             s => format!("\"{}\"", quote(s)),
         })
         .collect::<Vec<_>>()
@@ -95,11 +97,6 @@ pub(crate) fn format_identifier_list<S: AsRef<str>>(identifiers: &[S]) -> String
 }
 
 /* ------------------------------------------- UTILS ------------------------------------------- */
-
-fn is_unquoted_identifier(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
 
 fn quote(s: &str) -> String {
     s.replace("\"", "\"\"")

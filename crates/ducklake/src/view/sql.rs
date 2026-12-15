@@ -210,14 +210,22 @@ impl<'a> MacroExpander<'a> {
     fn find_macro(&self, name: &ObjectName, macro_type: MacroType) -> Option<&'a SqlMacro> {
         let is_unqualified = name.0.len() == 1;
         let name = QualifiedName::from_object_name(name, self.default_schema)?;
-        let find = |name: &QualifiedName| {
+        let find = |schema: &[String]| {
             self.macros.iter().find(|macro_| {
-                macro_.macro_type == macro_type && macro_.name.eq_ignore_ascii_case(name)
+                macro_.macro_type == macro_type
+                    && macro_.name.name().eq_ignore_ascii_case(name.name())
+                    && macro_.name.parent().len() == schema.len()
+                    && macro_
+                        .name
+                        .parent()
+                        .iter()
+                        .zip(schema)
+                        .all(|(a, b)| a.eq_ignore_ascii_case(b))
             })
         };
-        find(&name).or_else(|| {
+        find(name.parent()).or_else(|| {
             is_unqualified
-                .then(|| find(&QualifiedName::main().child(name.name())))
+                .then(|| find(QualifiedName::main().components()))
                 .flatten()
         })
     }

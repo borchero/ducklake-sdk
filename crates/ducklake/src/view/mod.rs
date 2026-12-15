@@ -134,7 +134,10 @@ impl View {
         let catalog = snapshot.catalog().await?;
         let view = catalog.view(self.id)?;
         let dialect = view.dialect().to_string();
-        let default_schema = QualifiedName::new(view.name().parent().to_vec());
+        let default_schema = view
+            .name()
+            .parent_name()
+            .expect("views are always within a schema");
         let sql = if expand {
             let macros = catalog
                 .list_schemas()

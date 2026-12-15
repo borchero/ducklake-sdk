@@ -328,10 +328,7 @@ impl Ducklake {
 
 impl Ducklake {
     /// Get a handle to the table with the provided name.
-    pub async fn table(
-        &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
-    ) -> DucklakeResult<Table> {
+    pub async fn table(&self, name: impl IntoQualifiedName) -> DucklakeResult<Table> {
         let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
@@ -339,10 +336,7 @@ impl Ducklake {
     }
 
     /// Returns whether a table with the provided name exists in the catalog.
-    pub async fn table_exists(
-        &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
-    ) -> DucklakeResult<bool> {
+    pub async fn table_exists(&self, name: impl IntoQualifiedName) -> DucklakeResult<bool> {
         let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
@@ -396,10 +390,7 @@ impl Ducklake {
     }
 
     /// Get a handle to the view with the provided name.
-    pub async fn view(
-        &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
-    ) -> DucklakeResult<View> {
+    pub async fn view(&self, name: impl IntoQualifiedName) -> DucklakeResult<View> {
         let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
@@ -450,7 +441,7 @@ impl Ducklake {
     /// Get a handle to the macro with the provided name.
     pub async fn macro_(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         macro_type: MacroType,
     ) -> DucklakeResult<Macro> {
         let name = QualifiedName::object(name)?;
@@ -691,11 +682,11 @@ within_transaction! {
     /// macros and nested schemas.
     fn delete_schema(name: impl IntoQualifiedName, cascade: bool, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing table from the catalog.
-    fn delete_table(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn delete_table(name: impl IntoQualifiedName, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing view from the catalog.
-    fn delete_view(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn delete_view(name: impl IntoQualifiedName, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing macro from the catalog.
-    fn delete_macro(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, macro_type: MacroType, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn delete_macro(name: impl IntoQualifiedName, macro_type: MacroType, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
 }
 
 impl Ducklake {
@@ -703,7 +694,7 @@ impl Ducklake {
     #[allow(clippy::too_many_arguments)]
     pub async fn create_table(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         columns: Vec<Column>,
         partition_columns: Option<Vec<PartitionColumn>>,
         sort_info: Option<Vec<crate::SortExpression>>,
@@ -739,7 +730,7 @@ impl Ducklake {
     /// The provided SQL must be a single `SELECT` query (not a `CREATE VIEW` statement).
     pub async fn create_view(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         sql: String,
         column_aliases: Option<Vec<String>>,
         tags: Option<Tags>,
@@ -771,7 +762,7 @@ impl Ducklake {
     /// Create a new macro in the catalog.
     pub async fn create_macro(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         macro_type: MacroType,
         implementations: Vec<MacroImplementation>,
         if_exists: IfExistsStrategy,

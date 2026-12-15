@@ -135,10 +135,12 @@ impl PyTransaction {
     }
 
     fn table(&mut self, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyTransactionTable> {
-        let name = name.0.into_object();
-        // NOTE: We don't use the return value here as we'll run into lifetime issues in the
-        //  Python bindings. We still use it to check that the table exists.
-        self.tx().table(name.clone()).map_err(error::into_pyerr)?;
+        let name = self
+            .tx()
+            .table(name.0)
+            .map_err(error::into_pyerr)?
+            .name()
+            .clone();
         Ok(PyTransactionTable {
             transaction: self.0.clone(),
             table: name,
@@ -164,10 +166,12 @@ impl PyTransaction {
     }
 
     fn view(&mut self, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyTransactionView> {
-        let name = name.0.into_object();
-        // NOTE: We don't use the return value here as we'll run into lifetime issues in the
-        //  Python bindings. We still use it to check that the view exists.
-        self.tx().view(name.clone()).map_err(error::into_pyerr)?;
+        let name = self
+            .tx()
+            .view(name.0)
+            .map_err(error::into_pyerr)?
+            .name()
+            .clone();
         Ok(PyTransactionView {
             transaction: self.0.clone(),
             view: name,
@@ -185,10 +189,10 @@ impl PyTransaction {
         tags: Option<Wrap<ducklake::Tags>>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<PyTransactionTable> {
-        let name = name.0.into_object();
-        self.tx()
+        let name = self
+            .tx()
             .create_table(
-                name.clone(),
+                name.0,
                 schema.into_iter().map(|c| c.0).collect(),
                 partition.map(|v| v.into_iter().map(|p| p.0).collect()),
                 sort_info.map(|items| items.into_iter().map(|item| item.0).collect()),
@@ -196,7 +200,9 @@ impl PyTransaction {
                 tags.map(|tags| tags.0),
                 if_exists.0,
             )
-            .map_err(error::into_pyerr)?;
+            .map_err(error::into_pyerr)?
+            .name()
+            .clone();
         Ok(PyTransactionTable {
             transaction: self.0.clone(),
             table: name,
@@ -311,7 +317,7 @@ impl PyTransactionTable {
         self.tx()
             .rename_table(&table, &new_name)
             .map_err(error::into_pyerr)?;
-        self.table = self.table.with_name(&new_name);
+        self.table.set_name(&new_name);
         Ok(())
     }
 

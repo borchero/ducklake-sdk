@@ -64,7 +64,7 @@ impl TryIntoRef<TableRef> for &crate::QualifiedName {
             .inner()
             .tables
             .get(self.name())
-            .ok_or(DucklakeError::table_not_found(self))?;
+            .ok_or_else(|| DucklakeError::table_not_found(self))?;
         Ok(idx.into())
     }
 }
@@ -250,7 +250,7 @@ impl<'a> TableViewMut<'a> {
 
         // Rename the table itself
         let table = self.inner_mut();
-        table.name = table.name.with_name(new_name);
+        table.name.set_name(new_name);
         Ok(())
     }
 

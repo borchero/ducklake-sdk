@@ -14,26 +14,15 @@ use crate::{DucklakeError, DucklakeResult};
 pub trait IntoQualifiedName: TryInto<QualifiedName, Error: Into<DucklakeError>> {}
 impl<T: TryInto<QualifiedName, Error: Into<DucklakeError>>> IntoQualifiedName for T {}
 
-/// Fully-qualified name of a schema or of an object (i.e. a table, view or macro) in a schema.
+/// Fully-qualified name of a schema or of an object (table, view or macro), given as the path of
+/// its components starting at a top-level schema, e.g. `sales.europe.revenue`.
 ///
-/// The name consists of one or more components: the name of a top-level schema, followed by the
-/// names of zero or more nested schemas and, for objects, the name of the object. For example,
-/// `sales.europe` refers to the schema `europe` nested in the top-level schema `sales` while
-/// `sales.europe.revenue` refers to the object `revenue` in that schema. Referring to an object by
-/// a single component (e.g. `revenue`) resolves it in the `main` schema.
-///
-/// When parsed from a string, components are separated by dots and may be quoted with double
-/// quotes: `a.b` consists of the components `a` and `b` while `"a.b"` consists of the single
-/// component `a.b`.
+/// An object name with a single component refers to an object in the `main` schema.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QualifiedName(Vec<String>);
 
 impl QualifiedName {
-    /// Create a new qualified name from its components.
-    ///
-    /// # Panics
-    ///
-    /// Panics if no components are provided.
+    /// Create a new qualified name from its (non-empty) components.
     pub fn new(components: Vec<String>) -> Self {
         assert!(!components.is_empty(), "qualified names must not be empty");
         Self(components)
@@ -44,85 +33,77 @@ impl QualifiedName {
         Self::named("main")
     }
 
-    /// Create a new qualified name consisting of a single component, i.e. referencing a
-    /// top-level schema.
+    /// Create a qualified name with a single component.
     pub fn named(name: &str) -> Self {
         Self(vec![name.to_string()])
     }
 
-    /// The components of the qualified name, starting with the name of the top-level schema.
+    /// The components, starting with the top-level schema.
     pub fn components(&self) -> &[String] {
         &self.0
     }
 
-    /// The name of the schema or object within its parent, i.e. the last component.
+    /// The last component.
     pub fn name(&self) -> &str {
         self.0.last().expect("qualified names are never empty")
     }
 
-    /// The components of the parent schema, i.e. all but the last component. This is empty for
-    /// top-level schemas.
+    /// All but the last component, i.e. the path of the parent schema.
     pub fn parent(&self) -> &[String] {
         &self.0[..self.0.len() - 1]
     }
 
-    /// Create the qualified name of the schema or object with the provided name within this
-    /// schema.
+    /// The name of the parent schema, if any.
+    pub fn parent_name(&self) -> Option<Self> {
+        (self.0.len() > 1).then(|| Self(self.parent().to_vec()))
+    }
+
+    /// Append a component.
     pub fn child(&self, name: &str) -> Self {
-        let mut components = self.0.clone();
+        let mut components = Vec::with_capacity(self.0.len() + 1);
+        components.extend_from_slice(&self.0);
         components.push(name.to_string());
         Self(components)
     }
 
-    /// Create the qualified name of the schema or object with the provided name within the same
-    /// parent.
+    /// Replace the last component.
     pub fn with_name(&self, name: &str) -> Self {
-        let mut components = self.0.clone();
-        *components
-            .last_mut()
-            .expect("qualified names are never empty") = name.to_string();
-        Self(components)
+        let mut result = Self(self.parent().to_vec());
+        result.0.push(name.to_string());
+        result
     }
 
-    /// Whether this name is (transitively) nested in the provided name.
+    /// Replace the last component in place.
+    pub fn set_name(&mut self, name: &str) {
+        *self.0.last_mut().expect("qualified names are never empty") = name.to_string();
+    }
+
+    /// Whether this name is (transitively) nested in `other`.
     pub fn is_descendant_of(&self, other: &QualifiedName) -> bool {
         self.0.len() > other.0.len() && self.0.starts_with(&other.0)
     }
 
-    /// Whether the qualified name equals the provided one, ignoring ASCII case.
-    pub(crate) fn eq_ignore_ascii_case(&self, other: &QualifiedName) -> bool {
-        self.0.len() == other.0.len()
-            && self
-                .0
-                .iter()
-                .zip(&other.0)
-                .all(|(a, b)| a.eq_ignore_ascii_case(b))
-    }
-
-    /// Format the qualified name, quoting only those components which require quoting.
+    /// Format the name, quoting only components that require it.
     pub fn to_unquoted_string(&self) -> String {
         format_identifier_minimal(&self.0)
     }
 
-    /// Convert the provided value into the name of an object (i.e. a table, view or macro),
-    /// resolving a name with a single component in the `main` schema.
+    /// Convert into an object name, see [`Self::into_object`].
     pub(crate) fn object(name: impl IntoQualifiedName) -> DucklakeResult<Self> {
         let name: Self = name.try_into().map_err(Into::into)?;
         Ok(name.into_object())
     }
 
-    /// Interpret this name as the name of an object (i.e. a table, view or macro), resolving a
-    /// name with a single component in the `main` schema.
-    #[visibility_if(feature = "python", pub)]
-    pub(crate) fn into_object(self) -> Self {
-        match self.0.len() {
-            1 => Self::main().child(self.name()),
-            _ => self,
+    /// Resolve an object name with a single component in the `main` schema.
+    pub(crate) fn into_object(mut self) -> Self {
+        if self.0.len() == 1 {
+            self.0.insert(0, "main".to_string());
         }
+        self
     }
 
-    /// Create the name of an object from a SQL object name, resolving an unqualified name in the
-    /// provided default schema.
+    /// Create an object name from a SQL object name, resolving unqualified names in
+    /// `default_schema`.
     #[visibility_if(feature = "python", pub)]
     pub(crate) fn from_object_name(
         name: &ObjectName,

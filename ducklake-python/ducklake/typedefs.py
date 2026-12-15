@@ -30,9 +30,8 @@ if TYPE_CHECKING:
 class QualifiedName(NamedTuple):
     """A tuple representing the schema and name of an object."""
 
-    #: The schema of the object. The default schema is "main". Nested schemas are given as
-    #: dot-separated paths (e.g. "sales.europe"), quoting components which are not plain
-    #: identifiers.
+    #: The schema of the object, defaulting to "main". Nested schemas are given as dot-separated
+    #: paths (e.g. "sales.europe").
     schema: str
     #: The name of the object within the schema.
     name: str
