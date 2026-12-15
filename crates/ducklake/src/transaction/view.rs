@@ -24,7 +24,7 @@ impl<'a> Transaction<'a> {
         &mut self,
         name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
     ) -> DucklakeResult<TransactionView<'_, 'a>> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         // NOTE: We want to ensure that the view exists at this point.
         self.catalog().view(&name)?;
         Ok(TransactionView { tx: self, name })
@@ -68,7 +68,7 @@ impl<'a> Transaction<'a> {
         column_tags: Option<HashMap<String, Tags>>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
 
         // If the view already exists and the strategy is specified accordingly, simply
         // return without making any changes
@@ -148,7 +148,7 @@ impl<'a> Transaction<'a> {
         name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         // If the view does not exist and the strategy is specified accordingly, simply return
         // without making any changes
         if matches!(if_not_exists, IfExistsStrategy::Skip) && self.catalog().view(&name).is_err() {

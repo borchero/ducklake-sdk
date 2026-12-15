@@ -216,8 +216,8 @@ class Ducklake:
         Args:
             name: The name of the new schema. A nested schema is created by providing the
                 dot-separated path of its parent schema and its own name (e.g.
-                "sales.europe"), requiring the parent schema to exist. Components containing
-                dots must be quoted (e.g. '"my.schema"').
+                "sales.europe"), requiring the parent schema to exist. Components which are
+                not plain identifiers must be quoted (e.g. '"my.schema"' or '"my-schema"').
             data_path: Optional data path for the schema. If not provided, it defaults to the
                 schema name for top-level schemas and to the schema's UUID for nested schemas.
             if_exists: The strategy to apply if a schema with the same name already exists.

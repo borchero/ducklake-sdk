@@ -53,7 +53,15 @@ impl Catalog {
 
 /* ------------------------------------------ INTO REF ----------------------------------------- */
 
-impl TryIntoRef<SchemaRef> for &crate::SchemaName {
+impl TryIntoRef<SchemaRef> for &crate::QualifiedName {
+    type Error = DucklakeError;
+
+    fn try_into_ref(self, catalog: &Catalog) -> Result<SchemaRef, Self::Error> {
+        self.components().try_into_ref(catalog)
+    }
+}
+
+impl TryIntoRef<SchemaRef> for &[String] {
     type Error = DucklakeError;
 
     fn try_into_ref(self, catalog: &Catalog) -> Result<SchemaRef, Self::Error> {
@@ -104,12 +112,12 @@ impl<'a, C: Deref<Target = Catalog>> SchemaView<'a, C> {
         self.inner().id
     }
 
-    pub(crate) fn name(&self) -> &crate::SchemaName {
+    pub(crate) fn name(&self) -> &crate::QualifiedName {
         &self.inner().name
     }
 
     /// The names of all schemas (transitively) nested in this schema.
-    pub(crate) fn descendants(&self) -> Vec<crate::SchemaName> {
+    pub(crate) fn descendants(&self) -> Vec<crate::QualifiedName> {
         let name = self.name();
         self.catalog
             .schemas

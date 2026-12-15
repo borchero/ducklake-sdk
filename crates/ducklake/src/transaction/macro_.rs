@@ -17,7 +17,7 @@ impl<'a> Transaction<'a> {
         mut implementations: Vec<crate::MacroImplementation>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|error| error.into())?;
+        let name = QualifiedName::object(name)?;
         if matches!(if_exists, IfExistsStrategy::Skip)
             && self.catalog().macro_((&name, macro_type)).is_ok()
         {
@@ -48,7 +48,7 @@ impl<'a> Transaction<'a> {
         macro_type: MacroType,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|error| error.into())?;
+        let name = QualifiedName::object(name)?;
         if matches!(if_not_exists, IfExistsStrategy::Skip)
             && self.catalog().macro_((&name, macro_type)).is_err()
         {
@@ -302,7 +302,7 @@ mod tests {
         let expected = vec![("main.m".parse().unwrap(), macro_type)];
         assert_eq!(tx.list_macros(None).unwrap(), expected);
         assert_eq!(
-            tx.list_macros(Some(&crate::SchemaName::main())).unwrap(),
+            tx.list_macros(Some(&crate::QualifiedName::main())).unwrap(),
             expected
         );
         assert!(lake.list_macros(None).await.unwrap().is_empty());

@@ -68,7 +68,7 @@ impl TransactionInner {
 impl PyTransaction {
     fn create_schema(
         &mut self,
-        name: Wrap<ducklake::SchemaName>,
+        name: Wrap<ducklake::QualifiedName>,
         data_path: Option<String>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
@@ -79,7 +79,7 @@ impl PyTransaction {
 
     fn delete_schema(
         &mut self,
-        name: Wrap<ducklake::SchemaName>,
+        name: Wrap<ducklake::QualifiedName>,
         cascade: bool,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
@@ -108,13 +108,17 @@ impl PyTransaction {
             .map_err(error::into_pyerr)
     }
 
-    fn list_schemas(&mut self) -> Vec<Wrap<ducklake::SchemaName>> {
-        self.tx().list_schemas().into_iter().map(Wrap).collect()
+    fn list_schemas(&mut self) -> Vec<String> {
+        self.tx()
+            .list_schemas()
+            .iter()
+            .map(ducklake::QualifiedName::to_unquoted_string)
+            .collect()
     }
 
     fn list_tables(
         &mut self,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<Vec<PyTransactionTable>> {
         let schema = schema.map(|schema| schema.0);
         let tables = self
@@ -131,18 +135,19 @@ impl PyTransaction {
     }
 
     fn table(&mut self, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyTransactionTable> {
+        let name = name.0.into_object();
         // NOTE: We don't use the return value here as we'll run into lifetime issues in the
         //  Python bindings. We still use it to check that the table exists.
-        self.tx().table(name.0.clone()).map_err(error::into_pyerr)?;
+        self.tx().table(name.clone()).map_err(error::into_pyerr)?;
         Ok(PyTransactionTable {
             transaction: self.0.clone(),
-            table: name.0,
+            table: name,
         })
     }
 
     fn list_views(
         &mut self,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<Vec<PyTransactionView>> {
         let schema = schema.map(|schema| schema.0);
         let views = self
@@ -159,12 +164,13 @@ impl PyTransaction {
     }
 
     fn view(&mut self, name: Wrap<ducklake::QualifiedName>) -> PyResult<PyTransactionView> {
+        let name = name.0.into_object();
         // NOTE: We don't use the return value here as we'll run into lifetime issues in the
         //  Python bindings. We still use it to check that the view exists.
-        self.tx().view(name.0.clone()).map_err(error::into_pyerr)?;
+        self.tx().view(name.clone()).map_err(error::into_pyerr)?;
         Ok(PyTransactionView {
             transaction: self.0.clone(),
-            view: name.0,
+            view: name,
         })
     }
 
@@ -179,9 +185,10 @@ impl PyTransaction {
         tags: Option<Wrap<ducklake::Tags>>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<PyTransactionTable> {
+        let name = name.0.into_object();
         self.tx()
             .create_table(
-                name.0.clone(),
+                name.clone(),
                 schema.into_iter().map(|c| c.0).collect(),
                 partition.map(|v| v.into_iter().map(|p| p.0).collect()),
                 sort_info.map(|items| items.into_iter().map(|item| item.0).collect()),
@@ -192,7 +199,7 @@ impl PyTransaction {
             .map_err(error::into_pyerr)?;
         Ok(PyTransactionTable {
             transaction: self.0.clone(),
-            table: name.0,
+            table: name,
         })
     }
 
@@ -304,7 +311,7 @@ impl PyTransactionTable {
         self.tx()
             .rename_table(&table, &new_name)
             .map_err(error::into_pyerr)?;
-        self.table.name = new_name;
+        self.table = self.table.with_name(&new_name);
         Ok(())
     }
 

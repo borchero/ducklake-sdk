@@ -237,7 +237,7 @@ impl Catalog {
                 components.push(current.schema_name.clone());
             }
             components.reverse();
-            let name = crate::SchemaName::new(components);
+            let name = crate::QualifiedName::new(components);
 
             // 1) Create the catalog schema
             let catalog_schema = CatalogSchema {
@@ -342,10 +342,7 @@ impl Catalog {
             // 4) Construct the full table catalog object
             let catalog_table = CatalogTable {
                 id: Some(table.table_id),
-                name: crate::QualifiedName {
-                    schema: schema.name().clone(),
-                    name: table_name.clone(),
-                },
+                name: schema.name().child(&table_name),
                 columns: table_columns,
                 partition: table_partition,
                 sort_info: table_sort_info,
@@ -387,10 +384,7 @@ impl Catalog {
             // 2) Construct the full view catalog object
             let catalog_view = CatalogView {
                 id: Some(view.view_id),
-                name: crate::QualifiedName {
-                    schema: schema.name().clone(),
-                    name: view_name.clone(),
-                },
+                name: schema.name().child(&view_name),
                 sql: view.sql,
                 dialect: view.dialect,
                 column_aliases: view
@@ -434,10 +428,7 @@ impl Catalog {
             // 2) Construct the full macro catalog object
             let catalog_macro = CatalogMacro::from_ducklake(
                 macro_.macro_id,
-                crate::QualifiedName {
-                    schema: schema.name().clone(),
-                    name: macro_.macro_name.clone(),
-                },
+                schema.name().child(&macro_.macro_name),
                 implementations.remove(&macro_.macro_id).unwrap_or_default(),
                 parameters,
             )?;

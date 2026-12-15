@@ -34,7 +34,7 @@ impl Ducklake {
     /// List tables and their aggregate statistics at a single snapshot.
     pub async fn list_tables_with_statistics(
         &self,
-        schema: Option<&crate::SchemaName>,
+        schema: Option<&crate::QualifiedName>,
     ) -> DucklakeResult<Vec<(Table, TableStatistics)>> {
         // Find all tables
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;

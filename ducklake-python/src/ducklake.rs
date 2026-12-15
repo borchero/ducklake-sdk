@@ -130,7 +130,7 @@ impl PyDucklake {
     pub fn create_schema(
         &self,
         py: Python,
-        name: Wrap<ducklake::SchemaName>,
+        name: Wrap<ducklake::QualifiedName>,
         data_path: Option<String>,
         if_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
@@ -141,7 +141,7 @@ impl PyDucklake {
     pub fn delete_schema(
         &self,
         py: Python,
-        name: Wrap<ducklake::SchemaName>,
+        name: Wrap<ducklake::QualifiedName>,
         cascade: bool,
         if_not_exists: Wrap<ducklake::IfExistsStrategy>,
     ) -> PyResult<()> {
@@ -290,7 +290,7 @@ impl PyDucklake {
     pub fn list_tables_with_statistics(
         &self,
         py: Python,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<Vec<(PyTable, Wrap<ducklake::TableStatistics>)>> {
         let schema = schema.map(|schema| schema.0);
         block_on(py, self.0.list_tables_with_statistics(schema.as_ref()))
@@ -306,7 +306,7 @@ impl PyDucklake {
     pub fn list_tables(
         &self,
         py: Python,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<Vec<PyTable>> {
         let schema = schema.map(|schema| schema.0);
         block_on(py, self.0.list_tables(schema.as_ref()))
@@ -355,7 +355,7 @@ impl PyDucklake {
     pub fn list_views(
         &self,
         py: Python,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<Vec<PyView>> {
         let schema = schema.map(|schema| schema.0);
         block_on(py, self.0.list_views(schema.as_ref()))
@@ -397,7 +397,7 @@ impl PyDucklake {
     pub fn list_macros(
         &self,
         py: Python,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<Vec<PyMacro>> {
         let schema = schema.map(|schema| schema.0);
         block_on(py, self.0.list_macros(schema.as_ref()))
@@ -417,9 +417,14 @@ impl PyDucklake {
             .map_err(error::into_pyerr)
     }
 
-    pub fn list_schemas(&self, py: Python) -> PyResult<Vec<Wrap<ducklake::SchemaName>>> {
+    pub fn list_schemas(&self, py: Python) -> PyResult<Vec<String>> {
         block_on(py, self.0.list_schemas())
-            .map(|schemas| schemas.into_iter().map(Wrap).collect())
+            .map(|schemas| {
+                schemas
+                    .iter()
+                    .map(ducklake::QualifiedName::to_unquoted_string)
+                    .collect()
+            })
             .map_err(error::into_pyerr)
     }
 
@@ -432,7 +437,7 @@ impl PyDucklake {
         py: Python,
         key: String,
         value: Option<String>,
-        schema: Option<Wrap<ducklake::SchemaName>>,
+        schema: Option<Wrap<ducklake::QualifiedName>>,
     ) -> PyResult<()> {
         let schema = schema.map(|schema| schema.0);
         if let Some(v) = value {

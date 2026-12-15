@@ -12,7 +12,6 @@ use crate::{
     DucklakeResult,
     IfExistsStrategy,
     QualifiedName,
-    SchemaName,
     Table,
     WriteDataFile,
     io,
@@ -36,7 +35,7 @@ impl<'a> From<(QualifiedName, &'a Table)> for TableTransfer<'a> {
     fn from((name, table): (QualifiedName, &'a Table)) -> Self {
         Self {
             table,
-            name: Some(name),
+            name: Some(name.into_object()),
         }
     }
 }
@@ -237,9 +236,9 @@ impl Ducklake {
             } = info;
 
             // Create the target schema along with all of its missing ancestors.
-            let components = name.schema.components();
+            let components = name.parent();
             for depth in 1..=components.len() {
-                let schema = SchemaName::new(components[..depth].to_vec());
+                let schema = QualifiedName::new(components[..depth].to_vec());
                 tx.create_schema(schema, None, IfExistsStrategy::Skip)?;
             }
             let mut table = tx.create_transfer_table(name.clone(), info, retired_columns)?;

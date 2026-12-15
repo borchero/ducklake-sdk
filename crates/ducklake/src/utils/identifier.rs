@@ -55,52 +55,14 @@ pub(crate) fn format_identifier<S: AsRef<str>>(components: &[S]) -> String {
         .join(".")
 }
 
-/// Parse a dot-separated path whose components are either quoted identifiers or raw strings
-/// which neither contain dots nor start with a quote, e.g. `a.b`, `"a.b".c` or `my-schema`.
-pub(crate) fn parse_path(s: &str) -> Option<Vec<String>> {
-    let mut components = Vec::new();
-    let mut rest = s;
-    loop {
-        let (component, remainder) = match rest.strip_prefix('"') {
-            Some(quoted) => {
-                let mut component = String::new();
-                let mut chars = quoted.char_indices().peekable();
-                let end = loop {
-                    match chars.next()? {
-                        (_, '"') if chars.next_if(|(_, c)| *c == '"').is_some() => {
-                            component.push('"')
-                        }
-                        (i, '"') => break i + 1,
-                        (_, c) => component.push(c),
-                    }
-                };
-                (component, &quoted[end..])
-            }
-            None => {
-                let end = rest.find('.').unwrap_or(rest.len());
-                (rest[..end].to_string(), &rest[end..])
-            }
-        };
-        if component.is_empty() {
-            return None;
-        }
-        components.push(component);
-        match remainder.strip_prefix('.') {
-            Some(next) => rest = next,
-            None if remainder.is_empty() => return Some(components),
-            None => return None,
-        }
-    }
-}
-
-/// Format a path such that it can be parsed by [`parse_path`], quoting only those components
-/// which require quoting.
-pub(crate) fn format_path<S: AsRef<str>>(components: &[S]) -> String {
+/// Format an identifier from its components, quoting only those components which cannot be
+/// parsed as unquoted identifiers.
+pub(crate) fn format_identifier_minimal<S: AsRef<str>>(components: &[S]) -> String {
     components
         .iter()
         .map(|s| match s.as_ref() {
-            s if s.contains('.') || s.starts_with('"') => format!("\"{}\"", quote(s)),
-            s => s.to_string(),
+            s if is_unquoted_identifier(s) => s.to_string(),
+            s => format!("\"{}\"", quote(s)),
         })
         .collect::<Vec<_>>()
         .join(".")
@@ -133,6 +95,11 @@ pub(crate) fn format_identifier_list<S: AsRef<str>>(identifiers: &[S]) -> String
 }
 
 /* ------------------------------------------- UTILS ------------------------------------------- */
+
+fn is_unquoted_identifier(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
 
 fn quote(s: &str) -> String {
     s.replace("\"", "\"\"")
@@ -206,6 +173,23 @@ mod tests {
         let parsed = parse_identifier(&formatted).unwrap();
         let expected: Vec<String> = components.into_iter().map(String::from).collect();
         assert_eq!(parsed, expected);
+    }
+
+    #[rstest]
+    #[case(vec!["a"], "a")]
+    #[case(vec!["_a1", "B"], "_a1.B")]
+    #[case(vec!["a.b", "c"], "\"a.b\".c")]
+    #[case(vec!["hello world"], "\"hello world\"")]
+    #[case(vec!["my-schema"], "\"my-schema\"")]
+    #[case(vec!["1a"], "\"1a\"")]
+    #[case(vec!["a\"b"], "\"a\"\"b\"")]
+    fn test_format_identifier_minimal(#[case] components: Vec<&str>, #[case] expected: &str) {
+        // Act
+        let formatted = format_identifier_minimal(&components);
+
+        // Assert
+        assert_eq!(formatted, expected);
+        assert_eq!(parse_identifier(&formatted).unwrap(), components);
     }
 
     #[rstest]

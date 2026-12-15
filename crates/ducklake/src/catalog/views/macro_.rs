@@ -68,11 +68,11 @@ impl<'a> MacroViewMut<'a> {
         let name = self.inner().name.clone();
         let macro_type = self.inner().macro_type;
         self.catalog
-            .schema_mut(&name.schema)
+            .schema_mut(name.parent())
             .expect("macro schema must exist")
             .inner_mut()
             .macros
-            .remove(&(name.name.to_ascii_lowercase(), macro_type));
+            .remove(&(name.name().to_ascii_lowercase(), macro_type));
     }
 }
 impl<'a, C: Deref<Target = Catalog>> MacroView<'a, C> {
@@ -102,11 +102,11 @@ impl TryIntoRef<MacroRef> for (&QualifiedName, MacroType) {
 
     fn try_into_ref(self, catalog: &Catalog) -> Result<MacroRef, Self::Error> {
         let (name, macro_type) = self;
-        let schema = catalog.schema(&name.schema)?;
+        let schema = catalog.schema(name.parent())?;
         let idx = *schema
             .inner()
             .macros
-            .get(&(name.name.to_ascii_lowercase(), macro_type))
+            .get(&(name.name().to_ascii_lowercase(), macro_type))
             .ok_or_else(|| DucklakeError::macro_not_found(name))?;
         Ok(idx.into())
     }

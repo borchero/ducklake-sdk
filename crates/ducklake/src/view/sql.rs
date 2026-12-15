@@ -43,7 +43,7 @@ pub(crate) struct SqlMacro {
 pub(crate) fn expand_macros(
     sql: &str,
     dialect: &str,
-    default_schema: &crate::SchemaName,
+    default_schema: &crate::QualifiedName,
     macros: &[SqlMacro],
 ) -> DucklakeResult<String> {
     let mut statement = parse_select_query(sql, dialect)?;
@@ -102,7 +102,7 @@ pub(crate) fn parse_select_query(sql: &str, dialect: &str) -> DucklakeResult<Sta
 pub(crate) fn find_referenced_tables_in_schema(
     sql: &str,
     dialect: &str,
-    default_schema: &crate::SchemaName,
+    default_schema: &crate::QualifiedName,
 ) -> DucklakeResult<Vec<QualifiedName>> {
     let statement = parse_select_query(sql, dialect)?;
 
@@ -137,7 +137,7 @@ pub(crate) fn parse_scalar_macro_expression(sql: &str, dialect: &str) -> Result<
 
 struct MacroExpander<'a> {
     dialect: &'a str,
-    default_schema: &'a crate::SchemaName,
+    default_schema: &'a crate::QualifiedName,
     macros: &'a [SqlMacro],
     active: Vec<(QualifiedName, MacroType)>,
 }
@@ -210,16 +210,14 @@ impl<'a> MacroExpander<'a> {
     fn find_macro(&self, name: &ObjectName, macro_type: MacroType) -> Option<&'a SqlMacro> {
         let is_unqualified = name.0.len() == 1;
         let name = QualifiedName::from_object_name(name, self.default_schema)?;
-        let find_in_schema = |schema: &crate::SchemaName| {
+        let find = |name: &QualifiedName| {
             self.macros.iter().find(|macro_| {
-                macro_.macro_type == macro_type
-                    && macro_.name.schema.eq_ignore_ascii_case(schema)
-                    && macro_.name.name.eq_ignore_ascii_case(&name.name)
+                macro_.macro_type == macro_type && macro_.name.eq_ignore_ascii_case(name)
             })
         };
-        find_in_schema(&name.schema).or_else(|| {
+        find(&name).or_else(|| {
             is_unqualified
-                .then(|| find_in_schema(&crate::SchemaName::main()))
+                .then(|| find(&QualifiedName::main().child(name.name())))
                 .flatten()
         })
     }
@@ -484,7 +482,6 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::SchemaName;
 
     #[rstest]
     #[case(MacroType::Scalar, "m(x)", "SELECT m(1)")]
@@ -505,7 +502,7 @@ mod tests {
         }];
 
         // Act
-        let result = expand_macros(query, "duckdb", &SchemaName::main(), &macros);
+        let result = expand_macros(query, "duckdb", &QualifiedName::main(), &macros);
 
         // Assert
         assert!(
@@ -530,9 +527,12 @@ mod tests {
 
     #[test]
     fn test_referenced_tables_simple() {
-        let tables =
-            find_referenced_tables_in_schema("SELECT * FROM users", "duckdb", &SchemaName::main())
-                .unwrap();
+        let tables = find_referenced_tables_in_schema(
+            "SELECT * FROM users",
+            "duckdb",
+            &QualifiedName::main(),
+        )
+        .unwrap();
         assert_eq!(tables, vec!["main.users".try_into().unwrap()]);
     }
 
@@ -541,7 +541,7 @@ mod tests {
         let tables = find_referenced_tables_in_schema(
             "SELECT * FROM my_schema.orders o JOIN main.users u ON o.uid = u.id",
             "duckdb",
-            &SchemaName::main(),
+            &QualifiedName::main(),
         )
         .unwrap();
         assert!(tables.contains(&"my_schema.orders".try_into().unwrap()));
@@ -553,7 +553,7 @@ mod tests {
         let tables = find_referenced_tables_in_schema(
             "SELECT * FROM users",
             "duckdb",
-            &SchemaName::named("analytics"),
+            &QualifiedName::named("analytics"),
         )
         .unwrap();
         assert_eq!(tables, vec!["analytics.users".try_into().unwrap()]);
@@ -562,11 +562,12 @@ mod tests {
     #[test]
     fn test_referenced_tables_excludes_ctes() {
         let sql = "WITH recent AS (SELECT * FROM events) SELECT * FROM recent JOIN users ON true";
-        let tables = find_referenced_tables_in_schema(sql, "duckdb", &SchemaName::main()).unwrap();
+        let tables =
+            find_referenced_tables_in_schema(sql, "duckdb", &QualifiedName::main()).unwrap();
         // `recent` is a CTE and must be excluded; `events` and `users` remain.
         assert!(tables.contains(&"main.events".try_into().unwrap()));
         assert!(tables.contains(&"main.users".try_into().unwrap()));
-        assert!(!tables.iter().any(|t| t.name == "recent"));
+        assert!(!tables.iter().any(|t| t.name() == "recent"));
     }
 
     #[rstest]
@@ -578,7 +579,7 @@ mod tests {
 
         // Act
         let tables =
-            find_referenced_tables_in_schema(&sql, "duckdb", &SchemaName::main()).unwrap();
+            find_referenced_tables_in_schema(&sql, "duckdb", &QualifiedName::main()).unwrap();
 
         // Assert
         assert_eq!(tables, vec!["main.events".try_into().unwrap()]);

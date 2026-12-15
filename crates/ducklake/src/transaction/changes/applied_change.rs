@@ -4,7 +4,7 @@ use std::str::FromStr;
 use itertools::Itertools;
 
 use crate::catalog::Catalog;
-use crate::{DucklakeError, DucklakeResult, SchemaName};
+use crate::{DucklakeError, DucklakeResult, QualifiedName};
 
 /* -------------------------------------- CHANGE TYPE SET -------------------------------------- */
 
@@ -67,7 +67,7 @@ impl FromStr for AppliedChangeSet {
 ///
 /// A schema which is unknown to the catalog was created and dropped concurrently, i.e. nothing
 /// can have been created in it by the transaction that the catalog belongs to.
-fn known_schema_name(catalog: &Catalog, schema_id: i64) -> Option<SchemaName> {
+fn known_schema_name(catalog: &Catalog, schema_id: i64) -> Option<QualifiedName> {
     catalog
         .schema(schema_id)
         .ok()
@@ -76,7 +76,7 @@ fn known_schema_name(catalog: &Catalog, schema_id: i64) -> Option<SchemaName> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::transaction) enum AppliedChange {
-    CreatedSchema { name: SchemaName },
+    CreatedSchema { name: QualifiedName },
     CreatedTable { name: crate::QualifiedName },
     CreatedView { name: crate::QualifiedName },
     CreatedScalarMacro { name: String },
@@ -137,7 +137,7 @@ impl AppliedChange {
                 let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
                     return Ok(());
                 };
-                if schema_name == table_name.schema {
+                if schema_name.components() == table_name.parent() {
                     format!(
                         "attempting to drop schema with ID {schema_id} but table {table_name} was created in it"
                     )
@@ -150,7 +150,7 @@ impl AppliedChange {
                 let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
                     return Ok(());
                 };
-                if schema_name == view_name.schema {
+                if schema_name.components() == view_name.parent() {
                     format!(
                         "attempting to drop schema with ID {schema_id} but view {view_name} was created in it"
                     )
@@ -165,8 +165,8 @@ impl AppliedChange {
                 let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
                     return Ok(());
                 };
-                let macro_name: crate::QualifiedName = name.parse()?;
-                if schema_name == macro_name.schema {
+                let macro_name = QualifiedName::object(name)?;
+                if schema_name.components() == macro_name.parent() {
                     format!(
                         "attempting to drop schema with ID {schema_id} but macro {macro_name} was created in it"
                     )
@@ -371,10 +371,10 @@ impl FromStr for AppliedChange {
                 name: param.parse()?,
             },
             "created_table" => CreatedTable {
-                name: param.parse()?,
+                name: QualifiedName::object(param)?,
             },
             "created_view" => CreatedView {
-                name: param.parse()?,
+                name: QualifiedName::object(param)?,
             },
             "created_scalar_macro" => CreatedScalarMacro {
                 name: param.to_string(),
@@ -457,7 +457,7 @@ mod tests {
     fn test_applied_changes_to_string() {
         let changes = vec![
             AppliedChange::CreatedSchema {
-                name: crate::SchemaName::named("test_schema"),
+                name: crate::QualifiedName::named("test_schema"),
             },
             AppliedChange::DroppedSchema { id: 42 },
         ];
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(applied_changes.changes.len(), 2);
         match &applied_changes.changes[0] {
             AppliedChange::CreatedSchema { name } => {
-                assert_eq!(name, &crate::SchemaName::named("test_schema"))
+                assert_eq!(name, &crate::QualifiedName::named("test_schema"))
             }
             _ => panic!(),
         }
@@ -522,7 +522,7 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(AppliedChange::CreatedSchema { name: crate::SchemaName::named("s") })]
+    #[case(AppliedChange::CreatedSchema { name: crate::QualifiedName::named("s") })]
     #[case(AppliedChange::CreatedTable { name: "main.t".parse().unwrap() })]
     #[case(AppliedChange::CreatedView { name: "main.v".parse().unwrap() })]
     #[case(AppliedChange::CreatedScalarMacro { name: r#""main"."m""#.to_string() })]

@@ -288,7 +288,7 @@ def test_create_nested_schema_default_data_path(
     assert child.path == f"{child.schema_uuid}/"
 
 
-@pytest.mark.parametrize("name_template", ['"{}.child"', "{}-child", "{} child"])
+@pytest.mark.parametrize("name_template", ['"{}.child"', '"{}-child"', '"{} child"'])
 def test_create_schema_with_special_characters(
     shared_ducklake: dl.Ducklake, random_schema_name: str, name_template: str
 ) -> None:

@@ -31,7 +31,8 @@ class QualifiedName(NamedTuple):
     """A tuple representing the schema and name of an object."""
 
     #: The schema of the object. The default schema is "main". Nested schemas are given as
-    #: dot-separated paths (e.g. "sales.europe"), quoting components which contain dots.
+    #: dot-separated paths (e.g. "sales.europe"), quoting components which are not plain
+    #: identifiers.
     schema: str
     #: The name of the object within the schema.
     name: str

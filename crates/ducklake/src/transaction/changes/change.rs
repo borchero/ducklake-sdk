@@ -250,7 +250,7 @@ pub(crate) enum Change {
     CreateSchema {
         schema_ref: SchemaRef,
         parent_ref: Option<SchemaRef>,
-        name: crate::SchemaName,
+        name: crate::QualifiedName,
         uuid: db::UuidText,
         path: io::DucklakePath,
     },
@@ -453,7 +453,7 @@ impl Change {
                 state,
                 schema_ref,
                 parent_ref.as_ref(),
-                name.leaf(),
+                name.name(),
                 *uuid,
                 path,
             ),

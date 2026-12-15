@@ -2,7 +2,7 @@ use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
 use crate::db::sea_query_ext::EntityColumn;
 use crate::spec::{SpecVersion, VersionedFeature, ducklake_schema};
-use crate::{DucklakeResult, IntoSchemaName, SchemaName, db, io};
+use crate::{DucklakeResult, IntoQualifiedName, QualifiedName, db, io};
 
 /// Schemas nested in other schemas, introduced in DuckLake v1.1.
 struct NestedSchemas;
@@ -26,30 +26,31 @@ impl<'a> Transaction<'a> {
     /// named after its UUID.
     pub fn create_schema(
         &mut self,
-        name: impl IntoSchemaName,
+        name: impl IntoQualifiedName,
         path: Option<String>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name: SchemaName = name.try_into().map_err(|e| e.into())?;
+        let name: QualifiedName = name.try_into().map_err(|e| e.into())?;
 
         // If the schema already exists and the strategy is specified accordingly, simply
         // return without making any changes
         if matches!(if_exists, IfExistsStrategy::Skip) && self.catalog().schema(&name).is_ok() {
             return Ok(());
         }
-        if name.is_nested() {
+        let is_nested = !name.parent().is_empty();
+        if is_nested {
             self.spec_version.check_supports(&NestedSchemas)?;
         }
 
-        let parent_ref = match name.parent() {
-            Some(parent) => Some(self.catalog().schema(&parent)?.ref_()),
-            None => None,
+        let parent_ref = match is_nested {
+            true => Some(self.catalog().schema(name.parent())?.ref_()),
+            false => None,
         };
 
         let uuid = db::UuidText::now_v7();
-        let path = path.unwrap_or_else(|| match name.is_nested() {
+        let path = path.unwrap_or_else(|| match is_nested {
             true => uuid.0.to_string(),
-            false => name.leaf().to_string(),
+            false => name.name().to_string(),
         });
         let path = path.parse::<io::DucklakePath>()?.ensure_directory();
         let schema_ref = self.catalog_mut().add_schema(&name, path.clone())?;
@@ -68,11 +69,11 @@ impl<'a> Transaction<'a> {
     /// views, macros and nested schemas.
     pub fn delete_schema(
         &mut self,
-        name: impl IntoSchemaName,
+        name: impl IntoQualifiedName,
         cascade: bool,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name: SchemaName = name.try_into().map_err(|e| e.into())?;
+        let name: QualifiedName = name.try_into().map_err(|e| e.into())?;
 
         // If the schema does not exist and the strategy is specified accordingly, simply
         // return without making any changes
@@ -97,7 +98,7 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
-    fn delete_schema_contents(&mut self, name: &SchemaName) -> DucklakeResult<()> {
+    fn delete_schema_contents(&mut self, name: &QualifiedName) -> DucklakeResult<()> {
         for table_name in self.list_tables(Some(name))? {
             self.delete_table(table_name, IfExistsStrategy::Fail)?;
         }
@@ -110,7 +111,7 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
-    fn delete_empty_schema(&mut self, name: &SchemaName) -> DucklakeResult<()> {
+    fn delete_empty_schema(&mut self, name: &QualifiedName) -> DucklakeResult<()> {
         let mut schema = self.catalog_mut().schema_mut(name)?;
         schema.delete()?;
         let change = Change::DeleteSchema {

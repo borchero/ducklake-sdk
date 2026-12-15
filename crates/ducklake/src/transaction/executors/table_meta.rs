@@ -35,7 +35,7 @@ pub(crate) fn create_table<'a>(
         begin_snapshot: state.snapshot_id(),
         end_snapshot: None,
         table_uuid: Some(db::UuidText::now_v7()),
-        table_name: name.name.clone(),
+        table_name: name.name().to_string(),
         path: path.to_string(),
         path_is_relative: true,
     };
@@ -114,9 +114,11 @@ pub(crate) fn rename_table<'a>(
         .iter_mut()
         .find(|t| t.table_id == table_id)
     {
-        table.table_name = name.name.clone();
+        table.table_name = name.name().to_string();
     } else {
-        changes.renamed_tables.insert(table_id, name.name.clone());
+        changes
+            .renamed_tables
+            .insert(table_id, name.name().to_string());
     }
 
     Ok(())
