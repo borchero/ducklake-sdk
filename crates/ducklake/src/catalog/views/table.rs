@@ -227,19 +227,17 @@ impl<'a> TableViewMut<'a> {
 
     pub(crate) fn rename(&mut self, new_name: &str) -> DucklakeResult<()> {
         let name = self.name().clone();
+        let mut renamed = name.clone();
+        renamed.set_name(new_name);
 
         // Ensure that the new name does not already exist
         let mut schema = self.catalog.schema_mut(name.parent())?;
         let catalog_schema = schema.inner_mut();
         if catalog_schema.tables.contains_key(new_name) {
-            return Err(DucklakeError::table_already_exists(
-                &name.with_name(new_name),
-            ));
+            return Err(DucklakeError::table_already_exists(&renamed));
         }
         if catalog_schema.views.contains_key(new_name) {
-            return Err(DucklakeError::view_already_exists(
-                &name.with_name(new_name),
-            ));
+            return Err(DucklakeError::view_already_exists(&renamed));
         }
 
         // Rename the table in the schema's table mapping
@@ -249,8 +247,7 @@ impl<'a> TableViewMut<'a> {
             .insert(new_name.to_string(), arena_idx);
 
         // Rename the table itself
-        let table = self.inner_mut();
-        table.name.set_name(new_name);
+        self.inner_mut().name = renamed;
         Ok(())
     }
 

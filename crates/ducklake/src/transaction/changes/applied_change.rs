@@ -63,17 +63,6 @@ impl FromStr for AppliedChangeSet {
 
 /* ---------------------------------------- CHANGE TYPE ---------------------------------------- */
 
-/// The name of the schema with the provided ID, if the catalog knows it.
-///
-/// A schema which is unknown to the catalog was created and dropped concurrently, i.e. nothing
-/// can have been created in it by the transaction that the catalog belongs to.
-fn known_schema_name(catalog: &Catalog, schema_id: i64) -> Option<QualifiedName> {
-    catalog
-        .schema(schema_id)
-        .ok()
-        .map(|schema| schema.name().clone())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::transaction) enum AppliedChange {
     CreatedSchema { name: QualifiedName },
@@ -99,6 +88,20 @@ pub(in crate::transaction) enum AppliedChange {
 }
 
 impl AppliedChange {
+    /// The kind and name of the object created by this change, if any.
+    fn created(&self) -> DucklakeResult<Option<(&'static str, QualifiedName)>> {
+        use AppliedChange::*;
+        Ok(match self {
+            CreatedSchema { name } => Some(("schema", name.clone())),
+            CreatedTable { name } => Some(("table", name.clone())),
+            CreatedView { name } => Some(("view", name.clone())),
+            CreatedScalarMacro { name } | CreatedTableMacro { name } => {
+                Some(("macro", QualifiedName::object(name.as_str())?))
+            }
+            _ => None,
+        })
+    }
+
     fn check_conflict(&self, other: &AppliedChange, catalog: &Catalog) -> DucklakeResult<()> {
         // List of conflicting change types can be found here:
         // https://ducklake.select/docs/stable/duckdb/advanced_features/conflict_resolution#logical-conflicts
@@ -119,60 +122,22 @@ impl AppliedChange {
                     other.action()
                 )
             }
-            (DroppedSchema { id: schema_id }, CreatedSchema { name })
-            | (CreatedSchema { name }, DroppedSchema { id: schema_id }) => {
-                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
+            (DroppedSchema { id: schema_id }, change)
+            | (change, DroppedSchema { id: schema_id }) => {
+                let Some((kind, name)) = change.created()? else {
                     return Ok(());
                 };
-                if name.is_descendant_of(&schema_name) {
-                    format!(
-                        "attempting to drop schema with ID {schema_id} but schema {name} was created in it"
-                    )
-                } else {
-                    return Ok(());
-                }
-            }
-            (DroppedSchema { id: schema_id }, CreatedTable { name: table_name })
-            | (CreatedTable { name: table_name }, DroppedSchema { id: schema_id }) => {
-                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
+                // A schema unknown to the catalog was created after this transaction started, so
+                // nothing in this transaction can have been created inside it.
+                let Ok(schema) = catalog.schema(*schema_id) else {
                     return Ok(());
                 };
-                if schema_name.components() == table_name.parent() {
-                    format!(
-                        "attempting to drop schema with ID {schema_id} but table {table_name} was created in it"
-                    )
-                } else {
+                if !name.parent().starts_with(schema.name().components()) {
                     return Ok(());
                 }
-            }
-            (DroppedSchema { id: schema_id }, CreatedView { name: view_name })
-            | (CreatedView { name: view_name }, DroppedSchema { id: schema_id }) => {
-                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
-                    return Ok(());
-                };
-                if schema_name.components() == view_name.parent() {
-                    format!(
-                        "attempting to drop schema with ID {schema_id} but view {view_name} was created in it"
-                    )
-                } else {
-                    return Ok(());
-                }
-            }
-            (DroppedSchema { id: schema_id }, CreatedScalarMacro { name })
-            | (CreatedScalarMacro { name }, DroppedSchema { id: schema_id })
-            | (DroppedSchema { id: schema_id }, CreatedTableMacro { name })
-            | (CreatedTableMacro { name }, DroppedSchema { id: schema_id }) => {
-                let Some(schema_name) = known_schema_name(catalog, *schema_id) else {
-                    return Ok(());
-                };
-                let macro_name = QualifiedName::object(name)?;
-                if schema_name.components() == macro_name.parent() {
-                    format!(
-                        "attempting to drop schema with ID {schema_id} but macro {macro_name} was created in it"
-                    )
-                } else {
-                    return Ok(());
-                }
+                format!(
+                    "attempting to drop schema with ID {schema_id} but {kind} {name} was created in it"
+                )
             }
             // --- Tables ---
             (CreatedTable { name: lhs_name }, CreatedTable { name: rhs_name })

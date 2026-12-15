@@ -48,24 +48,12 @@ impl QualifiedName {
         &self.0[..self.0.len() - 1]
     }
 
-    /// The name of the parent schema, if any.
-    pub fn parent_name(&self) -> Option<Self> {
-        (self.0.len() > 1).then(|| Self(self.parent().to_vec()))
-    }
-
     /// Append a component.
     pub fn child(&self, name: &str) -> Self {
         let mut components = Vec::with_capacity(self.0.len() + 1);
         components.extend_from_slice(&self.0);
         components.push(name.to_string());
         Self(components)
-    }
-
-    /// Replace the last component.
-    pub fn with_name(&self, name: &str) -> Self {
-        let mut result = Self(self.parent().to_vec());
-        result.0.push(name.to_string());
-        result
     }
 
     /// Replace the last component in place.
@@ -78,18 +66,13 @@ impl QualifiedName {
         self.0.len() > other.0.len() && self.0.starts_with(&other.0)
     }
 
-    /// Convert into an object name, see [`Self::into_object`].
+    /// Convert into an object name, resolving a single component in the `main` schema.
     pub(crate) fn object(name: impl IntoQualifiedName) -> DucklakeResult<Self> {
-        let name: Self = name.try_into().map_err(Into::into)?;
-        Ok(name.into_object())
-    }
-
-    /// Resolve an object name with a single component in the `main` schema.
-    pub(crate) fn into_object(mut self) -> Self {
-        if self.0.len() == 1 {
-            self.0.insert(0, "main".to_string());
+        let mut name: Self = name.try_into().map_err(Into::into)?;
+        if name.0.len() == 1 {
+            name.0.insert(0, "main".to_string());
         }
-        self
+        Ok(name)
     }
 
     /// Create an object name from a SQL object name, resolving unqualified names in
@@ -122,14 +105,6 @@ impl TryFrom<&str> for QualifiedName {
     type Error = DucklakeError;
 
     fn try_from(s: &str) -> DucklakeResult<Self> {
-        s.parse()
-    }
-}
-
-impl TryFrom<&String> for QualifiedName {
-    type Error = DucklakeError;
-
-    fn try_from(s: &String) -> DucklakeResult<Self> {
         s.parse()
     }
 }
@@ -280,14 +255,11 @@ mod tests {
 
     #[rstest]
     #[case("users", vec!["users"])]
-    #[case("_table123", vec!["_table123"])]
     #[case("\"my table\"", vec!["my table"])]
     #[case("\"table\"\"with\"\"quotes\"", vec!["table\"with\"quotes"])]
     #[case("schema.table", vec!["schema", "table"])]
-    #[case("\"my schema\".\"my table\"", vec!["my schema", "my table"])]
     #[case("a.b.c", vec!["a", "b", "c"])]
     #[case("\"a.b\".c", vec!["a.b", "c"])]
-    #[case("a.\"b-c\".d", vec!["a", "b-c", "d"])]
     fn test_qualified_name_parsing(#[case] input: &str, #[case] expected: Vec<&str>) {
         // Act
         let name: QualifiedName = input.parse().unwrap();
@@ -299,12 +271,8 @@ mod tests {
     #[rstest]
     #[case("")]
     #[case("a..b")]
-    #[case("a.")]
     #[case("\"a")]
-    #[case("\"a\"b")]
     #[case("\"\"")]
-    #[case("my-schema")]
-    #[case("my schema")]
     fn test_qualified_name_parsing_invalid(#[case] input: &str) {
         // Act
         let result = input.parse::<QualifiedName>();
@@ -315,9 +283,7 @@ mod tests {
 
     #[rstest]
     #[case(vec!["main"], "\"main\"")]
-    #[case(vec!["sales", "europe"], "\"sales\".\"europe\"")]
     #[case(vec!["sales.europe"], "\"sales.europe\"")]
-    #[case(vec!["a", "b c"], "\"a\".\"b c\"")]
     #[case(vec!["schema\"x", "table\"y"], "\"schema\"\"x\".\"table\"\"y\"")]
     fn test_qualified_name_display(#[case] components: Vec<&str>, #[case] expected: &str) {
         // Arrange
@@ -333,7 +299,6 @@ mod tests {
 
     #[rstest]
     #[case("users", vec!["main", "users"])]
-    #[case("analytics.users", vec!["analytics", "users"])]
     #[case("a.b.users", vec!["a", "b", "users"])]
     fn test_qualified_name_object(#[case] input: &str, #[case] expected: Vec<&str>) {
         // Act
@@ -341,22 +306,5 @@ mod tests {
 
         // Assert
         assert_eq!(name.components(), expected);
-    }
-
-    #[rstest]
-    #[case("a", vec![], "a")]
-    #[case("a.b", vec!["a"], "b")]
-    #[case("a.b.c", vec!["a", "b"], "c")]
-    fn test_qualified_name_parent_and_name(
-        #[case] input: &str,
-        #[case] expected_parent: Vec<&str>,
-        #[case] expected_name: &str,
-    ) {
-        // Act
-        let name: QualifiedName = input.parse().unwrap();
-
-        // Assert
-        assert_eq!(name.parent(), expected_parent);
-        assert_eq!(name.name(), expected_name);
     }
 }

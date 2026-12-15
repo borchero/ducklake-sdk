@@ -35,7 +35,7 @@ impl<'a> From<(QualifiedName, &'a Table)> for TableTransfer<'a> {
     fn from((name, table): (QualifiedName, &'a Table)) -> Self {
         Self {
             table,
-            name: Some(name.into_object()),
+            name: Some(name),
         }
     }
 }
@@ -208,10 +208,11 @@ impl Ducklake {
         let target_names = tables
             .iter()
             .zip(&source_names)
-            .map(|(transfer, source_name)| {
-                transfer.name.clone().unwrap_or_else(|| source_name.clone())
+            .map(|(transfer, source_name)| match &transfer.name {
+                Some(name) => QualifiedName::object(name.clone()),
+                None => Ok(source_name.clone()),
             })
-            .collect::<Vec<_>>();
+            .collect::<DucklakeResult<Vec<_>>>()?;
 
         // Reject duplicate target names up front so a collision surfaces clearly rather than as a
         // confusing "already exists" error midway through the transaction.

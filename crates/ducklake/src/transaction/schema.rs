@@ -37,12 +37,12 @@ impl<'a> Transaction<'a> {
         if matches!(if_exists, IfExistsStrategy::Skip) && self.catalog().schema(&name).is_ok() {
             return Ok(());
         }
-        let parent_ref = match name.parent_name() {
-            Some(parent) => {
+        let parent_ref = match name.parent() {
+            [] => None,
+            parent => {
                 self.spec_version.check_supports(&NestedSchemas)?;
-                Some(self.catalog().schema(&parent)?.ref_())
+                Some(self.catalog().schema(parent)?.ref_())
             }
-            None => None,
         };
 
         let uuid = db::UuidText::now_v7();

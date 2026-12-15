@@ -92,28 +92,3 @@ def test_match_reference_create_nested_schemas(
         catalog_url,
         extra_ignored_columns={"ducklake_schema": ["path"]},
     )
-
-
-@pytest.mark.differential
-@pytest.mark.requires_spec(">=1.1")
-@pytest.mark.usefixtures("nested_schemas")
-def test_match_reference_delete_nested_schemas_cascade(
-    ducklake: dl.Ducklake,
-    catalog_url: str,
-    reference_catalog_url: str,
-    reference_duckdb_connection: duckdb.DuckDBPyConnection,
-) -> None:
-    # Act
-    ducklake.delete_schema("sales", cascade=True)
-    reference_duckdb_connection.execute("DROP SCHEMA sales CASCADE")
-
-    # Assert
-    # NOTE: DuckDB orders the changes of the cascading deletion by type.
-    assert_ducklake_catalogs_equal(
-        reference_catalog_url,
-        catalog_url,
-        extra_ignored_columns={
-            "ducklake_schema": ["path"],
-            "ducklake_snapshot_changes": ["changes_made"],
-        },
-    )

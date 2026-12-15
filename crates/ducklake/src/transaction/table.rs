@@ -632,7 +632,7 @@ impl<'a> Transaction<'a> {
         table.rename(new_name)?;
         let change = Change::RenameTable {
             table_ref: table.ref_(),
-            name: old_name.with_name(new_name),
+            name: table.name().clone(),
         };
         self.changes.push(change);
         Ok(())

@@ -27,9 +27,9 @@ if TYPE_CHECKING:
 
 
 #: Fully-qualified name of a schema or of an object (table, view or macro), given as its
-#: components starting at a top-level schema, e.g. ``("sales", "europe", "revenue")``. Wherever
+#: components starting at a top-level schema, e.g. `("sales", "europe", "revenue")`. Wherever
 #: a name is accepted, it may also be given as a dot-separated string such as
-#: ``"sales.europe.revenue"``. An object name with a single component refers to an object in the
+#: `"sales.europe.revenue"`. An object name with a single component refers to an object in the
 #: "main" schema.
 QualifiedName: TypeAlias = tuple[str, ...]
 
