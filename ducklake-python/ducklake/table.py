@@ -553,7 +553,7 @@ class Table:
     # ------------------------------------------------------------------------------------------- #
 
     def __repr__(self) -> str:
-        return f"Table(name={self.name!r})"
+        return f"Table({format_qualified_name(self.name)})"
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Table):

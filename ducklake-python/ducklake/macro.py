@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
+from ._native import format_qualified_name
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -53,7 +55,7 @@ class Macro:
         return macro
 
     def __repr__(self) -> str:
-        return f"Macro(name={self.name!r}, macro_type={self.macro_type!r})"
+        return f"Macro({format_qualified_name(self.name)}, macro_type={self.macro_type!r})"
 
 
 class MacroImplementation:

@@ -62,6 +62,17 @@ def test_create_overloaded_macro(shared_ducklake: dl.Ducklake, random_macro_name
     assert result == [(42, "hi!")]
 
 
+def test_macro_repr(shared_ducklake: dl.Ducklake, random_macro_name: str) -> None:
+    # Arrange
+    macro = shared_ducklake.create_macro(random_macro_name, "x + 1", ["x"])
+
+    # Act
+    actual = repr(macro)
+
+    # Assert
+    assert actual == f'Macro("main"."{random_macro_name}", macro_type=\'scalar\')'
+
+
 def test_list_macros_filters_schema(
     shared_ducklake: dl.Ducklake,
     macro_schema: str,

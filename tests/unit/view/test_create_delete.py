@@ -175,7 +175,7 @@ def test_view_repr(
     actual = repr(view)
 
     # Assert
-    assert actual == f"View(name=('main', '{random_view_name}'))"
+    assert actual == f'View("main"."{random_view_name}")'
 
 
 @pytest.mark.parametrize("if_not_exists", ["fail", "skip"])

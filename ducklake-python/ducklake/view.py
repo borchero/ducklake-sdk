@@ -180,4 +180,4 @@ class View:
     # ------------------------------------------------------------------------------------------- #
 
     def __repr__(self) -> str:
-        return f"View(name={self.name!r})"
+        return f"View({format_qualified_name(self.name)})"
