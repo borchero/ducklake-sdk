@@ -8,7 +8,6 @@ from collections.abc import Sequence
 from typing import (
     TYPE_CHECKING,
     Literal,
-    NamedTuple,
     Protocol,
     TypeAlias,
     TypedDict,
@@ -27,18 +26,12 @@ if TYPE_CHECKING:
 # ------------------------------------------ TABLE NAME ----------------------------------------- #
 
 
-class QualifiedName(NamedTuple):
-    """A tuple representing the schema and name of an object."""
-
-    #: The schema of the object. The default schema is "main".
-    schema: str
-    #: The name of the object within the schema.
-    name: str
-
-    def __str__(self) -> str:
-        schema = self.schema.replace('"', '""')
-        name = self.name.replace('"', '""')
-        return f'"{schema}"."{name}"'
+#: Fully-qualified name of a schema or of an object (table, view or macro), given as its
+#: components starting at a top-level schema, e.g. `("sales", "europe", "revenue")`. Wherever
+#: a name is accepted, it may also be given as a dot-separated string such as
+#: `"sales.europe.revenue"`. An object name with a single component refers to an object in the
+#: "main" schema.
+QualifiedName: TypeAlias = tuple[str, ...]
 
 
 # --------------------------------------- GLOBAL METADATA --------------------------------------- #

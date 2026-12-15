@@ -7,6 +7,7 @@ import pytest
 import sqlalchemy as sa
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 pytestmark = pytest.mark.skip_config(
     catalog="mysql", reason="The DuckDB MySQL connector is unreliable."
@@ -30,7 +31,7 @@ def test_execute_sql(
     shared_ducklake.execute_sql(query)
 
     # Assert
-    assert random_table_name in [table.name.name for table in shared_ducklake.list_tables()]
+    assert random_table_name in [table.name[-1] for table in shared_ducklake.list_tables()]
 
 
 @pytest.fixture(params=["parquet", "inline"])
@@ -58,7 +59,9 @@ def test_execute_sql_delete(
     historical_table = shared_ducklake.at(snapshot_id).table(sql_table.name)
 
     # Act
-    shared_ducklake.execute_sql(f"DELETE FROM {sql_table.name} WHERE {predicate}")
+    shared_ducklake.execute_sql(
+        f"DELETE FROM {format_qualified_name(sql_table.name)} WHERE {predicate}"
+    )
 
     # Assert
     assert sql_table.read_polars()["x"].sort().to_list() == expected
@@ -87,7 +90,7 @@ def test_execute_sql_delete_sqlalchemy(
     expected: list[int],
 ) -> None:
     # Arrange
-    query = sa.delete(sa.table(sql_table.name.name, schema=sql_table.name.schema)).where(predicate)
+    query = sa.delete(sa.table(sql_table.name[-1], schema=sql_table.name[-2])).where(predicate)
 
     # Act
     shared_ducklake.execute_sql(query)
@@ -109,7 +112,7 @@ def test_execute_sql_delete_readonly(
 
     # Act
     with pytest.raises(Exception, match="read.only|READ_ONLY"):
-        readonly.execute_sql(f"DELETE FROM {sql_table.name}")
+        readonly.execute_sql(f"DELETE FROM {format_qualified_name(sql_table.name)}")
 
     # Assert
     assert sql_table.read_polars()["x"].sort().to_list() == list(range(10))

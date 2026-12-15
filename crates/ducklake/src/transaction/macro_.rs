@@ -6,18 +6,25 @@ use sqlparser::parser::Parser;
 
 use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
-use crate::{DucklakeError, DucklakeResult, MacroInfo, MacroType, QualifiedName};
+use crate::{
+    DucklakeError,
+    DucklakeResult,
+    IntoQualifiedName,
+    MacroInfo,
+    MacroType,
+    QualifiedName,
+};
 
 impl<'a> Transaction<'a> {
     /// Create a macro in the catalog.
     pub fn create_macro(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         macro_type: MacroType,
         mut implementations: Vec<crate::MacroImplementation>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|error| error.into())?;
+        let name = QualifiedName::object(name)?;
         if matches!(if_exists, IfExistsStrategy::Skip)
             && self.catalog().macro_((&name, macro_type)).is_ok()
         {
@@ -44,11 +51,11 @@ impl<'a> Transaction<'a> {
     /// Delete a macro with the given name from the catalog.
     pub fn delete_macro(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         macro_type: MacroType,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|error| error.into())?;
+        let name = QualifiedName::object(name)?;
         if matches!(if_not_exists, IfExistsStrategy::Skip)
             && self.catalog().macro_((&name, macro_type)).is_err()
         {
@@ -301,7 +308,10 @@ mod tests {
         // Assert
         let expected = vec![("main.m".parse().unwrap(), macro_type)];
         assert_eq!(tx.list_macros(None).unwrap(), expected);
-        assert_eq!(tx.list_macros(Some("main")).unwrap(), expected);
+        assert_eq!(
+            tx.list_macros(Some(&crate::QualifiedName::main())).unwrap(),
+            expected
+        );
         assert!(lake.list_macros(None).await.unwrap().is_empty());
         tx.commit().await.unwrap();
         let macro_ = lake.macro_("m", macro_type).await.unwrap();

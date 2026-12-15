@@ -60,11 +60,11 @@ impl TryIntoRef<TableRef> for &crate::QualifiedName {
 
     fn try_into_ref(self, catalog: &Catalog) -> Result<TableRef, Self::Error> {
         let idx = *catalog
-            .schema(&self.schema)?
+            .schema(self.parent())?
             .inner()
             .tables
-            .get(&self.name)
-            .ok_or(DucklakeError::table_not_found(self))?;
+            .get(self.name())
+            .ok_or_else(|| DucklakeError::table_not_found(self))?;
         Ok(idx.into())
     }
 }
@@ -91,7 +91,7 @@ impl<'a, C: Deref<Target = Catalog>> TableView<'a, C> {
     }
 
     pub(crate) fn parent_schema(&self) -> super::schema::SchemaView<'_> {
-        self.catalog.schema(&self.name().schema).unwrap()
+        self.catalog.schema(self.name().parent()).unwrap()
     }
 }
 
@@ -101,7 +101,7 @@ impl<'a> TableViewMut<'a> {
     }
 
     pub(crate) fn parent_schema_mut(&mut self) -> super::schema::SchemaViewMut<'_> {
-        let schema_view = self.catalog.schema(&self.name().schema).unwrap();
+        let schema_view = self.catalog.schema(self.name().parent()).unwrap();
         self.catalog.schema_mut(schema_view.ref_()).unwrap()
     }
 }
@@ -227,35 +227,27 @@ impl<'a> TableViewMut<'a> {
 
     pub(crate) fn rename(&mut self, new_name: &str) -> DucklakeResult<()> {
         let name = self.name().clone();
+        let mut renamed = name.clone();
+        renamed.set_name(new_name);
 
         // Ensure that the new name does not already exist
-        let mut schema = self.catalog.schema_mut(&name.schema)?;
+        let mut schema = self.catalog.schema_mut(name.parent())?;
         let catalog_schema = schema.inner_mut();
         if catalog_schema.tables.contains_key(new_name) {
-            return Err(DucklakeError::table_already_exists(&crate::QualifiedName {
-                schema: name.schema.clone(),
-                name: new_name.to_string(),
-            }));
+            return Err(DucklakeError::table_already_exists(&renamed));
         }
         if catalog_schema.views.contains_key(new_name) {
-            return Err(DucklakeError::view_already_exists(&crate::QualifiedName {
-                schema: name.schema.clone(),
-                name: new_name.to_string(),
-            }));
+            return Err(DucklakeError::view_already_exists(&renamed));
         }
 
         // Rename the table in the schema's table mapping
-        let arena_idx = catalog_schema.tables.remove(&name.name).unwrap();
+        let arena_idx = catalog_schema.tables.remove(name.name()).unwrap();
         catalog_schema
             .tables
             .insert(new_name.to_string(), arena_idx);
 
         // Rename the table itself
-        let table = self.inner_mut();
-        table.name = crate::QualifiedName {
-            schema: table.name.schema.clone(),
-            name: new_name.to_string(),
-        };
+        self.inner_mut().name = renamed;
         Ok(())
     }
 
@@ -326,7 +318,7 @@ impl<'a> TableViewMut<'a> {
     /// Delete the table with the given identifier.
     pub(crate) fn delete(&mut self) {
         let table = self.inner_mut();
-        let name = table.name.name.clone();
+        let name = table.name.name().to_string();
         self.parent_schema_mut().inner_mut().tables.remove(&name);
     }
 }

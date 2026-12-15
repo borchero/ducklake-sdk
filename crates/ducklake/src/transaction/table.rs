@@ -14,6 +14,7 @@ use crate::{
     DucklakeError,
     DucklakeResult,
     IntoColumnName,
+    IntoQualifiedName,
     PartitionColumn,
     QualifiedName,
     Schema,
@@ -41,15 +42,20 @@ impl<'tx, 'a> TransactionTable<'tx, 'a> {
     fn new(tx: &'tx mut Transaction<'a>, name: QualifiedName) -> Self {
         Self { tx, name }
     }
+
+    /// The name of the table.
+    pub fn name(&self) -> &QualifiedName {
+        &self.name
+    }
 }
 
 impl<'a> Transaction<'a> {
     /// Get a handle to the table with the provided name within this transaction.
     pub fn table(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
     ) -> DucklakeResult<TransactionTable<'_, 'a>> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         // NOTE: We could create the TransactionTable directly here without querying the catalog
         //  first. However, we want to ensure that the table exists at this point.
         self.catalog().table(&name)?;
@@ -112,7 +118,7 @@ impl<'a> Transaction<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn create_table(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         columns: Vec<Column>,
         partition_columns: Option<Vec<PartitionColumn>>,
         sort_info: Option<Vec<crate::SortExpression>>,
@@ -120,7 +126,7 @@ impl<'a> Transaction<'a> {
         tags: Option<Tags>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<TransactionTable<'_, 'a>> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         self.create_table_inner(
             name,
             columns,
@@ -173,7 +179,7 @@ impl<'a> Transaction<'a> {
         // Ensure that no column clashes with the internal columns of inlined data tables
         let schema_id = self
             .catalog()
-            .schema(&name.schema)
+            .schema(name.parent())
             .ok()
             .and_then(|schema| schema.id());
         for column in &columns {
@@ -183,7 +189,7 @@ impl<'a> Transaction<'a> {
         self.check_partitioning_supported(partition_columns.as_deref())?;
 
         // Prepare the path
-        let path: io::DucklakePath = path.unwrap_or_else(|| name.name.clone()).parse()?;
+        let path: io::DucklakePath = path.unwrap_or_else(|| name.name().to_string()).parse()?;
         let path = path.ensure_directory();
 
         // Insert the table into the catalog along with all its metadata
@@ -234,10 +240,10 @@ impl<'a> Transaction<'a> {
     /// Delete the table with the provided name from the catalog.
     pub fn delete_table(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         // If the table does not exist and the strategy is specified accordingly, simply return
         // without making any changes
         if matches!(if_not_exists, IfExistsStrategy::Skip) && self.catalog().table(&name).is_err()
@@ -610,10 +616,7 @@ impl<'tx, 'a> TransactionTable<'tx, 'a> {
     /// Also see [`crate::Table::rename`].
     pub fn rename(&mut self, new_name: &str) -> DucklakeResult<()> {
         self.tx.rename_table(&self.name, new_name)?;
-        self.name = QualifiedName {
-            schema: self.name.schema.clone(),
-            name: new_name.to_string(),
-        };
+        self.name.set_name(new_name);
         Ok(())
     }
 }
@@ -621,7 +624,7 @@ impl<'tx, 'a> TransactionTable<'tx, 'a> {
 impl<'a> Transaction<'a> {
     #[visibility_if(feature = "python", pub)]
     fn rename_table(&mut self, old_name: &QualifiedName, new_name: &str) -> DucklakeResult<()> {
-        if old_name.name == new_name {
+        if old_name.name() == new_name {
             return Ok(());
         }
 
@@ -629,10 +632,7 @@ impl<'a> Transaction<'a> {
         table.rename(new_name)?;
         let change = Change::RenameTable {
             table_ref: table.ref_(),
-            name: QualifiedName {
-                schema: old_name.schema.clone(),
-                name: new_name.to_string(),
-            },
+            name: table.name().clone(),
         };
         self.changes.push(change);
         Ok(())

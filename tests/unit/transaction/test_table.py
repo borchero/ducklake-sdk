@@ -61,7 +61,7 @@ def test_double_rename_keeps_last(shared_ducklake: dl.Ducklake, random_table_nam
         tx.table(new_table_name + "_tmp").rename(new_table_name)
 
     # Assert
-    assert table.name.name == new_table_name
+    assert table.name[-1] == new_table_name
 
 
 def test_explicit_commit(shared_ducklake: dl.Ducklake, random_table_name: str) -> None:
@@ -125,11 +125,9 @@ def test_list_tables_reflects_transaction_changes(
 
     # Assert
     all_table_names = {table.name for table in all_tables}
-    assert dl.QualifiedName("main", existing_table_name) not in all_table_names
-    assert dl.QualifiedName(random_schema_name, random_table_name) in all_table_names
-    assert [table.name for table in schema_tables] == [
-        dl.QualifiedName(random_schema_name, random_table_name)
-    ]
+    assert ("main", existing_table_name) not in all_table_names
+    assert (random_schema_name, random_table_name) in all_table_names
+    assert [table.name for table in schema_tables] == [(random_schema_name, random_table_name)]
 
 
 @pytest.mark.parametrize("if_not_exists", ["fail", "skip"])

@@ -40,7 +40,7 @@ pub struct ViewDefinition {
     /// The SQL dialect used by the view definition.
     pub dialect: String,
     /// Schema against which unqualified relation names are resolved.
-    pub default_schema: String,
+    pub default_schema: crate::QualifiedName,
     /// Names and handles of all catalog tables referenced by the query. References to non-catalog
     /// tables are omitted.
     pub tables: Vec<(QualifiedName, Table)>,
@@ -134,7 +134,7 @@ impl View {
         let catalog = snapshot.catalog().await?;
         let view = catalog.view(self.id)?;
         let dialect = view.dialect().to_string();
-        let default_schema = view.name().schema.clone();
+        let default_schema = QualifiedName::new(view.name().parent().to_vec());
         let sql = if expand {
             let macros = catalog
                 .list_schemas()

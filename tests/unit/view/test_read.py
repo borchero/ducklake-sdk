@@ -5,6 +5,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 pytestmark = pytest.mark.skip_config(
     catalog="mysql", reason="The DuckDB MySQL connector is unreliable."
@@ -122,10 +123,12 @@ def test_read_polars_with_qualified_table_reference(
 ) -> None:
     # Arrange
     shared_ducklake.create_schema(random_schema_name)
-    table_name = dl.QualifiedName(random_schema_name, random_table_name)
+    table_name = (random_schema_name, random_table_name)
     table = shared_ducklake.create_table(table_name, {"x": dl.Int64()})
     table.sink_polars(pl.LazyFrame({"x": [1, 2, 3]}, schema={"x": pl.Int64}))
-    view = shared_ducklake.create_view(random_view_name, f"SELECT x FROM {table_name} WHERE x > 1")
+    view = shared_ducklake.create_view(
+        random_view_name, f"SELECT x FROM {format_qualified_name(table_name)} WHERE x > 1"
+    )
     expected = pl.DataFrame({"x": [2, 3]}, schema={"x": pl.Int64})
 
     # Act

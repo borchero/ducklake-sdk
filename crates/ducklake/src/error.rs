@@ -53,8 +53,6 @@ pub enum DucklakeError {
     InvalidSortDirection(String),
     #[error("invalid null order: {0}")]
     InvalidNullOrder(String),
-    #[error("invalid schema name '{name}': {reason}")]
-    InvalidSchemaName { name: String, reason: &'static str },
     #[error("invalid qualified name '{name}': {reason}")]
     InvalidQualifiedName { name: String, reason: &'static str },
     #[error("invalid view definition: {reason}")]
@@ -190,17 +188,17 @@ impl From<hex::FromHexError> for DucklakeError {
 }
 
 impl DucklakeError {
-    pub(crate) fn schema_already_exists(name: &str) -> Self {
+    pub(crate) fn schema_already_exists(name: &crate::QualifiedName) -> Self {
         DucklakeError::AlreadyExists {
             entity: "schema",
             name: name.to_string(),
         }
     }
 
-    pub(crate) fn schema_not_found(name: &str) -> Self {
+    pub(crate) fn schema_not_found(name: &[String]) -> Self {
         DucklakeError::NotFound {
             entity: "schema",
-            name: name.to_string(),
+            name: format_identifier(name),
         }
     }
 

@@ -28,7 +28,7 @@ pub(crate) fn create_view<'a>(
         begin_snapshot: state.snapshot_id(),
         end_snapshot: None,
         schema_id: state.schema_id(*schema_ref),
-        view_name: name.name.clone(),
+        view_name: name.name().to_string(),
         dialect: dialect.to_string(),
         sql: sql.to_string(),
         column_aliases: Some(crate::utils::format_identifier_list(

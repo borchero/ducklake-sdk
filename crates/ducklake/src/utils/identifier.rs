@@ -16,33 +16,34 @@ static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-static DOT_SEPARATED_UNQUOTED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
-    let identifier = UNQUOTED_IDENTIFIER.as_str();
-    Regex::new(&format!(r#"^{}(\.{}+)*$"#, identifier, identifier)).unwrap()
-});
-static DOT_SEPARATED_QUOTED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
-    let identifier = QUOTED_IDENTIFIER.as_str();
-    Regex::new(&format!(r#"^{}(\.{}+)*$"#, identifier, identifier)).unwrap()
+static DOT_SEPARATED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
+    let identifier = IDENTIFIER.as_str();
+    Regex::new(&format!(r#"^{identifier}(\.{identifier})*$"#)).unwrap()
 });
 static COMMA_SEPARATED_IDENTIFIERS: LazyLock<Regex> = LazyLock::new(|| {
     let identifier = IDENTIFIER.as_str();
     Regex::new(&format!(r#"^{identifier}(,{identifier})*$"#)).unwrap()
 });
 
-/// Parse an identifier into its dot-separated components.
+/// Parse an identifier into its dot-separated components, each of which may be quoted.
 pub(crate) fn parse_identifier(s: &str) -> Option<Vec<String>> {
-    if DOT_SEPARATED_UNQUOTED_IDENTIFIERS.is_match(s) {
-        Some(s.split('.').map(str::to_string).collect())
-    } else if DOT_SEPARATED_QUOTED_IDENTIFIERS.is_match(s) {
-        Some(
-            QUOTED_IDENTIFIER
-                .captures_iter(s)
-                .map(|caps| unquote(&caps[1]))
-                .collect(),
-        )
-    } else {
-        None
+    if !DOT_SEPARATED_IDENTIFIERS.is_match(s) {
+        return None;
     }
+    let components = IDENTIFIER
+        .find_iter(s)
+        .map(|component| {
+            let component = component.as_str();
+            match component
+                .strip_prefix('"')
+                .and_then(|c| c.strip_suffix('"'))
+            {
+                Some(quoted) => unquote(quoted),
+                None => component.to_string(),
+            }
+        })
+        .collect();
+    Some(components)
 }
 
 /// Format an identifier from its components, quoting each component as necessary.
@@ -113,6 +114,8 @@ mod tests {
     #[case("\"a\".\"b\"", vec!["a", "b"])]
     #[case("\"a\"\"b\"", vec!["a\"b"])]
     #[case("\"a\"\"b\".\"c\"\"d\"", vec!["a\"b", "c\"d"])]
+    #[case("a.\"b\"", vec!["a", "b"])]
+    #[case("\"a.b\".c", vec!["a.b", "c"])]
     fn test_parse_identifier_valid(#[case] input: &str, #[case] expected: Vec<&str>) {
         let parsed = parse_identifier(input).unwrap();
         let expected: Vec<String> = expected.into_iter().map(String::from).collect();
@@ -126,8 +129,7 @@ mod tests {
     #[case(".a")]
     #[case("a..b")]
     #[case("\"unterminated")]
-    #[case("a.\"b\"")]
-    #[case("\"a\".b")]
+    #[case("a\"b\"")]
     fn test_parse_identifier_invalid(#[case] input: &str) {
         assert!(parse_identifier(input).is_none());
     }

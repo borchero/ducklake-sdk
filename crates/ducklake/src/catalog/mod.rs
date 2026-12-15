@@ -31,7 +31,7 @@ pub(crate) struct Catalog {
     // Storage of macros across schemas.
     macro_arena: Arena<CatalogMacro>,
     // Mapping from schema name to arena index for quick lookup by schema name.
-    schemas: HashMap<String, ArenaIdx>,
+    schemas: HashMap<crate::QualifiedName, ArenaIdx>,
 }
 
 /* ------------------------------------------- SCHEMA ------------------------------------------ */
@@ -43,7 +43,7 @@ impl Catalog {
     /// already exists.
     pub(crate) fn add_schema(
         &mut self,
-        name: &str,
+        name: &crate::QualifiedName,
         path: io::DucklakePath,
     ) -> DucklakeResult<SchemaRef> {
         // If the schema exists already, we need to raise some kind of error
@@ -54,14 +54,14 @@ impl Catalog {
         // If the schema does not yet exist, create a new pending schema
         let schema = CatalogSchema {
             id: None,
-            name: name.to_string(),
+            name: name.clone(),
             tables: HashMap::new(),
             views: HashMap::new(),
             macros: HashMap::new(),
             path,
         };
         let idx = self.schema_arena.push(schema, None);
-        self.schemas.insert(name.to_string(), idx);
+        self.schemas.insert(name.clone(), idx);
         Ok(idx.into())
     }
 }
@@ -86,9 +86,9 @@ impl Catalog {
         };
         let macro_idx = self.macro_arena.push(catalog_macro, None);
 
-        let mut schema = self.schema_mut(&macro_.name.schema)?;
+        let mut schema = self.schema_mut(macro_.name.parent())?;
         schema.inner_mut().macros.insert(
-            (macro_.name.name.to_ascii_lowercase(), macro_.macro_type),
+            (macro_.name.name().to_ascii_lowercase(), macro_.macro_type),
             macro_idx,
         );
         Ok((schema.ref_(), macro_idx.into()))
@@ -155,11 +155,11 @@ impl Catalog {
         let column_idxs = catalog_table.columns.root_column_indices();
         let table_idx = self.table_arena.push(catalog_table, None);
 
-        let mut schema = self.schema_mut(&table.name.schema)?;
+        let mut schema = self.schema_mut(table.name.parent())?;
         let catalog_schema = schema.inner_mut();
         catalog_schema
             .tables
-            .insert(table.name.name.clone(), table_idx);
+            .insert(table.name.name().to_string(), table_idx);
 
         // Collect all references and return
         let column_refs = column_idxs
@@ -214,11 +214,11 @@ impl Catalog {
         };
         let view_idx = self.view_arena.push(catalog_view, None);
 
-        let mut schema = self.schema_mut(&view.name.schema)?;
+        let mut schema = self.schema_mut(view.name.parent())?;
         schema
             .inner_mut()
             .views
-            .insert(view.name.name.clone(), view_idx);
+            .insert(view.name.name().to_string(), view_idx);
 
         Ok((schema.ref_(), view_idx.into()))
     }

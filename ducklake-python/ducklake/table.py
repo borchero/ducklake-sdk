@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal, Unpack, overload
 
+from ._native import format_qualified_name
 from .typedefs import (
     ArrowStreamExportable,
     Column,
@@ -61,7 +62,7 @@ class Table:
     @property
     def name(self) -> QualifiedName:
         """The fully qualified name of the table."""
-        return QualifiedName(*self._pytable.name)
+        return self._pytable.name
 
     @property
     def schema(self) -> Schema:
@@ -159,7 +160,7 @@ class Table:
         Returns:
             The DuckDB relation containing the data.
         """
-        return self._duckdb_connection.table(str(self.name))
+        return self._duckdb_connection.table(format_qualified_name(self.name))
 
     # ------------------------------------------ POLARS ----------------------------------------- #
 
@@ -255,7 +256,7 @@ class Table:
         column_names = [col.name for col in self.schema.columns]
         joined_column_names = ", ".join(column_names)
         self._duckdb_connection.execute(
-            f"INSERT INTO {self.name} ({joined_column_names}) "
+            f"INSERT INTO {format_qualified_name(self.name)} ({joined_column_names}) "
             f"SELECT {joined_column_names} FROM data"
         )
 
@@ -268,7 +269,7 @@ class Table:
         Note:
             This requires :mod:`pyarrow` and :mod:`duckdb` to be installed.
         """
-        return self._duckdb_connection.sql(f"SELECT * FROM {self.name}").to_arrow_table()
+        return self.scan_duckdb().to_arrow_table()
 
     # ------------------------------------------------------------------------------------------- #
     #                                        SCHEMA UPDATES                                       #
@@ -506,7 +507,7 @@ class Table:
             fetch_result_dicts(
                 self._duckdb_connection,
                 f"CALL ducklake_merge_adjacent_files('my_ducklake', ?, schema => ?{params});",
-                [self.name.name, self.name.schema, *args],
+                [*self._duckdb_target(), *args],
             )
         )
 
@@ -538,16 +539,21 @@ class Table:
             fetch_result_dicts(
                 self._duckdb_connection,
                 f"CALL ducklake_rewrite_data_files('my_ducklake', ?, schema => ?{params});",
-                [self.name.name, self.name.schema, *args],
+                [*self._duckdb_target(), *args],
             )
         )
+
+    def _duckdb_target(self) -> list[str]:
+        """The table name and schema as passed to DuckDB maintenance functions."""
+        *schema, name = self.name
+        return [name, ".".join(schema)]
 
     # ------------------------------------------------------------------------------------------- #
     #                                            DUNDER                                           #
     # ------------------------------------------------------------------------------------------- #
 
     def __repr__(self) -> str:
-        return f"Table(schema='{self.name.schema}', name='{self.name.name}')"
+        return f"Table({format_qualified_name(self.name)})"
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Table):

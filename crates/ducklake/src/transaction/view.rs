@@ -7,7 +7,16 @@ use super::changes::Change;
 use super::{IfExistsStrategy, Transaction};
 use crate::db::sea_query_ext::CreatableEntity;
 use crate::spec::{DUCKDB_DIALECT, DucklakeViewColumnTag, SpecVersion, VersionedFeature};
-use crate::{DucklakeError, DucklakeResult, QualifiedName, Tag, Tags, ViewInfo, view};
+use crate::{
+    DucklakeError,
+    DucklakeResult,
+    IntoQualifiedName,
+    QualifiedName,
+    Tag,
+    Tags,
+    ViewInfo,
+    view,
+};
 
 // NOTE: Like for tables, view-level functionality is exposed on the view object for users of the
 //  Rust crate and on the transaction itself for language bindings.
@@ -18,13 +27,20 @@ pub struct TransactionView<'tx, 'a> {
     name: QualifiedName,
 }
 
+impl TransactionView<'_, '_> {
+    /// The name of the view.
+    pub fn name(&self) -> &QualifiedName {
+        &self.name
+    }
+}
+
 impl<'a> Transaction<'a> {
     /// Get a handle to the view with the provided name within this transaction.
     pub fn view(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
     ) -> DucklakeResult<TransactionView<'_, 'a>> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         // NOTE: We want to ensure that the view exists at this point.
         self.catalog().view(&name)?;
         Ok(TransactionView { tx: self, name })
@@ -61,14 +77,14 @@ impl<'a> Transaction<'a> {
     /// the view's query.
     pub fn create_view(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         sql: String,
         column_aliases: Option<Vec<String>>,
         tags: Option<Tags>,
         column_tags: Option<HashMap<String, Tags>>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
 
         // If the view already exists and the strategy is specified accordingly, simply
         // return without making any changes
@@ -145,10 +161,10 @@ impl<'a> Transaction<'a> {
     /// Delete the view with the given name from the catalog.
     pub fn delete_view(
         &mut self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         if_not_exists: IfExistsStrategy,
     ) -> DucklakeResult<()> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         // If the view does not exist and the strategy is specified accordingly, simply return
         // without making any changes
         if matches!(if_not_exists, IfExistsStrategy::Skip) && self.catalog().view(&name).is_err() {

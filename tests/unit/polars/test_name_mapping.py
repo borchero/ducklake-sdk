@@ -8,6 +8,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 import ducklake as dl
+from ducklake._native import format_qualified_name
 
 pytestmark = pytest.mark.skip_config(
     catalog="mysql", reason="The DuckDB MySQL connector is unreliable."
@@ -16,7 +17,12 @@ pytestmark = pytest.mark.skip_config(
 
 @pytest.fixture()
 def table_name(random_schema_name: str, random_table_name: str) -> dl.QualifiedName:
-    return dl.QualifiedName(random_schema_name, random_table_name)
+    return (random_schema_name, random_table_name)
+
+
+@pytest.fixture()
+def table_sql(table_name: dl.QualifiedName) -> str:
+    return format_qualified_name(table_name)
 
 
 @pytest.fixture()
@@ -28,10 +34,10 @@ def conn(shared_ducklake: dl.Ducklake, table_name: dl.QualifiedName) -> duckdb.D
     after it has been opened.
     """
     conn = shared_ducklake._duckdb_connection
-    conn.execute(f'CREATE SCHEMA "{table_name.schema}"')
+    schema = table_name[0]
+    conn.execute(f"CREATE SCHEMA {format_qualified_name((schema,))}")
     conn.execute(
-        "CALL my_ducklake.set_option('data_inlining_row_limit', 0, schema => ?)",
-        [table_name.schema],
+        "CALL my_ducklake.set_option('data_inlining_row_limit', 0, schema => ?)", [schema]
     )
     return conn
 
@@ -41,7 +47,7 @@ def _add_data_files(
 ) -> None:
     conn.execute(
         "CALL ducklake_add_data_files('my_ducklake', ?, ?, schema => ?)",
-        [table_name.name, str(path), table_name.schema],
+        [table_name[-1], str(path), table_name[0]],
     )
 
 
@@ -51,6 +57,7 @@ def hive_files(
     table_name: dl.QualifiedName,
     tmp_path: Path,
     request: pytest.FixtureRequest,
+    table_sql: str,
 ) -> list[Path]:
     """Files of the table `table_name` that share a name mapping but differ in the Hive
     partition `part`.
@@ -58,8 +65,8 @@ def hive_files(
     The type of `part` and the names of its directories may be given as parameter.
     """
     dtype, values = getattr(request, "param", ("VARCHAR", ["a", "b", "NULL"]))
-    conn.execute(f"CREATE TABLE {table_name} (id BIGINT, part {dtype})")
-    conn.execute(f"ALTER TABLE {table_name} SET PARTITIONED BY (part)")
+    conn.execute(f"CREATE TABLE {table_sql} (id BIGINT, part {dtype})")
+    conn.execute(f"ALTER TABLE {table_sql} SET PARTITIONED BY (part)")
     paths = []
     for i, value in enumerate(values):
         path = tmp_path / f"part={value}" / "data.parquet"
@@ -75,15 +82,16 @@ def test_read_name_mapping(
     conn: duckdb.DuckDBPyConnection,
     table_name: dl.QualifiedName,
     tmp_path: Path,
+    table_sql: str,
 ) -> None:
     # Arrange
     path = tmp_path / "region=a%20b" / "data.parquet"
     path.parent.mkdir()
     conn.execute(
-        f"CREATE TABLE {table_name} "
+        f"CREATE TABLE {table_sql} "
         "(id BIGINT, payload STRUCT(x BIGINT, items BIGINT[]), region VARCHAR)"
     )
-    conn.execute(f"ALTER TABLE {table_name} SET PARTITIONED BY (region)")
+    conn.execute(f"ALTER TABLE {table_sql} SET PARTITIONED BY (region)")
     conn.execute(f"""
         COPY (
             SELECT i AS ID,
@@ -92,13 +100,13 @@ def test_read_name_mapping(
         ) TO '{path}' (FORMAT PARQUET)
     """)
     _add_data_files(conn, table_name, path)
-    conn.execute(f"ALTER TABLE {table_name} RENAME id TO key")
-    conn.execute(f"ALTER TABLE {table_name} RENAME payload.x TO value")
-    conn.execute(f"ALTER TABLE {table_name} RENAME region TO area")
-    conn.execute(f"ALTER TABLE {table_name} ADD added BIGINT DEFAULT 42")
-    conn.execute(f"DELETE FROM {table_name} WHERE key = 1")
+    conn.execute(f"ALTER TABLE {table_sql} RENAME id TO key")
+    conn.execute(f"ALTER TABLE {table_sql} RENAME payload.x TO value")
+    conn.execute(f"ALTER TABLE {table_sql} RENAME region TO area")
+    conn.execute(f"ALTER TABLE {table_sql} ADD added BIGINT DEFAULT 42")
+    conn.execute(f"DELETE FROM {table_sql} WHERE key = 1")
     table = shared_ducklake.table(table_name)
-    expected = conn.sql(f"SELECT * FROM {table_name} ORDER BY key").pl()
+    expected = conn.sql(f"SELECT * FROM {table_sql} ORDER BY key").pl()
 
     # Act
     actual = table.read_polars(include_file_paths="path").sort("key")
@@ -156,14 +164,15 @@ def test_read_by_name(
     columns: str,
     directory: str,
     data: pa.Table,
+    table_sql: str,
 ) -> None:
     # Arrange
-    conn.execute(f"CREATE TABLE {table_name} ({columns})")
+    conn.execute(f"CREATE TABLE {table_sql} ({columns})")
     path = tmp_path / directory / "data.parquet"
     path.parent.mkdir(exist_ok=True)
     pq.write_table(data, path)
     _add_data_files(conn, table_name, path)
-    expected = conn.sql(f"SELECT * FROM {table_name} ORDER BY id").pl()
+    expected = conn.sql(f"SELECT * FROM {table_sql} ORDER BY id").pl()
 
     # Act
     actual = shared_ducklake.table(table_name).read_polars().sort("id")
@@ -185,10 +194,13 @@ def test_read_by_name(
 )
 @pytest.mark.usefixtures("hive_files")
 def test_read_typed_hive_partitions(
-    shared_ducklake: dl.Ducklake, conn: duckdb.DuckDBPyConnection, table_name: dl.QualifiedName
+    shared_ducklake: dl.Ducklake,
+    conn: duckdb.DuckDBPyConnection,
+    table_name: dl.QualifiedName,
+    table_sql: str,
 ) -> None:
     # Arrange
-    expected = conn.sql(f"SELECT * FROM {table_name} ORDER BY id").pl()
+    expected = conn.sql(f"SELECT * FROM {table_sql} ORDER BY id").pl()
 
     # Act
     actual = shared_ducklake.table(table_name).read_polars().sort("id")
@@ -211,9 +223,10 @@ def test_filter_hive_partitions(
     table_name: dl.QualifiedName,
     predicate: pl.Expr,
     condition: str,
+    table_sql: str,
 ) -> None:
     # Arrange
-    expected = conn.sql(f"SELECT * FROM {table_name} WHERE {condition} ORDER BY id").pl()
+    expected = conn.sql(f"SELECT * FROM {table_sql} WHERE {condition} ORDER BY id").pl()
 
     # Act
     actual = shared_ducklake.table(table_name).scan_polars().filter(predicate).sort("id").collect()

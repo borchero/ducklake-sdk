@@ -208,10 +208,11 @@ impl Ducklake {
         let target_names = tables
             .iter()
             .zip(&source_names)
-            .map(|(transfer, source_name)| {
-                transfer.name.clone().unwrap_or_else(|| source_name.clone())
+            .map(|(transfer, source_name)| match &transfer.name {
+                Some(name) => QualifiedName::object(name.clone()),
+                None => Ok(source_name.clone()),
             })
-            .collect::<Vec<_>>();
+            .collect::<DucklakeResult<Vec<_>>>()?;
 
         // Reject duplicate target names up front so a collision surfaces clearly rather than as a
         // confusing "already exists" error midway through the transaction.
@@ -235,7 +236,12 @@ impl Ducklake {
                 retired_columns,
             } = info;
 
-            tx.create_schema(&name.schema, None, IfExistsStrategy::Skip)?;
+            // Create the target schema along with all of its missing ancestors.
+            let components = name.parent();
+            for depth in 1..=components.len() {
+                let schema = QualifiedName::new(components[..depth].to_vec());
+                tx.create_schema(schema, None, IfExistsStrategy::Skip)?;
+            }
             let mut table = tx.create_transfer_table(name.clone(), info, retired_columns)?;
 
             let (_, generator, _, _) = table.get_write_info()?;

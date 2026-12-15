@@ -9,6 +9,7 @@ from polars.testing import assert_frame_equal
 
 import ducklake as dl
 import ducklake.exceptions as dlexc
+from ducklake._native import format_qualified_name
 
 pytestmark = pytest.mark.skip_config(
     catalog="mysql", reason="The DuckDB MySQL connector is unreliable."
@@ -68,7 +69,9 @@ def test_transfer_table(
     source.set_metadata(data_inlining_row_limit=0)
     data = pl.DataFrame({"x": range(12), "region": ["east", "west"] * 6})
     source.write_polars(data)
-    ducklake._duckdb_connection.execute(f"DELETE FROM {source.name} WHERE x < 2")
+    ducklake._duckdb_connection.execute(
+        f"DELETE FROM {format_qualified_name(source.name)} WHERE x < 2"
+    )
     source_paths = {file.path for file in source.scan().data_files}
     tables = {"renamed": source} if rename else [source]
 
@@ -136,7 +139,9 @@ def test_copy_to_local_data_path(
     source = ducklake.create_table("source", {"x": dl.Int64()})
     source.set_metadata(data_inlining_row_limit=0)
     source.write_polars(pl.DataFrame({"x": [1, 2, 3]}))
-    ducklake._duckdb_connection.execute(f"DELETE FROM {source.name} WHERE x = 1")
+    ducklake._duckdb_connection.execute(
+        f"DELETE FROM {format_qualified_name(source.name)} WHERE x = 1"
+    )
     monkeypatch.chdir(tmp_path)
     data_path = "target_data" if relative_path else str(tmp_path / "target_data")
     with dl.create(transfer_target_url, data_path=data_path, _spec_version=spec_version) as target:

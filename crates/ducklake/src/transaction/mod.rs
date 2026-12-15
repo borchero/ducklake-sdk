@@ -115,7 +115,10 @@ impl<'a> Transaction<'a> {
 
     /// List all tables in the transaction-local catalog, optionally restricted to a specific
     /// schema.
-    pub fn list_tables(&self, schema: Option<&str>) -> DucklakeResult<Vec<QualifiedName>> {
+    pub fn list_tables(
+        &self,
+        schema: Option<&crate::QualifiedName>,
+    ) -> DucklakeResult<Vec<QualifiedName>> {
         if let Some(schema) = schema {
             Ok(self
                 .catalog
@@ -140,7 +143,10 @@ impl<'a> Transaction<'a> {
 
     /// List all views in the transaction-local catalog, optionally restricted to a specific
     /// schema.
-    pub fn list_views(&self, schema: Option<&str>) -> DucklakeResult<Vec<QualifiedName>> {
+    pub fn list_views(
+        &self,
+        schema: Option<&crate::QualifiedName>,
+    ) -> DucklakeResult<Vec<QualifiedName>> {
         if let Some(schema) = schema {
             Ok(self
                 .catalog
@@ -166,7 +172,7 @@ impl<'a> Transaction<'a> {
     /// List all macros in the transaction-local catalog, optionally restricted to a schema.
     pub fn list_macros(
         &self,
-        schema: Option<&str>,
+        schema: Option<&crate::QualifiedName>,
     ) -> DucklakeResult<Vec<(QualifiedName, crate::MacroType)>> {
         if let Some(schema) = schema {
             Ok(self
@@ -191,11 +197,11 @@ impl<'a> Transaction<'a> {
     }
 
     /// List the names of all schemas in the transaction-local catalog.
-    pub fn list_schemas(&self) -> Vec<String> {
+    pub fn list_schemas(&self) -> Vec<crate::QualifiedName> {
         self.catalog
             .list_schemas()
             .into_iter()
-            .map(|schema| schema.name().to_string())
+            .map(|schema| schema.name().clone())
             .collect()
     }
 }

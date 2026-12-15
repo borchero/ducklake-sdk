@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from .typedefs import QualifiedName
+from ._native import format_qualified_name
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ._native import PyMacro
+    from .typedefs import QualifiedName
 
 MacroType = Literal["scalar", "table"]
 
@@ -20,7 +21,7 @@ class Macro:
     @property
     def name(self) -> QualifiedName:
         """The fully-qualified name of the macro."""
-        return QualifiedName(*self._pymacro.name)
+        return self._pymacro.name
 
     @property
     def macro_type(self) -> MacroType:
@@ -54,10 +55,7 @@ class Macro:
         return macro
 
     def __repr__(self) -> str:
-        return (
-            f"Macro(schema={self.name.schema!r}, name={self.name.name!r}, "
-            f"macro_type={self.macro_type!r})"
-        )
+        return f"Macro({format_qualified_name(self.name)}, macro_type={self.macro_type!r})"
 
 
 class MacroImplementation:

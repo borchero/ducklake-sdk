@@ -16,7 +16,7 @@ pub(crate) fn create_macro<'a>(
     changes.new_macros.push(DucklakeMacro {
         schema_id: state.schema_id(*schema_ref),
         macro_id,
-        macro_name: name.name.clone(),
+        macro_name: name.name().to_string(),
         begin_snapshot: state.snapshot_id(),
         end_snapshot: None,
     });

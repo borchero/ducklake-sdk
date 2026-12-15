@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::fmt::Display;
 use std::str::FromStr;
 
@@ -7,31 +8,96 @@ use sqlparser::ast::ObjectName;
 use crate::utils::{format_identifier, parse_identifier};
 use crate::{DucklakeError, DucklakeResult};
 
-/// Fully-qualified name of an object, consisting of a schema and an object name.
+/* --------------------------------------- QUALIFIED NAME -------------------------------------- */
+
+/// Convenience trait alias for any type that can be converted into a [`QualifiedName`].
+pub trait IntoQualifiedName: TryInto<QualifiedName, Error: Into<DucklakeError>> {}
+impl<T: TryInto<QualifiedName, Error: Into<DucklakeError>>> IntoQualifiedName for T {}
+
+/// Fully-qualified name of a schema or of an object (table, view or macro), given as the path of
+/// its components starting at a top-level schema, e.g. `sales.europe.revenue`.
+///
+/// An object name with a single component refers to an object in the `main` schema.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct QualifiedName {
-    /// The name of the schema containing the object.
-    pub schema: String,
-    /// The name of the object within its schema.
-    pub name: String,
-}
+pub struct QualifiedName(Vec<String>);
 
 impl QualifiedName {
-    /// Create a qualified name from a SQL object name, resolving an unqualified name against the
-    /// provided default schema.
-    #[visibility_if(feature = "python", pub)]
-    pub(crate) fn from_object_name(name: &ObjectName, default_schema: &str) -> Option<Self> {
-        match name.0.as_slice() {
-            [name] => Some(Self {
-                schema: default_schema.to_string(),
-                name: name.as_ident()?.value.clone(),
-            }),
-            [schema, name] => Some(Self {
-                schema: schema.as_ident()?.value.clone(),
-                name: name.as_ident()?.value.clone(),
-            }),
-            _ => None,
+    /// Create a new qualified name from its (non-empty) components.
+    pub(crate) fn new(components: Vec<String>) -> Self {
+        assert!(!components.is_empty(), "qualified names must not be empty");
+        Self(components)
+    }
+
+    /// The name of the default schema.
+    pub fn main() -> Self {
+        Self(vec!["main".to_string()])
+    }
+
+    /// The components, starting with the top-level schema.
+    pub fn components(&self) -> &[String] {
+        &self.0
+    }
+
+    /// The last component.
+    pub fn name(&self) -> &str {
+        self.0.last().expect("qualified names are never empty")
+    }
+
+    /// All but the last component, i.e. the path of the parent schema.
+    pub fn parent(&self) -> &[String] {
+        &self.0[..self.0.len() - 1]
+    }
+
+    /// Append a component.
+    pub fn child(&self, name: &str) -> Self {
+        let mut components = Vec::with_capacity(self.0.len() + 1);
+        components.extend_from_slice(&self.0);
+        components.push(name.to_string());
+        Self(components)
+    }
+
+    /// Replace the last component in place.
+    pub fn set_name(&mut self, name: &str) {
+        *self.0.last_mut().expect("qualified names are never empty") = name.to_string();
+    }
+
+    /// Whether this name is (transitively) nested in `other`.
+    pub fn is_descendant_of(&self, other: &QualifiedName) -> bool {
+        self.0.len() > other.0.len() && self.0.starts_with(&other.0)
+    }
+
+    /// Convert into an object name, resolving a single component in the `main` schema.
+    pub(crate) fn object(name: impl IntoQualifiedName) -> DucklakeResult<Self> {
+        let mut name: Self = name.try_into().map_err(Into::into)?;
+        if name.0.len() == 1 {
+            name.0.insert(0, "main".to_string());
         }
+        Ok(name)
+    }
+
+    /// Create an object name from a SQL object name, resolving unqualified names in
+    /// `default_schema`.
+    #[visibility_if(feature = "python", pub)]
+    pub(crate) fn from_object_name(
+        name: &ObjectName,
+        default_schema: &QualifiedName,
+    ) -> Option<Self> {
+        let components = name
+            .0
+            .iter()
+            .map(|part| Some(part.as_ident()?.value.clone()))
+            .collect::<Option<Vec<_>>>()?;
+        match components.as_slice() {
+            [] => None,
+            [name] => Some(default_schema.child(name)),
+            _ => Some(Self(components)),
+        }
+    }
+}
+
+impl Borrow<[String]> for QualifiedName {
+    fn borrow(&self) -> &[String] {
+        &self.0
     }
 }
 
@@ -39,14 +105,6 @@ impl TryFrom<&str> for QualifiedName {
     type Error = DucklakeError;
 
     fn try_from(s: &str) -> DucklakeResult<Self> {
-        s.parse()
-    }
-}
-
-impl TryFrom<&String> for QualifiedName {
-    type Error = DucklakeError;
-
-    fn try_from(s: &String) -> DucklakeResult<Self> {
         s.parse()
     }
 }
@@ -59,37 +117,37 @@ impl TryFrom<String> for QualifiedName {
     }
 }
 
+impl TryFrom<Vec<String>> for QualifiedName {
+    type Error = DucklakeError;
+
+    fn try_from(components: Vec<String>) -> DucklakeResult<Self> {
+        if components.is_empty() {
+            return Err(DucklakeError::InvalidQualifiedName {
+                name: String::new(),
+                reason: "expected at least one component",
+            });
+        }
+        Ok(Self(components))
+    }
+}
+
 impl FromStr for QualifiedName {
     type Err = crate::DucklakeError;
 
     fn from_str(s: &str) -> DucklakeResult<Self> {
-        if let Some(components) = parse_identifier(s) {
-            match components.len() {
-                1 => {
-                    return Ok(QualifiedName {
-                        schema: "main".to_string(),
-                        name: components[0].clone(),
-                    });
-                }
-                2 => {
-                    return Ok(QualifiedName {
-                        schema: components[0].clone(),
-                        name: components[1].clone(),
-                    });
-                }
-                _ => {}
-            }
-        }
-        Err(DucklakeError::InvalidQualifiedName {
-            name: s.into(),
-            reason: "expected format 'name' or 'schema.name' (potentially escaped via \")",
-        })
+        parse_identifier(s)
+            .map(Self)
+            .ok_or_else(|| DucklakeError::InvalidQualifiedName {
+                name: s.into(),
+                reason: "expected format 'name' or 'schema.name' with arbitrarily nested schemas \
+                         (potentially escaped via \")",
+            })
     }
 }
 
 impl Display for QualifiedName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&format_identifier(&[&self.schema, &self.name]))
+        f.write_str(&format_identifier(&self.0))
     }
 }
 
@@ -196,45 +254,57 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case("users", "main", "users")]
-    #[case("my_table", "main", "my_table")]
-    #[case("_table123", "main", "_table123")]
-    #[case("\"users\"", "main", "users")]
-    #[case("\"my table\"", "main", "my table")]
-    #[case("\"table\"\"with\"\"quotes\"", "main", "table\"with\"quotes")]
-    #[case("schema.table", "schema", "table")]
-    #[case("my_schema.my_table", "my_schema", "my_table")]
-    #[case("\"schema\".\"table\"", "schema", "table")]
-    #[case("\"my schema\".\"my table\"", "my schema", "my table")]
-    #[case("\"schema\"\"x\".\"table\"\"y\"", "schema\"x", "table\"y")]
-    fn test_qualified_name_parsing(
-        #[case] input: &str,
-        #[case] expected_schema: &str,
-        #[case] expected_name: &str,
-    ) {
-        let table: QualifiedName = input.parse().unwrap();
-        assert_eq!(table.schema, expected_schema);
-        assert_eq!(table.name, expected_name);
+    #[case("users", vec!["users"])]
+    #[case("\"my table\"", vec!["my table"])]
+    #[case("\"table\"\"with\"\"quotes\"", vec!["table\"with\"quotes"])]
+    #[case("schema.table", vec!["schema", "table"])]
+    #[case("a.b.c", vec!["a", "b", "c"])]
+    #[case("\"a.b\".c", vec!["a.b", "c"])]
+    fn test_qualified_name_parsing(#[case] input: &str, #[case] expected: Vec<&str>) {
+        // Act
+        let name: QualifiedName = input.parse().unwrap();
+
+        // Assert
+        assert_eq!(name.components(), expected);
     }
 
     #[rstest]
-    #[case("main", "users", "\"main\".\"users\"")]
-    #[case("my_schema", "my_table", "\"my_schema\".\"my_table\"")]
-    #[case(
-        "schema with spaces",
-        "table with spaces",
-        "\"schema with spaces\".\"table with spaces\""
-    )]
-    #[case("schema\"x", "table\"y", "\"schema\"\"x\".\"table\"\"y\"")]
-    fn test_qualified_name_display(
-        #[case] schema: &str,
-        #[case] name: &str,
-        #[case] expected: &str,
-    ) {
-        let table = QualifiedName {
-            schema: schema.to_string(),
-            name: name.to_string(),
-        };
-        assert_eq!(table.to_string(), expected);
+    #[case("")]
+    #[case("a..b")]
+    #[case("\"a")]
+    #[case("\"\"")]
+    fn test_qualified_name_parsing_invalid(#[case] input: &str) {
+        // Act
+        let result = input.parse::<QualifiedName>();
+
+        // Assert
+        assert!(result.is_err());
+    }
+
+    #[rstest]
+    #[case(vec!["main"], "\"main\"")]
+    #[case(vec!["sales.europe"], "\"sales.europe\"")]
+    #[case(vec!["schema\"x", "table\"y"], "\"schema\"\"x\".\"table\"\"y\"")]
+    fn test_qualified_name_display(#[case] components: Vec<&str>, #[case] expected: &str) {
+        // Arrange
+        let name = QualifiedName::new(components.into_iter().map(String::from).collect());
+
+        // Act
+        let formatted = name.to_string();
+
+        // Assert
+        assert_eq!(formatted, expected);
+        assert_eq!(formatted.parse::<QualifiedName>().unwrap(), name);
+    }
+
+    #[rstest]
+    #[case("users", vec!["main", "users"])]
+    #[case("a.b.users", vec!["a", "b", "users"])]
+    fn test_qualified_name_object(#[case] input: &str, #[case] expected: Vec<&str>) {
+        // Act
+        let name = QualifiedName::object(input).unwrap();
+
+        // Assert
+        assert_eq!(name.components(), expected);
     }
 }

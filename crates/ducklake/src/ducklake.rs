@@ -328,22 +328,16 @@ impl Ducklake {
 
 impl Ducklake {
     /// Get a handle to the table with the provided name.
-    pub async fn table(
-        &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
-    ) -> DucklakeResult<Table> {
-        let name = name.try_into().map_err(|e| e.into())?;
+    pub async fn table(&self, name: impl IntoQualifiedName) -> DucklakeResult<Table> {
+        let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         Ok(self.maybe_table_from_catalog(catalog, &name)?.unwrap())
     }
 
     /// Returns whether a table with the provided name exists in the catalog.
-    pub async fn table_exists(
-        &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
-    ) -> DucklakeResult<bool> {
-        let name = name.try_into().map_err(|e| e.into())?;
+    pub async fn table_exists(&self, name: impl IntoQualifiedName) -> DucklakeResult<bool> {
+        let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         Ok(catalog.table(&name).is_ok())
@@ -361,7 +355,10 @@ impl Ducklake {
     }
 
     /// List all tables in the catalog, optionally restricted to a specific schema.
-    pub async fn list_tables(&self, schema: Option<&str>) -> DucklakeResult<Vec<Table>> {
+    pub async fn list_tables(
+        &self,
+        schema: Option<&crate::QualifiedName>,
+    ) -> DucklakeResult<Vec<Table>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         self.list_tables_from_catalog(catalog, schema)
@@ -370,7 +367,7 @@ impl Ducklake {
     pub(crate) fn list_tables_from_catalog(
         &self,
         catalog: &Catalog,
-        schema: Option<&str>,
+        schema: Option<&crate::QualifiedName>,
     ) -> DucklakeResult<Vec<Table>> {
         let tables = if let Some(schema) = schema {
             self.list_tables_in_schema(catalog.schema(schema)?)
@@ -393,11 +390,8 @@ impl Ducklake {
     }
 
     /// Get a handle to the view with the provided name.
-    pub async fn view(
-        &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
-    ) -> DucklakeResult<View> {
-        let name = name.try_into().map_err(|e| e.into())?;
+    pub async fn view(&self, name: impl IntoQualifiedName) -> DucklakeResult<View> {
+        let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         Ok(self.maybe_view_from_catalog(catalog, &name)?.unwrap())
@@ -408,7 +402,7 @@ impl Ducklake {
         catalog: &Catalog,
         name: &QualifiedName,
     ) -> DucklakeResult<Option<View>> {
-        if catalog.schema(&name.schema)?.id().is_none() {
+        if catalog.schema(name.parent())?.id().is_none() {
             return Ok(None);
         }
         let Some(view_id) = catalog.view(name)?.id() else {
@@ -418,7 +412,10 @@ impl Ducklake {
     }
 
     /// List all views in the catalog, optionally restricted to a specific schema.
-    pub async fn list_views(&self, schema: Option<&str>) -> DucklakeResult<Vec<View>> {
+    pub async fn list_views(
+        &self,
+        schema: Option<&crate::QualifiedName>,
+    ) -> DucklakeResult<Vec<View>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         let views = if let Some(schema) = schema {
@@ -444,10 +441,10 @@ impl Ducklake {
     /// Get a handle to the macro with the provided name.
     pub async fn macro_(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         macro_type: MacroType,
     ) -> DucklakeResult<Macro> {
-        let name = name.try_into().map_err(|error| error.into())?;
+        let name = QualifiedName::object(name)?;
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         Ok(self
@@ -461,7 +458,7 @@ impl Ducklake {
         name: &QualifiedName,
         macro_type: MacroType,
     ) -> DucklakeResult<Option<Macro>> {
-        if catalog.schema(&name.schema)?.id().is_none() {
+        if catalog.schema(name.parent())?.id().is_none() {
             return Ok(None);
         }
         let Some(macro_id) = catalog.macro_((name, macro_type))?.id() else {
@@ -471,7 +468,10 @@ impl Ducklake {
     }
 
     /// List all macros in the catalog, optionally restricted to a specific schema.
-    pub async fn list_macros(&self, schema: Option<&str>) -> DucklakeResult<Vec<Macro>> {
+    pub async fn list_macros(
+        &self,
+        schema: Option<&crate::QualifiedName>,
+    ) -> DucklakeResult<Vec<Macro>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         let macros = if let Some(schema) = schema {
@@ -495,13 +495,13 @@ impl Ducklake {
     }
 
     /// List the names of all schemas in the catalog.
-    pub async fn list_schemas(&self) -> DucklakeResult<Vec<String>> {
+    pub async fn list_schemas(&self) -> DucklakeResult<Vec<crate::QualifiedName>> {
         let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;
         let catalog = snapshot.catalog().await?;
         Ok(catalog
             .list_schemas()
             .into_iter()
-            .map(|s| s.name().to_string())
+            .map(|s| s.name().clone())
             .collect())
     }
 }
@@ -677,15 +677,16 @@ macro_rules! within_transaction {
 
 within_transaction! {
     /// Create a new schema in the catalog.
-    fn create_schema(name: &str, path: Option<String>, if_exists: IfExistsStrategy) -> DucklakeResult<()>;
-    /// Delete an existing schema from the catalog, optionally deleting all of its tables and views.
-    fn delete_schema(name: &str, cascade: bool, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn create_schema(name: impl IntoQualifiedName, path: Option<String>, if_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    /// Delete an existing schema from the catalog, optionally deleting all of its tables, views,
+    /// macros and nested schemas.
+    fn delete_schema(name: impl IntoQualifiedName, cascade: bool, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing table from the catalog.
-    fn delete_table(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn delete_table(name: impl IntoQualifiedName, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing view from the catalog.
-    fn delete_view(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn delete_view(name: impl IntoQualifiedName, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
     /// Delete an existing macro from the catalog.
-    fn delete_macro(name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>, macro_type: MacroType, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
+    fn delete_macro(name: impl IntoQualifiedName, macro_type: MacroType, if_not_exists: IfExistsStrategy) -> DucklakeResult<()>;
 }
 
 impl Ducklake {
@@ -693,7 +694,7 @@ impl Ducklake {
     #[allow(clippy::too_many_arguments)]
     pub async fn create_table(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         columns: Vec<Column>,
         partition_columns: Option<Vec<PartitionColumn>>,
         sort_info: Option<Vec<crate::SortExpression>>,
@@ -701,7 +702,7 @@ impl Ducklake {
         tags: Option<Tags>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<Table> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         let mut tx = self.transaction().await?;
         tx.create_table(
             name.clone(),
@@ -729,14 +730,14 @@ impl Ducklake {
     /// The provided SQL must be a single `SELECT` query (not a `CREATE VIEW` statement).
     pub async fn create_view(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         sql: String,
         column_aliases: Option<Vec<String>>,
         tags: Option<Tags>,
         column_tags: Option<HashMap<String, Tags>>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<View> {
-        let name = name.try_into().map_err(|e| e.into())?;
+        let name = QualifiedName::object(name)?;
         let mut tx = self.transaction().await?;
         tx.create_view(
             name.clone(),
@@ -761,12 +762,12 @@ impl Ducklake {
     /// Create a new macro in the catalog.
     pub async fn create_macro(
         &self,
-        name: impl TryInto<QualifiedName, Error = impl Into<DucklakeError>>,
+        name: impl IntoQualifiedName,
         macro_type: MacroType,
         implementations: Vec<MacroImplementation>,
         if_exists: IfExistsStrategy,
     ) -> DucklakeResult<Macro> {
-        let name = name.try_into().map_err(|error| error.into())?;
+        let name = QualifiedName::object(name)?;
         let mut tx = self.transaction().await?;
         tx.create_macro(name.clone(), macro_type, implementations, if_exists)?;
         let macro_ = self.maybe_macro_from_catalog(tx.catalog(), &name, macro_type)?;
@@ -819,7 +820,7 @@ impl Ducklake {
         &self,
         key: &str,
         value: &str,
-        schema: Option<&str>,
+        schema: Option<&crate::QualifiedName>,
     ) -> DucklakeResult<()> {
         self.conn.check_writable()?;
         if key == spec::metadata::SKIP_STATS_COLUMNS {
@@ -848,7 +849,11 @@ impl Ducklake {
     }
 
     /// Unset a metadata option at the global or schema scope.
-    pub async fn unset_metadata(&self, key: &str, schema: Option<&str>) -> DucklakeResult<()> {
+    pub async fn unset_metadata(
+        &self,
+        key: &str,
+        schema: Option<&crate::QualifiedName>,
+    ) -> DucklakeResult<()> {
         self.conn.check_writable()?;
         if let Some(schema_name) = schema {
             let snapshot = self.conn.snapshot(SnapshotAccess::Any).await?;

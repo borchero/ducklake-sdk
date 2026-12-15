@@ -52,11 +52,11 @@ impl TryIntoRef<ViewRef> for &crate::QualifiedName {
 
     fn try_into_ref(self, catalog: &Catalog) -> Result<ViewRef, Self::Error> {
         let idx = *catalog
-            .schema(&self.schema)?
+            .schema(self.parent())?
             .inner()
             .views
-            .get(&self.name)
-            .ok_or(DucklakeError::view_not_found(self))?;
+            .get(self.name())
+            .ok_or_else(|| DucklakeError::view_not_found(self))?;
         Ok(idx.into())
     }
 }
@@ -89,7 +89,7 @@ impl<'a> ViewViewMut<'a> {
     }
 
     pub(crate) fn parent_schema_mut(&mut self) -> super::schema::SchemaViewMut<'_> {
-        let schema_view = self.catalog.schema(&self.name().schema).unwrap();
+        let schema_view = self.catalog.schema(self.name().parent()).unwrap();
         self.catalog.schema_mut(schema_view.ref_()).unwrap()
     }
 }
@@ -199,7 +199,7 @@ impl<'a> ViewViewMut<'a> {
     /// Delete the view.
     pub(crate) fn delete(&mut self) {
         let view = self.inner_mut();
-        let name = view.name.name.clone();
+        let name = view.name.name().to_string();
         self.parent_schema_mut().inner_mut().views.remove(&name);
     }
 }

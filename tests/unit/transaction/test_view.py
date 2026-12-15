@@ -36,5 +36,5 @@ def test_list_views_reflects_transaction_changes(
         view_tags = {view.name: view.tags for view in tx.list_views()}
 
     # Assert
-    assert view_tags[dl.QualifiedName("main", random_view_name)] == {"owner": "me"}
-    assert dl.QualifiedName("main", deleted_view_name) not in view_tags
+    assert view_tags[("main", random_view_name)] == {"owner": "me"}
+    assert ("main", deleted_view_name) not in view_tags

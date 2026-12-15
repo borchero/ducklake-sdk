@@ -206,7 +206,7 @@ class Ducklake:
 
     def create_schema(
         self,
-        name: str,
+        name: str | QualifiedName,
         *,
         data_path: str | None = None,
         if_exists: Literal["fail", "skip"] = "fail",
@@ -214,16 +214,17 @@ class Ducklake:
         """Create a new schema in the catalog.
 
         Args:
-            name: The name of the new schema.
+            name: The name of the new schema. Nested schemas require their parent schema to
+                exist.
             data_path: Optional data path for the schema. If not provided, it defaults to the
-                schema name.
+                schema name for top-level schemas and to the schema's UUID for nested schemas.
             if_exists: The strategy to apply if a schema with the same name already exists.
                 "fail" raises an :class:`~ducklake.exceptions.AlreadyExistsError`, while "skip"
                 leaves the existing schema unchanged.
         """
         self._pyducklake.create_schema(name, data_path=data_path, if_exists=if_exists)
 
-    def list_schemas(self) -> list[str]:
+    def list_schemas(self) -> list[QualifiedName]:
         """List all schema names in the catalog.
 
         Returns:
@@ -233,7 +234,7 @@ class Ducklake:
 
     def delete_schema(
         self,
-        name: str,
+        name: str | QualifiedName,
         *,
         cascade: bool = False,
         if_not_exists: Literal["fail", "skip"] = "fail",
@@ -242,7 +243,8 @@ class Ducklake:
 
         Args:
             name: The name of the schema to delete.
-            cascade: Whether to also delete all tables and views in the schema.
+            cascade: Whether to also delete all tables, views, macros, and nested schemas in
+                the schema.
             if_not_exists: The strategy to apply if the schema does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.
@@ -257,7 +259,7 @@ class Ducklake:
 
     def create_table(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         schema: Schema | Sequence[Column] | Mapping[str, DataType],
         *,
         partition_by: (
@@ -316,15 +318,14 @@ class Ducklake:
 
     def delete_table(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         *,
         if_not_exists: Literal["fail", "skip"] = "fail",
     ) -> None:
         """Delete an existing table from the catalog.
 
         Args:
-            name: The name of the table to delete. If a string is provided, the schema is
-                optional and defaults to "main".
+            name: The name of the table to delete. The schema defaults to "main".
             if_not_exists: The strategy to apply if the table (or its schema) does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.
@@ -334,15 +335,11 @@ class Ducklake:
         """
         self._pyducklake.delete_table(name, if_not_exists)
 
-    def table(self, name: str | tuple[str, str] | QualifiedName) -> Table:
+    def table(self, name: str | QualifiedName) -> Table:
         """Read a table from the catalog.
 
         Args:
-            name: The name of the table. This can either be a string or a QualifiedName tuple. If
-                a string is provided, it is parsed just like DuckDB parses table names: it must
-                be of the format `<schema>.<table>` where the schema is optional and defaults to
-                "main". If either the schema or table name contains special characters, both must
-                be quoted using double quotes.
+            name: The name of the table. The schema defaults to "main".
 
         Returns:
             The Table object.
@@ -357,15 +354,11 @@ class Ducklake:
         pytable = self._pyducklake.table(name)
         return self._wrap_table(pytable)
 
-    def has_table(self, name: str | tuple[str, str] | QualifiedName) -> bool:
+    def has_table(self, name: str | QualifiedName) -> bool:
         """Check whether a table exists in the catalog.
 
         Args:
-            name: The name of the table. This can either be a string or a QualifiedName tuple. If
-                a string is provided, it is parsed just like DuckDB parses table names: it must
-                be of the format `<schema>.<table>` where the schema is optional and defaults to
-                "main". If either the schema or table name contains special characters, both must
-                be quoted using double quotes.
+            name: The name of the table. The schema defaults to "main".
 
         Returns:
             Whether a table with the given name exists.
@@ -374,21 +367,21 @@ class Ducklake:
 
     @overload
     def list_tables(
-        self, schema: str | None = None, *, statistics: Literal[False] = False
+        self, schema: str | QualifiedName | None = None, *, statistics: Literal[False] = False
     ) -> list[Table]: ...
 
     @overload
     def list_tables(
-        self, schema: str | None = None, *, statistics: Literal[True]
+        self, schema: str | QualifiedName | None = None, *, statistics: Literal[True]
     ) -> list[tuple[Table, TableStatistics]]: ...
 
     @overload
     def list_tables(
-        self, schema: str | None = None, *, statistics: bool
+        self, schema: str | QualifiedName | None = None, *, statistics: bool
     ) -> list[Table] | list[tuple[Table, TableStatistics]]: ...
 
     def list_tables(
-        self, schema: str | None = None, *, statistics: bool = False
+        self, schema: str | QualifiedName | None = None, *, statistics: bool = False
     ) -> list[Table] | list[tuple[Table, TableStatistics]]:
         """List all tables in the catalog.
 
@@ -420,7 +413,7 @@ class Ducklake:
 
     def create_view(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         sql: str,
         *,
         column_aliases: Sequence[str] | None = None,
@@ -465,15 +458,14 @@ class Ducklake:
 
     def delete_view(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         *,
         if_not_exists: Literal["fail", "skip"] = "fail",
     ) -> None:
         """Delete an existing view from the catalog.
 
         Args:
-            name: The name of the view to delete. If a string is provided, the schema is
-                optional and defaults to "main".
+            name: The name of the view to delete. The schema defaults to "main".
             if_not_exists: The strategy to apply if the view (or its schema) does not exist.
                 "fail" raises a :class:`~ducklake.exceptions.NotFoundError`, while "skip"
                 leaves the catalog unchanged.
@@ -483,14 +475,11 @@ class Ducklake:
         """
         self._pyducklake.delete_view(name, if_not_exists)
 
-    def get_view(self, name: str | tuple[str, str] | QualifiedName) -> View:
+    def get_view(self, name: str | QualifiedName) -> View:
         """Read a view from the catalog.
 
         Args:
-            name: The name of the view. This can either be a string or a QualifiedName tuple. If
-                a string is provided, it is parsed just like DuckDB parses table names: it must
-                be of the format `<schema>.<view>` where the schema is optional and defaults to
-                "main".
+            name: The name of the view. The schema defaults to "main".
 
         Returns:
             The View object.
@@ -500,7 +489,7 @@ class Ducklake:
         """
         return self._wrap_view(self._pyducklake.view(name))
 
-    def list_views(self, schema: str | None = None) -> list[View]:
+    def list_views(self, schema: str | QualifiedName | None = None) -> list[View]:
         """List all views in the catalog.
 
         Args:
@@ -523,7 +512,7 @@ class Ducklake:
 
     def copy_tables(
         self,
-        tables: list[Table] | dict[str | tuple[str, str], Table],
+        tables: list[Table] | dict[str | QualifiedName, Table],
         target: Ducklake,
     ) -> list[Table]:
         """Copy tables from this DuckLake into a target DuckLake.
@@ -542,7 +531,7 @@ class Ducklake:
         Returns:
             The newly created tables, in the same order as `tables`.
         """
-        transfers: list[tuple[str | tuple[str, str] | None, PyTable]] = (
+        transfers: list[tuple[str | QualifiedName | None, PyTable]] = (
             [(name, table._pytable) for name, table in tables.items()]
             if isinstance(tables, dict)
             else [(None, table._pytable) for table in tables]
@@ -552,7 +541,7 @@ class Ducklake:
 
     def move_tables(
         self,
-        tables: list[Table] | dict[str | tuple[str, str], Table],
+        tables: list[Table] | dict[str | QualifiedName, Table],
         target: Ducklake,
     ) -> list[Table]:
         """Move tables from this DuckLake into a target DuckLake.
@@ -570,7 +559,7 @@ class Ducklake:
         Returns:
             The newly created tables, in the same order as `tables`.
         """
-        transfers: list[tuple[str | tuple[str, str] | None, PyTable]] = (
+        transfers: list[tuple[str | QualifiedName | None, PyTable]] = (
             [(name, table._pytable) for name, table in tables.items()]
             if isinstance(tables, dict)
             else [(None, table._pytable) for table in tables]
@@ -582,7 +571,7 @@ class Ducklake:
 
     def create_macro(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         sql: str | Sequence[MacroImplementation],
         parameters: Sequence[str | MacroParameter] = (),
         *,
@@ -637,7 +626,7 @@ class Ducklake:
 
     def delete_macro(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         *,
         macro_type: MacroType = "scalar",
         if_not_exists: Literal["fail", "skip"] = "fail",
@@ -658,7 +647,7 @@ class Ducklake:
 
     def get_macro(
         self,
-        name: str | tuple[str, str] | QualifiedName,
+        name: str | QualifiedName,
         *,
         macro_type: MacroType = "scalar",
     ) -> Macro:
@@ -670,7 +659,7 @@ class Ducklake:
         """
         return Macro._from_pymacro(self._pyducklake.macro_(name, macro_type))
 
-    def list_macros(self, schema: str | None = None) -> list[Macro]:
+    def list_macros(self, schema: str | QualifiedName | None = None) -> list[Macro]:
         """List macros in the catalog, optionally restricted to a schema."""
         return [Macro._from_pymacro(macro) for macro in self._pyducklake.list_macros(schema)]
 
@@ -683,7 +672,7 @@ class Ducklake:
 
     @overload
     def set_metadata(  # ty: ignore[invalid-overload]
-        self, *, schema: str | None = None, **options: Unpack[TableMetadataUpdate]
+        self, *, schema: str | QualifiedName | None = None, **options: Unpack[TableMetadataUpdate]
     ) -> None: ...
 
     @overload
@@ -694,7 +683,7 @@ class Ducklake:
     def set_metadata(
         self,
         *,
-        schema: str | None = None,
+        schema: str | QualifiedName | None = None,
         **options: bool | int | float | str | None,
     ) -> None:
         """Set one or more metadata options at the global or schema scope.
