@@ -40,6 +40,41 @@ impl Schema {
             .filter_map(|column| column.field_id)
             .collect()
     }
+
+    /// The IDs of all columns for which the null count of a Parquet leaf is *exactly* the number
+    /// of null values.
+    ///
+    /// The null count of a Parquet leaf counts every slot with a definition level below the
+    /// maximum. For columns nested in lists or maps, this includes empty and null lists/maps; for
+    /// fields of nullable structs, it includes null structs. Neither contains a null *value* of
+    /// the column. Only top-level columns and fields reachable exclusively via non-nullable
+    /// structs are therefore safe to validate against their null count.
+    pub(crate) fn column_ids_with_exact_null_count(&self) -> HashSet<i64> {
+        fn walk(column: &Column, exact: bool, result: &mut HashSet<i64>) {
+            if exact && let Some(id) = column.field_id {
+                result.insert(id);
+            }
+            match column.dtype {
+                DataType::List(ref inner) => walk(inner, false, result),
+                DataType::Struct(ref inner) => {
+                    for child in inner {
+                        walk(child, exact && !column.nullable, result);
+                    }
+                }
+                DataType::Map(ref key, ref value) => {
+                    walk(key, false, result);
+                    walk(value, false, result);
+                }
+                _ => {}
+            }
+        }
+
+        let mut result = HashSet::new();
+        for column in self.columns.values() {
+            walk(column, true, &mut result);
+        }
+        result
+    }
 }
 
 impl TryFrom<Vec<Column>> for Schema {
