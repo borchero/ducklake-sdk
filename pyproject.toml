@@ -5,13 +5,13 @@ line-length = 99
 
 [tool.ruff.lint]
 ignore = [
-  "D1",  # https://docs.astral.sh/ruff/rules/#pydocstyle-d
+  "D1",    # https://docs.astral.sh/ruff/rules/#pydocstyle-d
   "E501",  # https://docs.astral.sh/ruff/faq/#is-the-ruff-linter-compatible-with-black
   "N803",  # https://docs.astral.sh/ruff/rules/invalid-argument-name
   "N806",  # https://docs.astral.sh/ruff/rules/non-lowercase-variable-in-function
   "PT01",  # https://docs.astral.sh/ruff/rules/#flake8-pytest-style
-  "TC006",  # https://docs.astral.sh/ruff/rules/runtime-cast-value/
-  "TC007",  # https://docs.astral.sh/ruff/rules/unquoted-type-alias/
+  "TC006", # https://docs.astral.sh/ruff/rules/runtime-cast-value/
+  "TC007", # https://docs.astral.sh/ruff/rules/unquoted-type-alias/
 ]
 select = [
   # flake8-annotations
@@ -84,11 +84,22 @@ filterwarnings = [
 ]
 markers = [
   "differential: mark a test as differential test run again the DuckDB DuckLake reference implementation",
-  "skip_config: mark a test to be skipped for specific combinations of catalog database and/or storage",
   "requires_spec: mark a test to only run for versions of the DuckLake specification that satisfy a constraint, e.g. '>=1.1'",
+  "skip_config: mark a test to be skipped for specific combinations of catalog database and/or storage",
 ]
 pythonpath = ["tests"]
 testpaths = ["tests"]
 
 [tool.coverage.run]
 omit = ["ducklake/testing/**"]
+
+[tool.typos.files]
+extend-exclude = ["**/*.sqlite", "tests/snapshots/*/*.sql"]
+
+[tool.typos.default]
+extend-ignore-re = [
+  # Disable spell-checking for an individual line.
+  "(?Rm)^.*(#|//)\\s*spellchecker:disable-line$",
+  # Disable spell-checking for a code block.
+  "(?s)(#|//)\\s*spellchecker:off.*?\\n\\s*(#|//)\\s*spellchecker:on",
+]
