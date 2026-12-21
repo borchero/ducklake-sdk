@@ -226,13 +226,13 @@ def test_register_files_rejects_mismatched_encryption(
 @pytest.mark.skip_config(catalog="mysql", reason="Data inlining is not yet supported for MySQL.")
 def test_encrypted_scan_tracks_new_keys_and_inline_data(encrypted_table: dl.Table) -> None:
     # Arrange
-    scan = encrypted_table.scan_polars()
     encrypted_table.sink_polars(pl.LazyFrame({"x": [1, 2]}))
-    first = scan.collect()
+    first = encrypted_table.scan_polars().collect()
     encrypted_table.sink_polars(pl.LazyFrame({"x": [3, 4]}))
     encrypted_table.write_polars(pl.DataFrame({"x": [5]}))
 
     # Act
+    scan = encrypted_table.scan_polars()
     result = scan.collect()
     metadata = encrypted_table.scan()
     keys = [file.encryption_key for file in metadata.data_files]
@@ -349,7 +349,7 @@ def test_polars_reads_encrypted_data_and_deletes(
             )
         ]
         data_file.inline_deletes = pl.Series([7], dtype=pl.Int64).to_arrow()
-    monkeypatch.setattr(encrypted_table, "scan", lambda: scan)
+    monkeypatch.setattr(dl.Table, "scan", lambda _: scan)
     lazy = encrypted_table.scan_polars(include_file_paths="file_path")
 
     # Act

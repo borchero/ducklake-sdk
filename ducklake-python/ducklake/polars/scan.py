@@ -7,6 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 import polars as pl
@@ -35,8 +36,10 @@ DROP_COLUMN_PREFIX = "__ducklake_drop__"
 def scan_ducklake(
     table: Table, *, include_file_paths: str | None = None, time_zone: str | None = None
 ) -> pl.LazyFrame:
+    # Pin the snapshot such that the scan reads the table as of now, no matter when (or how
+    # often) the query is collected.
     return DuckLakeScanResolver(
-        table=table,
+        table=table._pinned(),
         include_file_paths=include_file_paths,
         time_zone=table._time_zone if time_zone is None else time_zone,
     ).lazy()
@@ -59,6 +62,8 @@ class DuckLakeScanResolver(LazyFrameResolver):
     include_file_paths: str | None
     time_zone: str
     _schema: Schema | None = field(default=None, init=False, repr=False)
+    _resolved: pl.LazyFrame | None = field(default=None, init=False, repr=False)
+    _lock: Lock = field(default_factory=Lock, init=False, repr=False)
 
     def schema(self) -> pl.Schema:
         # Cache the schema upon access
@@ -90,25 +95,24 @@ class DuckLakeScanResolver(LazyFrameResolver):
         filter_drop_columns_idx: int | None,
         existing_resolved_version_key: str | None,
     ) -> tuple[pl.LazyFrame, ResolvedLazyFrameProps]:
-        # Scan and ensure that the schema has not been changed. This reads from the catalog
-        # database.
-        scan_result = self.table.scan()
-        schema = self.table.schema
-        if self._schema is not None and schema != self._schema:
-            raise plexc.SchemaError(
-                "DuckLake table schema changed after the scan was planned; create a new scan"
-            )
+        # The table is pinned to a snapshot, so the catalog database only needs to be read once.
+        # Polars resolves every occurrence of the scan in a query plan separately (and in
+        # parallel), so the lock ensures that concurrent resolutions wait for that single read.
+        with self._lock:
+            if self._resolved is None:
+                self._resolved = _scan_ducklake(
+                    self.table,
+                    self.table.scan(),
+                    self.table.schema,
+                    include_file_paths=self.include_file_paths,
+                    time_zone=self.time_zone,
+                )
+        # NOTE: An unset `version_key` lets polars skip re-resolution on re-evaluation.
+        return self._resolved, ResolvedLazyFrameProps()
 
-        # Translate the metadata into parquet scans.
-        result = _scan_ducklake(
-            self.table,
-            scan_result,
-            schema,
-            include_file_paths=self.include_file_paths,
-            time_zone=self.time_zone,
-        )
-        # NOTE: `version_key=""` disables caching on re-evaluation
-        return result, ResolvedLazyFrameProps(version_key="")
+    def cse_eq(self, other: object) -> bool:
+        # Occurrences of the same scan read the same snapshot and can share their result.
+        return other is self
 
 
 def _scan_ducklake(

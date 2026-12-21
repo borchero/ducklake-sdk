@@ -273,17 +273,8 @@ impl Ducklake {
     /// Construct a new [`Ducklake`] that shares the underlying connection pool and caches with
     /// `self` but uses the provided access mode.
     fn with_mode(&self, mode: ConnectionMode) -> Self {
-        let connection = DucklakeConnectionInner {
-            pool: self.conn.0.pool.clone(),
-            spec_version: self.conn.0.spec_version,
-            metadata_cache: self.conn.0.metadata_cache.clone(),
-            snapshot_cache: self.conn.0.snapshot_cache.clone(),
-            storage_options: self.conn.0.storage_options.clone(),
-            time_zone: self.conn.0.time_zone,
-            mode,
-        };
         Ducklake {
-            conn: DucklakeConnection(Arc::new(connection)),
+            conn: self.conn.with_mode(mode),
         }
     }
 }
@@ -651,6 +642,28 @@ impl DucklakeConnection {
                 self.0.snapshot_cache.get_current()
             }
         }
+    }
+
+    /// Obtain a read-only connection that is pinned to the snapshot that reads currently resolve
+    /// to. For connections that follow the latest snapshot, this resolves the head from the
+    /// database.
+    pub(crate) async fn pinned(&self) -> DucklakeResult<Self> {
+        let snapshot = self.snapshot(SnapshotAccess::Any).await?;
+        Ok(self.with_mode(ConnectionMode::TimeTravel(snapshot)))
+    }
+
+    /// Construct a new connection that shares the connection pool and caches with `self` but
+    /// uses the provided access mode.
+    fn with_mode(&self, mode: ConnectionMode) -> Self {
+        DucklakeConnection(Arc::new(DucklakeConnectionInner {
+            pool: self.0.pool.clone(),
+            spec_version: self.0.spec_version,
+            metadata_cache: self.0.metadata_cache.clone(),
+            snapshot_cache: self.0.snapshot_cache.clone(),
+            storage_options: self.0.storage_options.clone(),
+            time_zone: self.0.time_zone,
+            mode,
+        }))
     }
 }
 

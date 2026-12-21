@@ -61,7 +61,7 @@ def test_scan_source_sizes(
     assert len(sizes) == 2 and all(size is not None for size in sizes)
     if missing_size:
         scan_result.data_files[1].statistics.file_size_bytes = None
-    mocker.patch.object(scan_table, "scan", return_value=scan_result)
+    mocker.patch.object(dl.Table, "scan", return_value=scan_result)
     scan_parquet = mocker.spy(pl, "scan_parquet")
 
     # Act
@@ -490,7 +490,7 @@ def scan_table(shared_ducklake: dl.Ducklake, random_table_name: str) -> dl.Table
 
 def test_scan_defers_file_metadata(scan_table: dl.Table, mocker: MockerFixture) -> None:
     # Arrange
-    scan = mocker.spy(scan_table, "scan")
+    scan = mocker.spy(dl.Table, "scan")
 
     # Act
     query = scan_table.scan_polars(include_file_paths="path")
@@ -503,17 +503,17 @@ def test_scan_defers_file_metadata(scan_table: dl.Table, mocker: MockerFixture) 
 
 
 @pytest.mark.parametrize("historical", [False, True])
-def test_scan_collection_respects_snapshot(
+def test_scan_reads_snapshot_at_scan_time(
     scan_table: dl.Table, shared_ducklake: dl.Ducklake, historical: bool
 ) -> None:
     # Arrange
+    data = pl.DataFrame({"x": [1]})
+    scan_table.sink_polars(data.lazy())
     table = scan_table
     if historical:
         snapshot = shared_ducklake.get_latest_snapshot().id
         table = shared_ducklake.at(snapshot).table(scan_table.name)
     query = table.scan_polars()
-    data = pl.DataFrame({"x": [1]})
-    expected = data.clear() if historical else data
 
     # Act
     scan_table.sink_polars(data.lazy())
@@ -522,33 +522,55 @@ def test_scan_collection_respects_snapshot(
     second = query.collect()
 
     # Assert
-    assert_frame_equal(first, expected)
-    assert_frame_equal(second, pl.concat([expected, expected]))
+    assert_frame_equal(first, data)
+    assert_frame_equal(second, data)
+    assert_frame_equal(scan_table.scan_polars().collect(), pl.concat([data] * 3))
 
 
-def test_scan_rejects_changed_schema(scan_table: dl.Table) -> None:
+def test_scan_reads_schema_at_scan_time(scan_table: dl.Table) -> None:
     # Arrange
+    scan_table.sink_polars(pl.LazyFrame({"x": [1]}))
     query = scan_table.scan_polars()
-    query.collect_schema()
 
     # Act
     scan_table.rename_column("x", "y")
 
     # Assert
-    with pytest.raises(pl.exceptions.SchemaError, match="schema changed"):
-        query.collect()
+    assert_frame_equal(query.collect(), pl.DataFrame({"x": [1]}))
+    assert_frame_equal(scan_table.scan_polars().collect(), pl.DataFrame({"y": [1]}))
+
+
+def test_scan_reads_catalog_once(scan_table: dl.Table, mocker: MockerFixture) -> None:
+    # Arrange
+    data = pl.DataFrame({"x": [1, 2]})
+    scan_table.sink_polars(data.lazy())
+    scan = mocker.spy(dl.Table, "scan")
+    query = scan_table.scan_polars()
+    # Each join references the previous query twice, so the plan contains the scan 2^8 times.
+    for _ in range(8):
+        query = query.join(query, on="x")
+
+    # Act
+    first = query.collect()
+    second, count = pl.collect_all([query, query.select(pl.len())])
+
+    # Assert
+    assert scan.call_count == 1
+    assert_frame_equal(first, data, check_row_order=False)
+    assert_frame_equal(second, data, check_row_order=False)
+    assert count.item() == 2
 
 
 def test_scan_resolves_metadata_in_parallel(scan_table: dl.Table, mocker: MockerFixture) -> None:
     # Arrange
     barrier = Barrier(2, timeout=10)
-    original_scan = scan_table.scan
+    original_scan = dl.Table.scan
 
-    def synchronized_scan() -> dl.ScanResult:
+    def synchronized_scan(table: dl.Table) -> dl.ScanResult:
         barrier.wait()
-        return original_scan()
+        return original_scan(table)
 
-    scan = mocker.patch.object(scan_table, "scan", side_effect=synchronized_scan)
+    scan = mocker.patch.object(dl.Table, "scan", autospec=True, side_effect=synchronized_scan)
     query = pl.concat([scan_table.scan_polars(), scan_table.scan_polars()])
 
     # Act

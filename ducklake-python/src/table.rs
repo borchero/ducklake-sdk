@@ -206,6 +206,12 @@ impl PyTable {
         block_on(py, self.0.write_inline_data(batches)).map_err(error::into_pyerr)
     }
 
+    pub fn pinned(&self, py: Python) -> PyResult<PyTable> {
+        block_on(py, self.0.pinned())
+            .map(PyTable::new)
+            .map_err(error::into_pyerr)
+    }
+
     pub fn scan(&self, py: Python) -> PyResult<Wrap<ducklake::ScanResult>> {
         let info = block_on(py, self.0.scan()).map_err(error::into_pyerr)?;
         Ok(Wrap(info))

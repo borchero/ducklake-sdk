@@ -42,6 +42,13 @@ impl Table {
         Self { conn, id }
     }
 
+    /// Obtain a read-only handle to this table that is pinned to the snapshot that reads
+    /// currently resolve to. Reads via the returned handle are unaffected by snapshots that are
+    /// committed later.
+    pub async fn pinned(&self) -> DucklakeResult<Self> {
+        Ok(Self::new(self.conn.pinned().await?, self.id))
+    }
+
     /// Get the name of the table.
     pub async fn name(&self) -> DucklakeResult<crate::QualifiedName> {
         let snapshot = self.conn.current_snapshot();
