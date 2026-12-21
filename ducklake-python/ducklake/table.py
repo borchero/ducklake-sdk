@@ -117,6 +117,15 @@ class Table:
     def _duckdb_connection(self) -> duckdb.DuckDBPyConnection:
         return self._duckdb_connection_fn()
 
+    def _pinned(self) -> Table:
+        """A read-only handle to this table, pinned to the snapshot that reads resolve to now."""
+        return Table._from_pytable(
+            self._pytable.pinned(),
+            self._duckdb_connection_fn,
+            self._storage_options,
+            self._time_zone,
+        )
+
     # ------------------------------------------------------------------------------------------- #
     #                                        READ AND WRITE                                       #
     # ------------------------------------------------------------------------------------------- #
