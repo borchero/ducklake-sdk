@@ -8,6 +8,7 @@ use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as Arr
 use crate::caches::TableStats;
 use crate::catalog::TableRef;
 use crate::spec::*;
+use crate::transaction::transaction_changes::storable_bound;
 use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
 use crate::{ArrayColumnStats, Bound, DucklakeResult, db, io};
 
@@ -122,8 +123,8 @@ pub(crate) async fn write_table_data(
                 (None, None)
             } else {
                 (
-                    stats.min.as_ref().filter(|bound| is_storable(&bound.value)),
-                    stats.max.as_ref().filter(|bound| is_storable(&bound.value)),
+                    storable_bound(stats.min.as_ref()),
+                    storable_bound(stats.max.as_ref()),
                 )
             };
             let ducklake_column_stat = DucklakeFileColumnStats {
@@ -336,14 +337,8 @@ async fn update_table_stats_from_file(
         // NOTE: A file may contain values without recording their bounds, e.g. if the column is
         //  missing from the file and read as its initial default.
         stats.update_bounds(
-            column_stats
-                .min
-                .clone()
-                .filter(|bound| is_storable(&bound.value)),
-            column_stats
-                .max
-                .clone()
-                .filter(|bound| is_storable(&bound.value)),
+            column_stats.min.clone(),
+            column_stats.max.clone(),
             column_stats
                 .null_count
                 .is_none_or(|c| c < data_file.num_rows),
@@ -374,27 +369,13 @@ async fn update_table_stats_from_inline_data(
         stats.update_contains_nan(column_stats.contains_nan);
         // NOTE: The bounds of inline data are computed from all values and, thus, exact.
         stats.update_bounds(
-            column_stats
-                .min_value
-                .clone()
-                .filter(is_storable)
-                .map(Bound::exact),
-            column_stats
-                .max_value
-                .clone()
-                .filter(is_storable)
-                .map(Bound::exact),
+            column_stats.min_value.clone().map(Bound::exact),
+            column_stats.max_value.clone().map(Bound::exact),
             column_stats.null_count.is_none_or(|c| c < num_rows),
         );
     }
     forget_value_stats(stats, skipped_columns);
     Ok(())
-}
-
-/// Whether a bound can be stored in the catalog. Like in DuckLake, string bounds with NUL bytes
-/// are omitted on all catalog backends as PostgreSQL cannot store them in text columns.
-fn is_storable(value: &crate::Value) -> bool {
-    !matches!(value, crate::Value::Varchar(s) | crate::Value::Json(s) if s.contains('\0'))
 }
 
 /// Forget the value statistics of the skipped columns, regardless of whether the written data

@@ -139,3 +139,42 @@ def test_writing_string_with_nul_byte_omits_only_affected_bounds(
         table.scan_polars().filter(pl.col("s") == nul_value).collect(),
         pl.DataFrame({"s": [nul_value]}),
     )
+
+
+@pytest.mark.parametrize(
+    "inline",
+    [
+        pytest.param(False, id="parquet"),
+        pytest.param(
+            True,
+            marks=pytest.mark.skip_config(
+                catalog="mysql", reason="Data inlining is not yet supported for MySQL."
+            ),
+            id="inline",
+        ),
+    ],
+)
+def test_writing_string_with_nul_byte_keeps_wider_table_bounds(
+    ducklake: dl.Ducklake, catalog_engine: sa.Engine, inline: bool
+) -> None:
+    # Arrange
+    table = ducklake.create_table("test", {"s": dl.Varchar()})
+    table.sink_polars(pl.LazyFrame({"s": ["0", "z"]}))
+    df = pl.DataFrame({"s": ["a\x00b", "c"]})
+
+    # Act
+    if inline:
+        table.write_polars(df)
+    else:
+        table.sink_polars(df.lazy())
+
+    # Assert
+    with catalog_engine.connect() as connection:
+        table_bounds = connection.execute(
+            sa.text("SELECT min_value, max_value FROM ducklake_table_column_stats")
+        ).one()
+    assert tuple(table_bounds) == ("0", "z")
+    assert_frame_equal(
+        table.scan_polars().filter(pl.col("s") == "a\x00b").collect(),
+        pl.DataFrame({"s": ["a\x00b"]}),
+    )
