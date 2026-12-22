@@ -18,7 +18,7 @@ use sea_query::{
 use crate::db::sea_query_ext::{CreatableEntity, CreateTable, EntityColumn, InsertableEntity};
 use crate::spec::*;
 use crate::transaction::CommitState;
-use crate::{DucklakeResult, db};
+use crate::{Bound, DucklakeResult, db};
 
 /// Typed changes collected for one commit attempt, before any catalog writes.
 #[derive(Default)]
@@ -603,16 +603,17 @@ async fn persist_statistics(
 
         for column_id in column_ids {
             let stats = stats.column_stats_mut(column_id);
+            let (min, max) = (storable_bound(stats.min()), storable_bound(stats.max()));
             let entity = DucklakeTableColumnStats {
                 table_id,
                 column_id,
                 contains_null: stats.contains_null(),
                 contains_nan: stats.contains_nan(),
-                min_value: stats.min().map(|bound| bound.value.to_string()),
-                max_value: stats.max().map(|bound| bound.value.to_string()),
+                min_value: min.map(|bound| bound.value.to_string()),
+                max_value: max.map(|bound| bound.value.to_string()),
                 extra_stats: None,
-                min_is_exact: stats.min().map(|bound| bound.is_exact),
-                max_is_exact: stats.max().map(|bound| bound.is_exact),
+                min_is_exact: min.map(|bound| bound.is_exact),
+                max_is_exact: max.map(|bound| bound.is_exact),
             };
             if stats.is_persisted() {
                 updated_columns.push((
@@ -665,4 +666,12 @@ async fn persist_statistics(
     )
     .await?;
     Ok(())
+}
+
+/// Omit a bound that cannot be stored in the catalog. Like in DuckLake, string bounds with NUL
+/// bytes are omitted on all catalog backends as PostgreSQL cannot store them in text columns.
+pub(super) fn storable_bound(bound: Option<&Bound>) -> Option<&Bound> {
+    bound.filter(|bound| {
+        !matches!(&bound.value, crate::Value::Varchar(s) | crate::Value::Json(s) if s.contains('\0'))
+    })
 }

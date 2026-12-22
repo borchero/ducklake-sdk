@@ -8,6 +8,7 @@ use arrow_schema::{DataType as ArrowDataType, Field as ArrowField, Schema as Arr
 use crate::caches::TableStats;
 use crate::catalog::TableRef;
 use crate::spec::*;
+use crate::transaction::transaction_changes::storable_bound;
 use crate::transaction::{CommitDataFile, CommitInlineData, CommitState, TransactionChanges};
 use crate::{ArrayColumnStats, Bound, DucklakeResult, db, io};
 
@@ -121,7 +122,10 @@ pub(crate) async fn write_table_data(
             let (min, max) = if skip_values {
                 (None, None)
             } else {
-                (stats.min.as_ref(), stats.max.as_ref())
+                (
+                    storable_bound(stats.min.as_ref()),
+                    storable_bound(stats.max.as_ref()),
+                )
             };
             let ducklake_column_stat = DucklakeFileColumnStats {
                 data_file_id: file_id,
