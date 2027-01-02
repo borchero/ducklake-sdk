@@ -28,6 +28,7 @@ def clean_gcs_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in [
         "GOOGLE_SERVICE_ACCOUNT_KEY",
         "GOOGLE_SERVICE_ACCOUNT",
+        "GOOGLE_DISABLE_BULK_DELETE",
     ]:
         monkeypatch.delenv(var, raising=False)
 
@@ -171,6 +172,7 @@ def test_gcs_options_from_env(
     # Arrange
     monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_KEY", '{"key": "value"}')
     monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT", "sa@example.com")
+    monkeypatch.setenv("GOOGLE_DISABLE_BULK_DELETE", "true")
 
     # Act
     options = GCSStorageOptions.from_env()
@@ -178,6 +180,7 @@ def test_gcs_options_from_env(
     # Assert
     assert options.service_account_key == '{"key": "value"}'
     assert options.service_account == "sa@example.com"
+    assert options.disable_bulk_delete == "true"
 
 
 @pytest.mark.usefixtures("clean_gcs_env")
@@ -195,6 +198,7 @@ def test_gcs_options_from_dict() -> None:
         {
             "google_service_account_key": '{"key": "value"}',
             "google_service_account": "sa@example.com",
+            "google_disable_bulk_delete": "false",
             "ignored_key": "value",
         }
     )
@@ -202,17 +206,21 @@ def test_gcs_options_from_dict() -> None:
     # Assert
     assert options.service_account_key == '{"key": "value"}'
     assert options.service_account == "sa@example.com"
+    assert options.disable_bulk_delete == "false"
 
 
 def test_gcs_options_to_dict_filters_none() -> None:
     # Arrange
-    options = GCSStorageOptions(service_account="sa@example.com", service_account_key=None)
+    options = GCSStorageOptions(service_account="sa@example.com", disable_bulk_delete="true")
 
     # Act
     result = options.to_dict()
 
     # Assert
-    assert result == {"google_service_account": "sa@example.com"}
+    assert result == {
+        "google_service_account": "sa@example.com",
+        "google_disable_bulk_delete": "true",
+    }
 
 
 def test_gcs_options_merge_overrides_only_when_set() -> None:

@@ -174,12 +174,14 @@ class GCSStorageOptions(StorageOptions):
 
     service_account_key: str | None = None
     service_account: str | None = None
+    disable_bulk_delete: str | None = None
 
     @classmethod
     def from_env(cls) -> GCSStorageOptions:
         return cls(
             service_account_key=os.getenv("GOOGLE_SERVICE_ACCOUNT_KEY"),
             service_account=os.getenv("GOOGLE_SERVICE_ACCOUNT"),
+            disable_bulk_delete=os.getenv("GOOGLE_DISABLE_BULK_DELETE"),
         )
 
     @classmethod
@@ -187,6 +189,7 @@ class GCSStorageOptions(StorageOptions):
         return cls(
             service_account_key=options.get("google_service_account_key"),
             service_account=options.get("google_service_account"),
+            disable_bulk_delete=options.get("google_disable_bulk_delete"),
         )
 
     def to_dict(self) -> dict[str, str]:
@@ -195,6 +198,8 @@ class GCSStorageOptions(StorageOptions):
             options["google_service_account_key"] = self.service_account_key
         if self.service_account is not None:
             options["google_service_account"] = self.service_account
+        if self.disable_bulk_delete is not None:
+            options["google_disable_bulk_delete"] = self.disable_bulk_delete
         return options
 
     def apply_to_duckdb_connection(self, connection: duckdb.DuckDBPyConnection) -> None:
